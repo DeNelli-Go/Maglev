@@ -389,22 +389,38 @@ export function isVideoSiteErrorCode(code: string | undefined | null): code is V
  * one. Never the engine's own text; an unknown code reads as a failed read. `details` is `EngineResult.details` (or a
  * job's or queue entry's `site` and `source`). Mirrors `QuickShareText.errorBody`.
  */
-export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null): string {
+export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null, post = false): string {
   const known = (code ?? '') as VideoSiteErrorCode;
   const site = details?.site?.trim() || null;
   switch (known) {
     case 'SITE_NEEDS_LOGIN':
-      return `${site ?? 'This site'} only shows this video to people who are signed in.`;
+      return `${site ?? 'This site'} only shows this ${post ? 'post' : 'video'} to people who are signed in.`;
     case 'SITE_SIGN_IN_REFUSED':
-      return `Your ${site ? `${site} ` : ''}account can't watch this video. It may be for members only or private.`;
+      return post
+        ? `Your ${site ? `${site} ` : ''}account can't see this post. It may be for members only or private.`
+        : `Your ${site ? `${site} ` : ''}account can't watch this video. It may be for members only or private.`;
     case 'SIGN_IN_MISSING':
       return details?.source === 'file'
         ? `The cookies file you imported has nothing for ${site ?? 'this site'}.`
-        : `${site ?? 'This site'} only shows this video to people who are signed in.`;
-    default:
-      return VIDEO_SITE_MESSAGES[known] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
+        : `${site ?? 'This site'} only shows this ${post ? 'post' : 'video'} to people who are signed in.`;
+    default: {
+      const text = VIDEO_SITE_MESSAGES[known] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
+      // Only the general failure names the kind of page; every other message already says what is wrong.
+      return post && text === VIDEO_SITE_MESSAGES.SITE_FAILED ? POST_FAILED_MESSAGE : text;
+    }
   }
 }
+
+/** The sites whose links are posts of photos (and sometimes videos), so a failed read must not say "video". */
+const POST_SITE_NAMES = new Set(['Instagram', 'X', 'Bluesky', 'Pinterest', 'Tumblr', 'Flickr', 'Reddit', 'LinkedIn']);
+
+/** True for a link to one of the post sites above. */
+export function isPostLink(url: string): boolean {
+  const name = videoSiteName(url);
+  return name !== null && POST_SITE_NAMES.has(name);
+}
+
+const POST_FAILED_MESSAGE = "Couldn't read this post. Try again.";
 
 interface RawFormat {
   format_id?: string;
