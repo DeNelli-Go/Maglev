@@ -2137,6 +2137,23 @@ export const notificationsCopy = {
   stopRetry: 'Try again',
 } as const;
 
+/** The header menu on the Transfers tab. */
+export const transfersMenuCopy = {
+  title: 'More',
+  pauseAll: 'Pause all',
+  pauseAllBody: 'Pauses every running download.',
+  resumeAll: 'Resume all',
+  resumeAllBody: 'Starts every paused download again.',
+  select: 'Select…',
+  selectBody: 'Pick several downloads to pause, resume or remove.',
+  clearFinished: 'Clear finished…',
+  clearFinishedBody: 'Removes finished downloads from the list.',
+  clearFinishedNone: 'No finished downloads yet.',
+  openFolder: 'Open download folder',
+  openFolderBody: 'Shows your downloads in the Files app.',
+  openFolderFailed: "Couldn't open the download folder. Open your Files app and look in Downloads.",
+} as const;
+
 // ---------------------------------------------------------------------------------------------
 // small touches (#531): refresh, copied, link recognised
 // ---------------------------------------------------------------------------------------------

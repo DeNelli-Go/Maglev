@@ -1370,6 +1370,8 @@ export interface MaglevEngineApi {
   openFolder(id: string): Promise<EngineResult>;
   /** Opens the folder a "Pick a folder" answer left the torrent's old files in (`oldFolder`). NOT_FOUND when it is gone. */
   openOldFolder(id: string): Promise<EngineResult>;
+  /** Opens the folder new downloads go to (the chosen folder, or the default) in the system file manager. NOT_FOUND when no file manager can open it. */
+  openDefaultFolder(): Promise<EngineResult>;
   /** Opens a link download's folder in any state (downloading, paused, finished). Same result as `openFolder`. NOT_FOUND when the id or folder is unknown or no file manager can open it. */
   openDownloadFolder(id: string): Promise<EngineResult>;
   // Scheduler and feeds

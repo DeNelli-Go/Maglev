@@ -26,11 +26,12 @@ import { AddMenuSheet } from '../../components/add/AddMenuSheet';
 import { ClearFinishedSheet } from '../../components/transfers/ClearFinishedSheet';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { playTorrentById } from '../../components/detail/playActions';
-import { StopMaglevDialog, StopMaglevRow } from '../../components/settings/StopMaglev';
+import { StopMaglevDialog } from '../../components/settings/StopMaglev';
+import { TransfersMenuSheet } from '../../components/transfers/TransfersMenuSheet';
 import { SortSheet } from '../../components/transfers/SortSheet';
 import { TeachingEmptyState } from '../../components/transfers/TeachingEmptyState';
 import { FILTERS, TransferFilter, countByFilter, debridMatchesFilter, downloadMatchesFilter, finishedTransfers, isHeldByFiles, magnetHash, matchesFilter, mergeTransfers, sortTorrents, splitDebridChildren, type DebridRow, type TransferItem } from '../../components/transfers/model';
-import { Banner, Button, EmptyBlock, IconButton, Sheet, TextField } from '../../components/ui/index';
+import { Banner, Button, EmptyBlock, IconButton, TextField } from '../../components/ui/index';
 import { ProgressMotionContext, type ProgressMotion } from '../../components/ui/ProgressBar';
 import { steadyResolvingSecs } from '../../components/transfers/snapshots';
 import { lowSpaceWarning, usableFreeOf, type LowSpaceWarning } from '../../components/transfers/lowSpace';
@@ -51,7 +52,7 @@ import type { DownloadAction } from '../../utils/downloadCopy';
 import { BulkVerb, bulkSummary, selectionKey, splitSelection } from '../../utils/bulkSummary';
 import { useSearchPrefs } from '../../utils/prefs/search';
 import { TransferSort, loadTransferSort, saveTransferSort, useTransferNameLines } from '../../utils/prefs/transfers';
-import { empty, notices, playCopy } from '../../constants/copy';
+import { empty, notices, playCopy, transfersMenuCopy } from '../../constants/copy';
 import { clipboardRoute, clipboardUsesCard } from '../../constants/clipboardCopy';
 import { dismissClip, isDismissedClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
@@ -552,6 +553,24 @@ export default function TransfersScreen() {
   );
   // One list: torrents and link downloads, ordered by the current sort.
   const items = useMemo(() => mergeTransfers(visible, shownDownloads, sort, shownDebrid), [visible, shownDownloads, sort, shownDebrid]);
+  // Select… from the menu starts a selection on the top row, because selection mode here means "at least one row
+  // chosen" and the bulk bar needs a row to act on; the person taps more rows or Select all from there.
+  const selectFirstRow = useCallback(() => {
+    const first = items[0];
+    if (!first) return;
+    if (first.kind === 'torrent') startSelection(first.torrent.id);
+    else if (first.kind === 'download') startDownloadSelection(first.download.id);
+    else startDebridSelection(first.row.job.id);
+  }, [items, startSelection, startDownloadSelection, startDebridSelection]);
+  // The folder new downloads go to, in the system file manager. A phone with no file manager gets a notice, not silence.
+  const openDownloadFolder = useCallback(() => {
+    void maglevEngine
+      .openDefaultFolder()
+      .then((res) => {
+        if (!res.ok) showNotice({ message: transfersMenuCopy.openFolderFailed });
+      })
+      .catch(() => showNotice({ message: transfersMenuCopy.openFolderFailed }));
+  }, [showNotice]);
   const renderItem = useCallback(
     ({ item }: { item: TransferItem<TransferTelemetry> }) =>
       item.kind === 'torrent' ? (
@@ -775,14 +794,20 @@ export default function TransfersScreen() {
           void debrid.clearFinished(debridRows.filter((r) => finished.debrid.includes(r.job.id)));
         }}
       />
-      <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title="More">
-        <StopMaglevRow
-          onPress={() => {
-            setMoreOpen(false);
-            setStopOpen(true);
-          }}
-        />
-      </Sheet>
+      <TransfersMenuSheet
+        visible={moreOpen}
+        onClose={() => setMoreOpen(false)}
+        canPause={anyRunning}
+        canResume={anyPaused}
+        canSelect={items.length > 0}
+        finishedCount={finishedCount}
+        onPauseAll={() => void pauseAll()}
+        onResumeAll={() => void resumeAll()}
+        onSelect={selectFirstRow}
+        onClearFinished={() => setClearOpen(true)}
+        onOpenFolder={openDownloadFolder}
+        onStop={() => setStopOpen(true)}
+      />
       <StopMaglevDialog visible={stopOpen} onClose={() => setStopOpen(false)} />
       <SortSheet
         visible={sortOpen}
