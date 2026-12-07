@@ -58,7 +58,7 @@ With **Boost** on, while the phone is on Wi-Fi and something is downloading:
 
 ## The setting and the limit
 
-Settings › Network, a new card **Boost** under the card with Wi-Fi only.
+Settings › Speed and sharing, a **Boost** section under the speed limits. (It first shipped on the Network page and moved here in 1.5.1.)
 
 | Setting | Saved as | Default | Reaches |
 |---|---|---|---|
@@ -78,8 +78,8 @@ Settings › Network, a new card **Boost** under the card with Wi-Fi only.
 
 | Entry id | Title | Keywords | Subtitle |
 |---|---|---|---|
-| `network-boost` | Boost | boost, speed up, faster, wifi and mobile data, both networks, combine, dual, bonding, download booster | Network |
-| `network-boost-limit` | Mobile data limit | data cap, limit, mobile data, cellular, per day, per month, used | Network › Boost |
+| `speed-boost` | Boost | boost, speed up, faster, wifi and mobile data, both networks, combine, dual, bonding, download booster | Network |
+| `speed-boost-limit` | Mobile data limit | data cap, limit, mobile data, cellular, per day, per month, used | Speed and sharing › Boost |
 
 ## How mobile data is held and released
 

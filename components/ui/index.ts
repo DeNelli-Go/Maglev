@@ -35,6 +35,8 @@ export { RadioCard } from './RadioCard';
 export type { RadioCardProps } from './RadioCard';
 export { RangeSlider } from './RangeSlider';
 export type { RangeSliderProps } from './RangeSlider';
+export { StepSlider } from './StepSlider';
+export type { StepSliderProps } from './StepSlider';
 export { TextField } from './TextField';
 export type { TextFieldProps, TextFieldRef } from './TextField';
 export { MorphButton, useMorphSettle } from './MorphButton';

@@ -224,7 +224,8 @@ Import primitives from `components/ui`. Each one reads the theme, meets the 44 d
 | `PressableScale` | Building a custom pressable with the standard press feel. | Anything a `Button`, `Chip` or `ListRow` already covers. | `style` (may take `pressed`), `scaleTo`, `feedback` (`scale` or `sink`), `haptic` |
 | `MorphButton` (and `useMorphSettle`) | The large Start or Download button of a screen that leaves once the download is added: pressed, it squeezes into the progress bar in 4 hard steps (220 ms), and `useMorphSettle` waits that long before the screen leaves. | A button that does not start a download. | `label`, `onPress`, `morphed`, `disabled` |
 | `RadioCard` | A single choice that needs an icon and a description, such as an onboarding option. | A plain list of choices (use `SegmentedControl` or `ListRow`). | `title`, `description`, `icon`, `selected`, `onPress`, `dashed` |
-| `RangeSlider` | Choosing a low and high stop on a track. | One value (use `SegmentedControl` or a stepper row). | `steps`, `low`, `high`, `onChange`, `labelLow`, `labelHigh`, `valueText`, `minGap` |
+| `RangeSlider` | Choosing a low and high stop on a track. | One value (use `StepSlider`). | `steps`, `low`, `high`, `onChange`, `labelLow`, `labelHigh`, `valueText`, `minGap` |
+| `StepSlider` | Choosing one value from stops on a track, with the value shown beside it (see `SliderSetting`). | A low and high pair (use `RangeSlider`). | `steps`, `index`, `onChange`, `label`, `valueText` |
 
 `NoticeHost` (`components/ui/NoticeHost.tsx`) is mounted once at the app root. You do not render it; you raise a notice (see Patterns).
 

@@ -1330,10 +1330,10 @@ const ALL_SETTINGS: SettingEntry[] = [
   ],
   ),
   e(
-    "network-boost",
+    "speed-boost",
     "Boost",
-    "network",
-    "Network",
+    "speed",
+    "Speed and sharing",
     [
     "boost",
     "speed up",
@@ -1355,12 +1355,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     "data usage",
     "cellular",
   ],
+    "Boost",
   ),
   e(
-    "network-boost-limit",
+    "speed-boost-limit",
     "Mobile data limit",
-    "network",
-    "Network",
+    "speed",
+    "Speed and sharing",
     [
     "data cap",
     "limit",
@@ -1380,10 +1381,10 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Boost",
   ),
   e(
-    "network-boost-period",
+    "speed-boost-period",
     "Count it",
-    "network",
-    "Network",
+    "speed",
+    "Speed and sharing",
     [
     "per day",
     "per month",
@@ -1395,10 +1396,10 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Boost",
   ),
   e(
-    "network-boost-month-start",
+    "speed-boost-month-start",
     "Month starts on",
-    "network",
-    "Network",
+    "speed",
+    "Speed and sharing",
     [
     "billing day",
     "plan renews",
@@ -1409,10 +1410,10 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Boost",
   ),
   e(
-    "network-boost-charging",
+    "speed-boost-charging",
     "Only while charging",
-    "network",
-    "Network",
+    "speed",
+    "Speed and sharing",
     [
     "charger",
     "plugged in",
