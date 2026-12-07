@@ -1390,7 +1390,7 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "speed-boost-period",
-    "Count it",
+    "Count data used",
     "speed",
     "Speed and sharing",
     [
@@ -1814,7 +1814,6 @@ const ALL_SETTINGS: SettingEntry[] = [
     "restart",
     "reboot",
     "continue",
-    "boot",
     "startup",
     "resume",
   ],
