@@ -1409,13 +1409,13 @@ export function cleanTitle(title: string): string {
     .replace(/^[\s._]+|[\s._]+$/g, '');
 }
 
-/** The file name without its extension: the cleaned title (else the site and id, else "Video"), then the height when there is one ("Title 1080p"). */
+/** The file name without its extension: the cleaned title (else the site and id, else "Video"), then the height when there is one ("Title 1080p"). A sound has none: its height only says which video it came from. */
 export function suggestedBaseName(info: VideoSiteInfo, option: VideoSiteOption): string {
   const site = cleanTitle(info.site);
   const fallback = cleanTitle(site && info.id ? `${site} ${info.id}` : site || info.id) || 'Video';
   const title = cleanTitle(info.title);
   const base = title && baseNameProblem(title) === null ? title : fallback;
-  return option.height ? `${base} ${option.height}p${option.hdr ? ' HDR' : ''}` : base;
+  return option.height && !option.audioOnly ? `${base} ${option.height}p${option.hdr ? ' HDR' : ''}` : base;
 }
 
 /** A photo's file name without its extension: the post's title, else the site, else "Photo". As `VideoSiteInfo.photoFileName`'s base. */
