@@ -860,6 +860,8 @@ export interface DownloadSnapshot {
    * `retryDownload` on such a download is Download again: from 0, same name.
    */
   fileMissing?: boolean;
+  /** True on a `finished` download whose move into the chosen folder failed. The file waits in app storage and the move is tried again. */
+  copyFailed?: boolean;
   /** Seconds spent downloading and then joining separate video and audio parts (not paused, queued or waiting). 0 for items from before 0.26: show "—". */
   activeSecs?: number;
   /** Unix seconds when the item first finished. 0 until then. */
@@ -1152,7 +1154,10 @@ export interface TypeFolderHealth {
 export interface StorageStatus {
   path: string;
   fallback: boolean;
+  /** The chosen folder can't be reached: its permission is gone or the folder itself was deleted. */
   safLost: boolean;
+  /** Why the latest move of a finished file into the chosen folder failed. Absent while nothing is failing. */
+  copyError?: string;
   typeFolders?: TypeFolderHealth[];
 }
 

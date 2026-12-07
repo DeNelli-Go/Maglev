@@ -59,6 +59,9 @@ const AUTH_REQUIRED_TEXT = 'This link needs you to sign in again. Paste the link
 const NO_APP_TEXT = 'No app on this phone can open this file.';
 /** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */
 export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
+/** A finished download whose move into the chosen folder failed. The file is safe in app storage and the move is tried again. */
+const COPY_FAILED_LEAD = "Couldn't save to your folder";
+const COPY_FAILED_TEXT = "Maglev couldn't move this file into your download folder. It is kept safe in the app. Pick the folder again in Storage settings and Maglev tries again.";
 const FILE_MISSING_TEXT = 'The file was deleted or moved outside Maglev. Download it again, or remove it from the list.';
 const PROBE_BLOCKED_BODY =
   'Your network settings block downloads right now. Open settings to change that, or add it anyway and it starts when downloads are allowed.';
@@ -323,6 +326,7 @@ export function downloadStatus(
       return mk('Finishing', 'muted', null, size, 'size');
     }
     case 'finished':
+      if (d.copyFailed) return mk(COPY_FAILED_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, COPY_FAILED_TEXT);
       if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
       if (d.sortFallback) {
         const rootLeaf = opts.rootName || (d.folder.split(/[\\/]/).filter(Boolean).pop() || 'Maglev');
@@ -415,6 +419,7 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
     return `${r.title}. ${r.body}`;
   }
   if (d.state === 'paused' && d.pausedBy === 'storage_unavailable') return FOLDER_GONE_TEXT;
+  if (d.state === 'finished' && d.copyFailed) return COPY_FAILED_TEXT;
   if (d.state === 'finished' && d.fileMissing) return FILE_MISSING_TEXT;
   if (d.debridJobId && d.state === 'needs_link') return null;
   if (d.state === 'needs_link' && d.error?.code === 'AUTH_REQUIRED') return AUTH_BODY;
