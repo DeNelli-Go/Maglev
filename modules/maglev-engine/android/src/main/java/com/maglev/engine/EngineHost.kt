@@ -1847,7 +1847,8 @@ object EngineHost {
                     if (SafStorageManager.readIntoStaging(c, tree, treeRel, File(folder, rel), Json.long(f["length"]))) read++
                 }
             }
-            if (read > 0) call { NativeCore.nativeRecheck(id) }
+            // Maglev's own check, not the user's: it must not let a torrent held for missing files go.
+            if (read > 0) call { NativeCore.nativeRecheck(id, false) }
         } catch (t: Throwable) {
             Log.w(TAG, "could not read the folder's files into staging", t)
         } finally {

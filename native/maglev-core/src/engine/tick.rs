@@ -279,6 +279,11 @@ impl MaglevEngine {
                 if m.allowed_anyway && stats.finished && !m.allowed_anyway_seeding {
                     m.allowed_anyway = false;
                 }
+                // A seed-limit waiver given so missing files could download ends once they are back. Only a checked
+                // torrent's "finished" counts, never one still being checked after a Recheck.
+                if matches!(rq, RqState::Live | RqState::Paused) {
+                    end_download_waiver(m, stats.finished);
+                }
 
                 let prev_uploaded = m.uploaded_base.saturating_add(m.last_uploaded_seen);
                 let (uploaded, base, last) =

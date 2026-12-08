@@ -174,8 +174,8 @@ pub fn settle_recheck(m: &mut TorrentMeta, finished: bool) -> bool {
     finished
 }
 
-/// Adds files found gone to the count while `files_missing` holds the torrent. The count only grows: a file that a
-/// scan couldn't look at this time (a stat that failed) stays counted, so the card's number never drops on its own.
+/// Adds files found gone to the count while `files_missing` holds the torrent. For the paths that only look for gone
+/// files (Resume, the planner's start, engine start); the file scan, which sees every file, uses `refresh_missing`.
 /// Nothing is written for a torrent the tag doesn't hold. Returns true when the count changed.
 pub fn grow_missing(m: &mut TorrentMeta, found: &[u32]) -> bool {
     if m.health.as_deref() != Some(HEALTH_FILES_MISSING) {
@@ -194,6 +194,25 @@ pub fn grow_missing(m: &mut TorrentMeta, found: &[u32]) -> bool {
     changed
 }
 
+/// The file scan's count while `files_missing` holds the torrent: the files it found gone (`found`), and of the files
+/// counted before only those it couldn't look at this time (`unknown`, a stat that failed), so a file put back leaves
+/// the count and one the scan couldn't read doesn't drop out on its own. Nothing is written for a torrent the tag
+/// doesn't hold. Returns true when the count changed.
+pub fn refresh_missing(m: &mut TorrentMeta, found: &[u32], unknown: &[u32]) -> bool {
+    if m.health.as_deref() != Some(HEALTH_FILES_MISSING) {
+        return false;
+    }
+    let mut next: Vec<u32> = found.to_vec();
+    next.extend(m.missing.iter().filter(|i| unknown.contains(i) && !found.contains(i)));
+    next.sort_unstable();
+    next.dedup();
+    if next == m.missing {
+        return false;
+    }
+    m.missing = next;
+    true
+}
+
 /// How many files the card says are gone: the ones counted while the tag holds and the ones found gone at engine
 /// start, each once. 0 for a torrent the tag doesn't hold.
 pub fn missing_count(m: &TorrentMeta) -> u32 {
@@ -204,16 +223,36 @@ pub fn missing_count(m: &TorrentMeta) -> u32 {
     u32::try_from(m.missing.len() + extra).unwrap_or(u32::MAX)
 }
 
-/// The user answered missing files with a download (Use same folder, or a Recheck): any pause goes the way Resume
-/// takes it away, so the missing files really download. A seed-limit stop is waived like Resume waives it, or the
-/// planner would stop the torrent again before a byte came in.
+/// The user answered missing files with a download (Use same folder, or a Recheck). The pause the missing files left
+/// goes, and so does a seed-limit stop, or the planner would stop the torrent again before a byte came in. That waiver
+/// lasts only until the torrent is finished again (`end_download_waiver`): the seed limits then apply as before. A
+/// pause by the user stays: the torrent waits paused with the tag gone, and the user's Resume starts it. Any other
+/// pause reason is a rule's, which the planner lifts on its next tick once the rule no longer blocks.
 pub fn release_for_download(m: &mut TorrentMeta) {
-    if m.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) {
-        m.limits_waived = true;
+    match m.paused_by.as_deref() {
+        Some(PAUSED_BY_SEED_LIMIT) => {
+            m.limits_waived = true;
+            m.waiver_until_finished = true;
+            m.paused_by = None;
+        }
+        Some(tag) if is_file_health_tag(tag) => m.paused_by = None,
+        _ => {}
     }
-    m.paused_by = None;
-    m.queued = true;
+    m.queued = m.paused_by.is_none();
     m.user_gen = m.user_gen.wrapping_add(1);
+}
+
+/// Ends the seed-limit waiver `release_for_download` gave, once the torrent is finished again: the missing files are
+/// back, so the seed limits apply again. A waiver from Resume (`waiver_until_finished` false) is the user's and stays.
+/// `finished` must come from a torrent librqbit has checked (live or paused), never one still checking. Returns true
+/// when it changed something.
+pub fn end_download_waiver(m: &mut TorrentMeta, finished: bool) -> bool {
+    if !(m.waiver_until_finished && finished) {
+        return false;
+    }
+    m.limits_waived = false;
+    m.waiver_until_finished = false;
+    true
 }
 
 /// A Recheck the user asked for on a torrent that `files_missing` holds, applied as the torrent is added back. The
@@ -572,10 +611,11 @@ mod tests {
     }
 
     #[test]
-    fn the_missing_count_only_grows_while_the_tag_holds() {
+    fn the_missing_count_follows_the_scan_while_the_tag_holds() {
         let mut m = TorrentMeta::default();
         // No tag: nothing is counted.
         assert!(!grow_missing(&mut m, &[1]));
+        assert!(!refresh_missing(&mut m, &[1], &[]));
         assert_eq!(missing_count(&m), 0);
         m.health = Some("files_missing".to_string());
         assert!(grow_missing(&mut m, &[2, 0]));
@@ -588,8 +628,16 @@ mod tests {
             .map(|(i, _)| i)
             .collect();
         assert_eq!(found, vec![0]);
-        assert!(!grow_missing(&mut m, &found));
+        assert!(!refresh_missing(&mut m, &found, &[2]));
         assert_eq!(missing_count(&m), 2);
+        // File 2 was put back and file 0 is still gone: the count drops to 1.
+        assert!(refresh_missing(&mut m, &[0], &[]));
+        assert_eq!(m.missing, vec![0]);
+        assert_eq!(missing_count(&m), 1);
+        // A file that was never counted and can't be read is not added.
+        assert!(!refresh_missing(&mut m, &[0], &[7]));
+        assert_eq!(m.missing, vec![0]);
+        m.missing = vec![0, 2];
         // Files found gone at engine start count once, beside the scan's.
         m.lost_files = vec![2, 5];
         assert_eq!(missing_count(&m), 3);
@@ -610,7 +658,12 @@ mod tests {
         assert_eq!(m.health, None);
         assert!(m.lost_files.is_empty() && m.missing.is_empty());
         assert_eq!(m.paused_by, None);
-        assert!(m.limits_waived && m.queued);
+        assert!(m.limits_waived && m.waiver_until_finished && m.queued);
+        // Still downloading: the waiver holds. Finished again: it ends, and the seed limit applies.
+        assert!(!end_download_waiver(&mut m, false));
+        assert!(m.limits_waived);
+        assert!(end_download_waiver(&mut m, true));
+        assert!(!m.limits_waived && !m.waiver_until_finished);
         // Another torrent's recheck changes nothing here.
         let mut other = TorrentMeta::default();
         other.health = Some("files_changed".to_string());
@@ -618,6 +671,36 @@ mod tests {
         assert!(!start_missing_recheck(&mut other));
         assert_eq!(other.paused_by.as_deref(), Some("user"));
         assert_eq!(other.health.as_deref(), Some("files_changed"));
+    }
+
+    #[test]
+    fn a_download_answer_keeps_a_pause_by_the_user() {
+        let mut m = TorrentMeta::default();
+        m.health = Some("files_missing".to_string());
+        m.paused_by = Some("user".to_string());
+        assert!(start_missing_recheck(&mut m));
+        assert_eq!(m.health, None);
+        assert_eq!(m.paused_by.as_deref(), Some("user"), "the user's pause stays");
+        assert!(!m.queued && !m.limits_waived && !m.waiver_until_finished);
+        // The pause the tag left goes; a rule's pause is left for the planner.
+        let mut held = TorrentMeta::default();
+        held.paused_by = Some("files_missing".to_string());
+        release_for_download(&mut held);
+        assert_eq!(held.paused_by, None);
+        assert!(held.queued);
+        let mut rule = TorrentMeta::default();
+        rule.paused_by = Some("wifi_only".to_string());
+        release_for_download(&mut rule);
+        assert_eq!(rule.paused_by.as_deref(), Some("wifi_only"));
+        assert!(!rule.queued);
+    }
+
+    #[test]
+    fn a_waiver_from_resume_outlives_the_finish() {
+        let mut m = TorrentMeta::default();
+        m.limits_waived = true;
+        assert!(!end_download_waiver(&mut m, true));
+        assert!(m.limits_waived);
     }
 
     #[test]

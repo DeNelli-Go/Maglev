@@ -1384,7 +1384,7 @@ fn downloads_again(engine: &Arc<MaglevEngine>, id: &str, hash: Id20) {
 #[test]
 fn a_recheck_after_a_delete_downloads_the_file_and_is_not_held_again() {
     let (engine, base, id, dir, hash) = finished_then_b_deleted("missing-recheck");
-    engine.recheck(&id).unwrap();
+    engine.recheck(&id, true).unwrap();
     {
         let meta = engine.meta.lock();
         let m = meta.get(&id).unwrap();
@@ -1394,6 +1394,43 @@ fn a_recheck_after_a_delete_downloads_the_file_and_is_not_held_again() {
     }
     assert!(dir.join("b.bin").exists(), "the add made the deleted file again for its pieces");
     downloads_again(&engine, &id, hash);
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Maglev's own check after reading a folder into staging is not the user's answer: it never lifts a seed-limit stop
+// or waives the limit, so a torrent stopped by its seed limit stays stopped.
+#[test]
+fn maglevs_own_recheck_does_not_release_a_seed_limit_stop() {
+    let (engine, base, id, _dir, _hash) = finished_then_b_deleted("missing-own-recheck");
+    engine.meta.lock().update(&id, |m| m.paused_by = Some(PAUSED_BY_SEED_LIMIT.to_string()));
+    engine.recheck(&id, false).unwrap();
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.paused_by.as_deref(), Some(PAUSED_BY_SEED_LIMIT));
+        assert!(!m.limits_waived && !m.waiver_until_finished);
+    }
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The user had paused the torrent before its file was deleted. Recheck clears the tag and the count but keeps that
+// pause: the planner leaves the torrent paused until the user resumes it.
+#[test]
+fn a_recheck_keeps_the_users_pause() {
+    let (engine, base, id, _dir, _hash) = finished_then_b_deleted("missing-user-pause");
+    engine.meta.lock().update(&id, |m| m.paused_by = Some(PAUSED_BY_USER.to_string()));
+    engine.recheck(&id, true).unwrap();
+    let _ = engine.run(OP_TIMEOUT, engine.tick());
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.health, None);
+        assert_eq!(m.paused_by.as_deref(), Some(PAUSED_BY_USER));
+        assert!(!m.queued);
+        assert_eq!(missing_of(m), 0);
+    }
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -1411,6 +1448,7 @@ fn use_same_folder_under_a_seed_limit_stop_downloads_the_missing_file() {
         assert_eq!(m.health, None);
         assert_eq!(m.paused_by, None);
         assert!(m.limits_waived, "the seed limit is waived like Resume waives it");
+        assert!(m.waiver_until_finished, "only until the torrent is finished again");
         assert_eq!(missing_of(m), 0);
     }
     downloads_again(&engine, &id, hash);

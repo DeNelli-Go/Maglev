@@ -40,8 +40,9 @@ use crate::debrid::jobs::{now_ms as debrid_now_ms, DebridJobs, NotCached, Settin
 use crate::debrid::signin::SignIn;
 use crate::http_dl::{AddedDownload, Downloads, ProbeResult};
 use crate::file_health::{
-    bitfield_complete, classify_files, folder_scannable, grow_missing, health_change, lost_while_closed,
-    may_have_had_data, missing_count, refresh_mtimes, release_for_download, rollup, scan_owns, settle_recheck,
+    bitfield_complete, classify_files, end_download_waiver, folder_scannable, grow_missing, health_change,
+    lost_while_closed, may_have_had_data, missing_count, refresh_missing, refresh_mtimes, release_for_download, rollup,
+    scan_owns, settle_recheck,
     start_missing_recheck, snapshot_step, stat_path, FileProbe, FileStamp, FileState, HealthChange, HealthStore, OnDisk,
     SnapshotStep, StartFile,
 };

@@ -998,17 +998,21 @@ impl MaglevEngine {
                 // Progress went down on purpose; the snapshot of those files is stale.
                 // A resume that found the files gone left a FILES_MISSING error behind; the planner
                 // never restarts an errored torrent, so it would stay stopped after "Download again".
-                // A pause by the user or a seed limit would keep the files from downloading, which is the answer
-                // the user just gave: it goes the way Resume takes it away (seed limits waived).
+                // The tag, the count and the pause the tag left go in one update, so no tick sees the torrent let go
+                // while still tagged. A seed-limit stop goes too (waived until finished again); a pause by the user
+                // stays (`release_for_download`).
                 self.meta.lock().update(&id, |m| {
                     m.max_progress_bytes = 0;
                     if m.last_error.as_ref().map(|e| e.code) == Some(ErrorCode::FilesMissing) {
                         m.last_error = None;
                     }
+                    m.health = None;
+                    m.lost_files.clear();
+                    m.missing.clear();
                     release_for_download(m);
                 });
+                self.save_meta();
                 self.forget_file_snapshot(&id);
-                self.set_meta_health(&id, None);
             }
             "folder" => {
                 self.refuse_folder_change_if_debrid_owns(&id)?;

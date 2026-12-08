@@ -254,11 +254,18 @@ impl MaglevEngine {
             .filter(|(_, s)| *s == FileState::Missing)
             .map(|(i, _)| *i)
             .collect();
+        // Files this scan couldn't look at: a file counted as gone before stays counted only if it is one of these.
+        let unknown: Vec<u32> = probes
+            .iter()
+            .filter(|p| p.included && !p.padding && p.on_disk == OnDisk::Unknown)
+            .map(|p| p.index)
+            .collect();
         match health_change(health.as_deref(), found) {
             HealthChange::Keep => {
-                // Still missing: count any file that went since the last scan.
+                // Still missing: the count is what this scan found, so a file that went since the last scan joins it
+                // and one that was put back leaves it.
                 if health.as_deref() == Some(HEALTH_FILES_MISSING) && found == Some(HEALTH_FILES_MISSING) {
-                    self.remember_missing(id, &missing);
+                    self.remember_missing(id, &missing, &unknown);
                 }
                 false
             }
@@ -267,7 +274,7 @@ impl MaglevEngine {
                     return false;
                 }
                 if tag == HEALTH_FILES_MISSING {
-                    self.remember_missing(id, &missing);
+                    self.remember_missing(id, &missing, &unknown);
                 }
                 self.tick_soon().await;
                 true
@@ -301,10 +308,11 @@ impl MaglevEngine {
     /// Counts files found gone while `files_missing` holds the torrent, so the snapshot can say how many ("2 files
     /// missing") for files deleted while Maglev was open too. Only the count (`missing`) is written, never
     /// `lost_files`, and only while the tag still holds: a Recheck that cleared it must not get the count back.
-    pub(super) fn remember_missing(&self, id: &str, missing: &[u32]) {
+    /// `unknown` are the files the scan couldn't look at (see `refresh_missing`).
+    pub(super) fn remember_missing(&self, id: &str, missing: &[u32], unknown: &[u32]) {
         let mut changed = false;
         self.meta.lock().update(id, |m| {
-            changed = grow_missing(m, missing);
+            changed = refresh_missing(m, missing, unknown);
         });
         if changed {
             self.save_meta();
