@@ -12,7 +12,7 @@ function hostOf(url: string): string {
 }
 
 /**
- * "YouTube video", "Instagram post", "JioSaavn song" or "Link to example.com" for a web link; null for anything
+ * "YouTube video", "Instagram post", "JioSaavn song" (only a real song page) or "Link to example.com" for a web link; null for anything
  * else (empty, a magnet, half-typed text), so the field shows its usual help.
  */
 export function recognisedLink(text: string): string | null {
@@ -24,8 +24,20 @@ export function recognisedLink(text: string): string | null {
   if (!/\.[a-z]{2,}$/i.test(host)) return null;
   if (isVideoLink(u)) {
     const site = videoSiteName(u);
-    // A music site's pages are songs, or an album or playlist of them.
-    if (site && isMusicLink(u)) return isPlaylistUrl(u) ? recognisedCopy.songs(site) : recognisedCopy.song(site);
+    if (site && isMusicLink(u)) {
+      const path = /^https?:\/\/[^/?#]+(\/[^?#]*)?/i.exec(u)?.[1] ?? '/';
+      if (site === 'JioSaavn') {
+        // JioSaavn pages are not all songs: name an artist or featured page for what it is, and any page that is none of
+        // those, a song or an album or playlist, only by its address.
+        if (isPlaylistUrl(u)) {
+          if (/^\/artist\//.test(path)) return recognisedCopy.artist(site);
+          if (/^\/featured\//.test(path)) return recognisedCopy.featured(site);
+          return recognisedCopy.songs(site);
+        }
+        return /^\/(?:s\/)?song\//.test(path) ? recognisedCopy.song(site) : recognisedCopy.other(host);
+      }
+      return isPlaylistUrl(u) ? recognisedCopy.songs(site) : recognisedCopy.song(site);
+    }
     if (site) return POST_SITES.has(site) ? recognisedCopy.post(site) : recognisedCopy.video(site);
   }
   return recognisedCopy.other(host);
