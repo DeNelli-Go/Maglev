@@ -642,28 +642,40 @@ async fn the_download_json_carries_the_page_url() {
 
 #[test]
 fn a_lost_login_asks_to_sign_in_again() {
-    let e = needs_link_info(None, true, false);
+    let e = needs_link_info(None, true, false, false);
     assert_eq!(e.code, "AUTH_REQUIRED");
     assert_eq!(e.message, "Sign in again: paste the link again.");
-    assert_eq!(needs_link_info(Some(401), false, false).code, "AUTH_REQUIRED");
-    let gone = needs_link_info(Some(410), true, false);
+    assert_eq!(needs_link_info(Some(401), false, false, false).code, "AUTH_REQUIRED");
+    let gone = needs_link_info(Some(410), true, false, false);
     assert_eq!(gone.code, "LINK_EXPIRED");
     assert_eq!(gone.http_status, Some(410));
-    assert_eq!(needs_link_info(None, false, false).code, "LINK_EXPIRED");
+    assert_eq!(needs_link_info(None, false, false, false).code, "LINK_EXPIRED");
+}
+
+#[test]
+fn a_video_site_link_lost_on_restart_has_expired_not_asked_for_a_sign_in() {
+    // Its signed query and the read's cookies were in memory only: the app reads the page again for a fresh link.
+    let e = needs_link_info(None, true, false, true);
+    assert_eq!(e.code, "LINK_EXPIRED");
+    assert_eq!(e.message, "This link expired. Maglev will fetch a fresh one.");
+    assert_eq!(needs_link_info(Some(410), true, false, true).message, "This link expired. Maglev will fetch a fresh one.");
+    // A refusal stays a refusal, and a 401 still asks for a sign in.
+    assert_eq!(needs_link_info(Some(403), true, false, true).code, "LINK_REFUSED");
+    assert_eq!(needs_link_info(Some(401), true, false, true).code, "AUTH_REQUIRED");
 }
 
 #[test]
 fn a_403_is_a_refused_link_unless_the_link_carried_a_login() {
     // No sign-in details: the site refused the link.
-    let e = needs_link_info(Some(403), false, false);
+    let e = needs_link_info(Some(403), false, false, false);
     assert_eq!(e.code, "LINK_REFUSED");
     assert_eq!(e.message, "The site refused this link. Open its page again, then retry.");
     assert_eq!(e.http_status, Some(403));
     // Browser cookies set `needs_login` but never `link_login`: still a refused link.
-    assert_eq!(needs_link_info(Some(403), true, false).code, "LINK_REFUSED");
+    assert_eq!(needs_link_info(Some(403), true, false, false).code, "LINK_REFUSED");
     // A user name and password in the link: a sign in.
-    assert_eq!(needs_link_info(Some(403), true, true).code, "AUTH_REQUIRED");
-    assert_eq!(needs_link_info(Some(401), false, false).code, "AUTH_REQUIRED");
+    assert_eq!(needs_link_info(Some(403), true, true, false).code, "AUTH_REQUIRED");
+    assert_eq!(needs_link_info(Some(401), false, false, false).code, "AUTH_REQUIRED");
 }
 
 #[test]
@@ -1065,6 +1077,36 @@ fn restore_sends_a_download_that_needs_a_login_to_needs_link() {
     assert_eq!(d.state_of("dl_a"), Some(State::NeedsLink));
     let snap = d.snapshots();
     assert_eq!(snap[0]["error"]["code"], "AUTH_REQUIRED");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn restore_sends_a_video_site_download_to_needs_link_as_an_expired_link() {
+    // A TikTok link: signed, and fetched with the read's cookies, which a restart loses. Also a record an older build
+    // saved as "Needs sign-in" while it waited: it loads as an expired link the app refreshes from its page.
+    let (rt, dir) = (rt(), tmp("read-login"));
+    let rec = |id: &str, state| DlRecord {
+        id: id.into(),
+        state,
+        needs_login: true,
+        from_read: true,
+        page_url: Some("https://www.tiktok.com/@a/video/1".into()),
+        ..DlRecord::default()
+    };
+    std::fs::write(
+        dir.join(STORE_FILE),
+        serde_json::to_vec(&StoreFile { version: 1, downloads: vec![rec("dl_a", State::Downloading), rec("dl_b", State::NeedsLink)] })
+            .unwrap(),
+    )
+    .unwrap();
+    let d = manager(&rt, &dir, &[]);
+    for id in ["dl_a", "dl_b"] {
+        assert_eq!(d.state_of(id), Some(State::NeedsLink));
+        let snap = d.snapshots();
+        let s = snap.iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!(s["error"]["code"], "LINK_EXPIRED", "{id}");
+        assert_eq!(s["error"]["message"], "This link expired. Maglev will fetch a fresh one.", "{id}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

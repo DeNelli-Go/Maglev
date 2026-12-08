@@ -118,7 +118,7 @@ impl Downloads {
                     rec.state = st;
                     rec.paused_tag = None;
                     rec.status = None;
-                    rec.error = Some(needs_link_info(None, true, false));
+                    rec.error = Some(needs_link_info(None, true, false, rec.from_read));
                 }
             }
             inner.live.insert(rec.id.clone(), Live::default());

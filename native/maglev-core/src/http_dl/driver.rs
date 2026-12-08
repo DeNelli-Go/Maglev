@@ -72,6 +72,8 @@ const REFUSED_COPY: &str = "The site refused this link. Open its page again, the
 const REFUSED_PROBE_COPY: &str =
     "The site refused this link. Open the page in Maglev's browser and start the download from there, or paste a fresh link.";
 const EXPIRED_COPY: &str = "This link has expired. Paste a new one.";
+/// A link from a video-site read: the app reads the page again for a fresh one (`refreshVideoSiteDownload`).
+const READ_EXPIRED_COPY: &str = "This link expired. Maglev will fetch a fresh one.";
 const STALLED_COPY: &str = "The server stopped sending data. Try again later.";
 const LOCAL_REDIRECT_COPY: &str = "A redirect tried to send Maglev to a device on your network, so it stopped.";
 const LAN_ADDRESS_COPY: &str = "This address points to a device on your network.";
@@ -474,13 +476,20 @@ fn error_message(e: DlError, status: Option<u16>) -> String {
 /// (`link_login`), or a restart that lost the secrets (no status), is a sign in. Any other 403 is a refused link
 /// (`LINK_REFUSED`): sites refuse requests that lack the page's headers or carry a token that expired. Browser
 /// cookies never make a 403 a sign in. Anything else (410, 404, an expired signed link) is an expired link.
-fn needs_link_info(status: Option<u16>, needs_login: bool, link_login: bool) -> DlErrInfo {
+///
+/// `read_page`: the link came from a video-site read (`from_read`). Its signed query and the cookies the read set
+/// lived in memory only, so a restart that lost them is an expired link, not a sign in: nobody signed in, and the
+/// app reads the page again for a fresh link, which only `LINK_EXPIRED` and `LINK_REFUSED` trigger.
+fn needs_link_info(status: Option<u16>, needs_login: bool, link_login: bool, read_page: bool) -> DlErrInfo {
     let refused = status == Some(403) && !link_login;
-    let auth = status == Some(401) || (status == Some(403) && link_login) || (status.is_none() && needs_login);
+    let lost = status.is_none() && needs_login;
+    let auth = status == Some(401) || (status == Some(403) && link_login) || (lost && !read_page);
     let (code, message) = if refused {
         ("LINK_REFUSED", REFUSED_COPY)
     } else if auth {
         ("AUTH_REQUIRED", AUTH_AGAIN_COPY)
+    } else if read_page {
+        ("LINK_EXPIRED", READ_EXPIRED_COPY)
     } else {
         ("LINK_EXPIRED", EXPIRED_COPY)
     };
