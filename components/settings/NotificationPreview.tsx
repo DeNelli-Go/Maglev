@@ -10,7 +10,7 @@ export type NotificationPreviewKind = 'summary' | 'each';
 type File = (typeof copy.files)[number];
 
 /**
- * A small drawn notification shade: the app mark, the real notification words and a bar. Static on purpose
+ * A small drawn notification shade labelled "Example": the app mark, the real notification words and a bar. Static on purpose
  * (nothing moves, so it needs no reduce-motion branch) and hidden from screen readers; the card around it
  * carries the words. `bigOwn` adds one separate big download under the summary.
  */
@@ -18,7 +18,7 @@ export function NotificationPreview({ kind, bigOwn = false }: { kind: Notificati
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
 
-  const notice = (title: string, text: string, pct?: number, actions = false) => (
+  const notice = (title: string, text: string, pct?: number, actions: readonly string[] = [], rows: readonly File[] = []) => (
     <View style={s.notice} key={title}>
       <View style={s.head}>
         <MaglevMark height={9} />
@@ -27,30 +27,41 @@ export function NotificationPreview({ kind, bigOwn = false }: { kind: Notificati
       <Text style={s.title} numberOfLines={1}>
         {title}
       </Text>
-      <Text style={s.text} numberOfLines={1}>
-        {text}
-      </Text>
+      {text ? (
+        <Text style={s.text} numberOfLines={1}>
+          {text}
+        </Text>
+      ) : null}
       {pct !== undefined ? (
         <View style={s.track}>
           <View style={[s.fill, { width: `${pct}%` }]} />
         </View>
       ) : null}
-      {actions ? (
+      {rows.map((r) => (
+        <Text key={r.file} style={s.text} numberOfLines={1}>
+          {r.file} · {r.pct}%
+        </Text>
+      ))}
+      {actions.length ? (
         <View style={s.actions}>
-          <Text style={s.action}>{copy.pause}</Text>
-          <Text style={s.action}>{copy.cancel}</Text>
+          {actions.map((a) => (
+            <Text key={a} style={s.action}>
+              {a}
+            </Text>
+          ))}
         </View>
       ) : null}
     </View>
   );
-  const child = (f: File) => notice(f.file, f.text, f.pct, true);
+  const child = (f: File) => notice(f.file, f.text, f.pct, [copy.pause, copy.cancel]);
+  const summaryActions = [copy.pauseAll, copy.openMaglev];
   const [first, second, third] = copy.files;
 
   let body: React.ReactNode;
   if (kind === 'each') {
     body = (
       <>
-        <Text style={s.group}>{copy.eachSummaryTitle}</Text>
+        {notice(copy.eachSummaryTitle, copy.eachSummaryText)}
         {child(first)}
         {child(second)}
         {child(third)}
@@ -59,16 +70,17 @@ export function NotificationPreview({ kind, bigOwn = false }: { kind: Notificati
   } else if (bigOwn) {
     body = (
       <>
-        {notice(copy.bigSummaryTitle, copy.bigSummaryText, 56)}
+        {notice(copy.bigSummaryTitle, '', 56, summaryActions, [first, second])}
         {child(third)}
       </>
     );
   } else {
-    body = notice(copy.summaryTitle, copy.summaryText, 56);
+    body = notice(copy.summaryTitle, '', 56, summaryActions, copy.files);
   }
 
   return (
     <View style={s.shade} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Text style={s.example}>{copy.example}</Text>
       {body}
     </View>
   );
@@ -86,5 +98,5 @@ const makeStyles = (c: ThemeColors) =>
     fill: { height: 4, backgroundColor: c.download },
     actions: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.xs },
     action: { ...type.bodyStrong, fontSize: type.size.sm, color: c.accentText },
-    group: { ...type.bodyStrong, fontSize: type.size.sm, color: c.textMuted, paddingHorizontal: spacing.xs },
+    example: { ...type.body, fontSize: type.size.sm, color: c.textFaint, paddingHorizontal: spacing.xs },
   });

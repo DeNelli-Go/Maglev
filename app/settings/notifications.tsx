@@ -36,7 +36,7 @@ export default function NotificationSettings() {
                 description={copy.summaryBody}
                 selected={notices.downloads !== 'each'}
                 onPress={mode('summary')}
-                accessibilityLabel={`${copy.summaryTitle}. ${notices.bigOwn ? previewCopy.spokenSummaryBig : previewCopy.spokenSummary}`}
+                accessibilityLabel={`${copy.summaryTitle}. ${copy.summaryBody} ${notices.bigOwn ? previewCopy.spokenSummaryBig : previewCopy.spokenSummary}`}
                 preview={<NotificationPreview kind="summary" bigOwn={notices.bigOwn} />}
               />
               <RadioCard
@@ -45,7 +45,7 @@ export default function NotificationSettings() {
                 description={copy.eachBody}
                 selected={notices.downloads === 'each'}
                 onPress={mode('each')}
-                accessibilityLabel={`${copy.eachTitle}. ${previewCopy.spokenEach}`}
+                accessibilityLabel={`${copy.eachTitle}. ${copy.eachBody} ${previewCopy.spokenEach}`}
                 preview={<NotificationPreview kind="each" />}
               />
             </View>
