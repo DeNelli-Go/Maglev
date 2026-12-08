@@ -316,6 +316,17 @@ class MuxJobsTest {
         assertFalse(j.output.exists())
     }
 
+    @Test fun aMovedPartIsDeletedNotRenamedBackWhenTheDownloadWasRemovedMeanwhile() {
+        val dir = tmp.newFolder()
+        val j = MuxJob("e", dir.path, "song.m4a", extractAudio = true, convert = m4a)
+        j.source.writeText("the song")
+        val told = Told().also { it.accept = false }
+        val r = MuxRunner.run(j, { _, _, _ -> }, told::finish, convert = { s, o, _ -> assertTrue(s.renameTo(o)); true }, stillWanted = { false })
+        assertEquals(MuxOutcome.NOT_REPORTED, r)
+        assertFalse(j.output.exists())
+        assertFalse(j.source.exists())
+    }
+
     @Test fun aCopyIsRemovedNotRenamedToThePartWhenThePartWentMeanwhile() {
         // The download was removed while its sound was saved: Rust deleted the part, and the copy must not take its name.
         val dir = tmp.newFolder()

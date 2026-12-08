@@ -2898,6 +2898,7 @@ object EngineHost {
                             Log.i(TAG, "extractAudio ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
+                    stillWanted = { muxTracker.isWaiting(job.id) },
                     convert = convert@{ src, o, spec ->
                         if (spec.format == "m4a") return@convert saveM4a(c, job.id, src, o, spec)
                         val opus = spec.format == "opus"

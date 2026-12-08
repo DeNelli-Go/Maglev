@@ -39,7 +39,7 @@ internal object M4aRoute {
 
     private const val COPY_BUFFER = 1 shl 20
 
-    private const val NAME_TAKEN = "The output file already exists"
+    private const val NAME_TAKEN = "A file with that name appeared in the folder. Try again."
 
     /** What goes into the tags: [cover] is a JPEG already sized for a tag (see [Mp3Converter.prepareCover]), empty for none. */
     class Spec(val title: String, val artist: String, val album: String, val track: Int, val cover: ByteArray) {
@@ -82,9 +82,13 @@ internal object M4aRoute {
                 throw c
             } catch (_: NameTaken) {
                 throw StreamMuxer.MuxException(NAME_TAKEN)
+            } catch (e: StreamMuxer.MuxException) {
+                // The copy-out inside [tagged] failed (storage full, say): the untagged save below would run the same
+                // copy again, so its real error goes to the person now.
+                throw e
             } catch (t: Throwable) {
                 // An old engine without the writer, a file it can't read, a full disk: the sound is saved without tags.
-                Log.w(TAG, "saved without tags (${t.javaClass.simpleName}: ${t.message})")
+                Log.w(TAG, "saved without tags (${t.javaClass.simpleName})")
                 null
             }
             if (route != null) {

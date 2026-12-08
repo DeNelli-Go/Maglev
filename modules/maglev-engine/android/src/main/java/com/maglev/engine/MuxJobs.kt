@@ -127,7 +127,8 @@ internal object MuxRunner {
      * - If Rust cannot be told, a file this run created is removed so no orphan stays behind. When [convert] answered
      *   true it moved the downloaded part itself into place (an M4A kept as it came, with no room for a copy), so the
      *   output holds the only bytes: it is moved back to the part instead, so the next poll starts over from the
-     *   download, and kept when even that fails.
+     *   download, and kept when even that fails. When the download was removed meanwhile ([stillWanted] false) the moved
+     *   output is deleted instead, since nobody owns the part any more.
      */
     fun run(
         job: MuxJob,
@@ -136,6 +137,7 @@ internal object MuxRunner {
         extract: (File, File) -> Unit = { _, _ -> throw StreamMuxer.MuxException("Audio extraction isn't configured") },
         convert: (File, File, AudioConvert) -> Boolean = { _, _, _ -> throw StreamMuxer.MuxException("Audio conversion isn't configured") },
         remux: (File, File) -> Unit = { _, _ -> throw StreamMuxer.MuxException("The MP4 rewrap isn't configured") },
+        stillWanted: () -> Boolean = { true },
     ): MuxOutcome {
         val out = job.output
         var ok = false
@@ -186,7 +188,9 @@ internal object MuxRunner {
         if (ok && createdNow) {
             try {
                 // A rename is one step, so after a process death mid-move the bytes are under one name or the other.
-                if (moved) {
+                // Only while the download still waits: once it was removed Rust deleted its part, and a part renamed back
+                // would be an orphan nobody owns.
+                if (moved && stillWanted()) {
                     if (!out.renameTo(job.source)) return MuxOutcome.NOT_REPORTED
                 } else {
                     out.delete()
