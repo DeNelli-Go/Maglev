@@ -70,20 +70,24 @@ Two mistakes the first draft of the model made, which the code must not make eit
 
 ## Actions and the code they stand for
 
-The group code does not exist yet. Each row names the file that gets it.
+One action is one call into the tab store (`utils/browser/tabStore.ts`), which runs one pure function of `utils/browser/tabs.ts` and commits its result at once: there is no step in between where another action could see half of it.
 
 | Action | Code |
 |---|---|
-| `NewTab`, `Select`, `CloseTab`, `UndoClose` | `utils/browser/tabs.ts` `openTab`, `selectTab`, `closeTab`, `undoClose` (they gain the group fields), `utils/browser/tabStore.ts` |
-| `NewGroup`, `AddToGroup`, `AddToNewGroup`, `RemoveFromGroup`, `Ungroup`, `DeleteGroup` | New pure functions beside them in `utils/browser/tabs.ts`, called from `components/browser/TabSwitcher.tsx` and the new group page |
-| `OpenLink`, `OpenLinkInGroup` | `app/browser.tsx` `openLinkInTab` and the new-window handler; the row in `components/browser/LinkMenu.tsx` |
-| `Swipe` | `utils/browser/tabSwipe.ts` and the `strip` passed to `components/browser/AddressSwipe.tsx` from `app/browser.tsx` |
-| `ToggleLinkPref` | `utils/prefs/browser.ts` and its row in Settings, Browser |
-| `PrivateOn`, `PrivateOff` | `tabStore.ts` `onPrefs` (deletes the saved tabs and groups, or drops them) |
-| `Save`, group writes | `utils/history/store.ts` `saveTabs` (tabs and groups in one transaction) |
-| `YouOpenMaglev` | `tabStore.ts` `ensureRestored` and `tabs.ts` `restoreTabs` |
-| `UndoMove` | The Undo of the "Added to <name>." notice, in `app/browser.tsx`, calling a new `undoMove` in `utils/browser/tabs.ts` |
-| `UndoEnds` | The notice's timeout in `app/browser.tsx` (`UNDO_MS`) |
+| `NewTab`, `Select`, `CloseTab`, `UndoClose` | `utils/browser/tabs.ts` `openTab`, `selectTab`, `closeTab`, `undoClose` (a close that empties a group deletes it and puts its whole record in the Undo payload); `tabStore.ts` `open`, `select`, `close`, `undo` |
+| `NewGroup` | `tabs.ts` `createGroup`, from "New tab group" in the Tabs list menu (`components/browser/TabSwitcher.tsx`, `GroupSheet.tsx`) |
+| `AddToGroup`, `AddToNewGroup` | `tabs.ts` `addToGroup` (refuses a group of the other kind), `addToNewGroup`, `pickerGroups` (the picker's list); from `TabMenu.tsx` and `GroupPicker.tsx`, with the notice in `components/browser/useGroupActions.ts` |
+| `RemoveFromGroup`, `Ungroup`, `DeleteGroup` | `tabs.ts` `removeFromGroup`, `ungroup`, `deleteGroup`; from `components/browser/GroupPage.tsx` (menu, drag, screen-reader actions) and the × on a group card |
+| `OpenLink` | `app/browser.tsx` `linkGroup`, used by `openLinkInTab`, the new-window handler and the pop-up card's Open |
+| `OpenLinkInGroup` | `tabs.ts` `openInGroup`; the row in `components/browser/LinkMenu.tsx`, hidden on a normal tab while private browsing is on |
+| `Swipe` | `tabs.ts` `swipeStrip`, passed as `strip` to `components/browser/AddressSwipe.tsx` from `app/browser.tsx`; `utils/browser/tabSwipe.ts` stops at the ends |
+| strip (`StripMatchesTab`) | `tabs.ts` `activeGroup`, read on every render of `app/browser.tsx` to show `components/browser/GroupStrip.tsx` |
+| `ToggleLinkPref` | `utils/prefs/browser.ts` `openLinksInGroup` and its row in `app/settings/browser-general.tsx` |
+| `PrivateOn`, `PrivateOff` | `tabStore.ts` `onPrefs` (deletes the saved tabs and groups, or drops them; bumps the Undo epoch so the Undo window ends) |
+| `Save`, group writes | `tabStore.ts` `commit` (a change to groups calls `saveNow`, others the 500 ms save); `utils/history/index.ts` `saveTabsNow`; `utils/history/store.ts` `saveTabs` (tabs and groups in one transaction) |
+| `YouOpenMaglev` | `tabStore.ts` `ensureRestored` and `tabs.ts` `restoreTabs` (repairs missing groups, empty groups, unknown colours) |
+| `UndoMove` | The Undo of the "Added to &lt;name&gt;." notice (`useGroupActions.ts`), calling `tabs.ts` `undoMove` |
+| `UndoEnds` | The notice's timeout (`UNDO_MS` in `app/browser.tsx`) |
 | `YouGoHome`, `AndroidKillsMaglev` | Android does these. No Maglev code runs. |
 
 ## What the model leaves out
