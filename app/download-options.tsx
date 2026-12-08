@@ -38,7 +38,7 @@ import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
-  videoSiteErrorAction, videoSiteErrorMessage, siteDisplayName, photoBaseName, photoPage, postLink, type SoundQuality, type VideoSiteErrorDetails,
+  videoSiteErrorAction, videoSiteErrorMessage, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, type SoundQuality, type VideoSiteErrorDetails,
   type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -287,7 +287,7 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
         }
         setRefresh(null);
         setErrorCode(code);
-        setErrorText(videoSiteErrorMessage(code, details));
+        setErrorText(videoSiteErrorMessage(code, details, isPostLink(url)));
         setErrorDetails(details ?? null);
         setPhase('error');
       };
@@ -668,8 +668,8 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
         <EmptyBlock
           icon="warning"
           error
-          title={url ? videoReadErrorTitle(errorCode) : empty.addDownload.badLink.title}
-          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined)}
+          title={url ? videoReadErrorTitle(errorCode, isPostLink(url)) : empty.addDownload.badLink.title}
+          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url))}
           primary={
             canRetry
               ? { label: C.tryAgain, onPress: () => void startRead(true, null) }
@@ -855,7 +855,8 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
             mono
             multiline
             minLines={1}
-            trailing={<Text style={styles.ext}>{single ? dotExt(firstExt) : ` 2${dotExt(firstExt)}…`}</Text>}
+            // Only the extension: the numbered names are explained under the field, and a longer suffix got cut off beside a wrapped name.
+            trailing={<Text style={styles.ext}>{dotExt(firstExt)}</Text>}
             error={nameError ?? undefined}
             accessibilityLabel="File name"
           />

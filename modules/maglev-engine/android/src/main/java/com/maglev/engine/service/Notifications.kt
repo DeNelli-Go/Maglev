@@ -314,7 +314,7 @@ object Notifications {
      * The one notification with the one sound, when a batch is over. A single file opens itself ([openFile], built
      * when it finished); more than one opens Transfers. Replaces the one still showing and sounds again.
      */
-    fun batchDone(context: Context, done: DownloadBatch.Done, openFile: PendingIntent?): Notification {
+    fun batchDone(context: Context, done: DownloadBatch.Done, openFile: PendingIntent?, quiet: Boolean = false): Notification {
         val names = done.saved.map { it.name }
         val single = done.saved.size == 1 && done.stopped == 0 && done.paused == 0
         val title = DownloadNoticeText.batchTitle(names, done.stopped, done.paused)
@@ -324,8 +324,9 @@ object Notifications {
             .setColor(LIME)
             .setContentTitle(title)
             .setContentText(DownloadNoticeText.batchText(names, done.saved.firstOrNull()?.size ?: 0L, single))
-            // Sounds every time: a new batch replaces the old notice in place and must be heard again.
-            .setOnlyAlertOnce(false)
+            // Sounds every time: a new batch replaces the old notice in place and must be heard again. A correction of
+            // the same notice (an item was removed) is silent.
+            .setOnlyAlertOnce(quiet)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)

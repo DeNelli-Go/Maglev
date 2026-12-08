@@ -178,6 +178,12 @@ object StreamSniff {
     const val WORLD_OBJECT = "maglevSniff"
     /** Playlists one frame reports at most. A player that refetches with new tokens can't flood the bridge. */
     const val MAX_PER_FRAME = 50
+    /** Addresses one frame asks about when the WebView can't tell the response type itself. */
+    const val MAX_PROBES = 40
+    /** Probes in flight at once. The rest wait, so a page that fires many fetches can't open dozens of connections. */
+    const val PROBE_CONCURRENCY = 3
+    /** A probe that has not answered by then is dropped, so a slow server can't hold a slot or a connection open. */
+    const val PROBE_TIMEOUT_MS = 4000
     const val MAX_MESSAGE_CHARS = 8 * 1024
 
     val SCRIPT = """
@@ -187,15 +193,62 @@ object StreamSniff {
     if (!h || window.__maglevSniff) return;
     window.__maglevSniff = 1;
     var TYPES = { 'application/vnd.apple.mpegurl': 1, 'application/x-mpegurl': 1, 'audio/mpegurl': 1, 'audio/x-mpegurl': 1, 'application/dash+xml': 1 };
-    var seen = {}, n = 0, blobSent = false;
+    var seen = {}, n = 0, probes = 0, blobSent = false;
+    // Older WebViews (before Chrome 145) leave contentType off resource timing, so there the type is read from a
+    // header-only fetch of the few requests that could be playlists (a script's own data fetches, not files with a known kind).
+    var HAS_TYPE = typeof PerformanceResourceTiming === 'function' && 'contentType' in PerformanceResourceTiming.prototype;
+    var NOT_LIST = /\.(?:m3u8|mpd|js|mjs|css|json|html?|wasm|woff2?|ttf|otf|ico|mp4|m4s|m4a|ts|aac|mp3|vtt|srt)$/i;
     function send(o){ try { h.postMessage(JSON.stringify(o)); } catch (e) {} }
+    function report(u, t){
+      if (!TYPES[t] || n >= $MAX_PER_FRAME) return;
+      n++;
+      send({ t: 'm', u: u, m: t });
+    }
+    var queue = [], inFlight = 0;
+    function probe(u){
+      if (probes >= $MAX_PROBES || typeof fetch !== 'function') return;
+      probes++;
+      queue.push(u);
+      pump();
+    }
+    function pump(){
+      while (inFlight < $PROBE_CONCURRENCY && queue.length) run(queue.shift());
+    }
+    function run(u){
+      inFlight++;
+      var c = typeof AbortController === 'function' ? new AbortController() : null, done = false, timer;
+      // Frees the slot once, whichever of answer, failure or timeout comes first.
+      function finish(){
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (c) c.abort();
+        inFlight--;
+        pump();
+      }
+      timer = setTimeout(finish, $PROBE_TIMEOUT_MS);
+      try {
+        fetch(u, c ? { signal: c.signal } : {}).then(function(r){
+          var t = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+          var live = !done;
+          finish();
+          if (live) report(u, t);
+        }).catch(finish);
+      } catch (e) { finish(); }
+    }
     function check(list){
       for (var i = 0; i < list.length; i++) {
-        var e = list[i], t = String(e.contentType || '').split(';')[0].trim().toLowerCase(), u = e.name;
-        if (!TYPES[t] || typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || seen[u]) continue;
-        if (n >= $MAX_PER_FRAME) return;
-        seen[u] = 1; n++;
-        send({ t: 'm', u: u, m: t });
+        var e = list[i], u = e.name;
+        if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || seen[u]) continue;
+        if (HAS_TYPE) {
+          var t = String(e.contentType || '').split(';')[0].trim().toLowerCase();
+          if (!TYPES[t]) continue;
+          seen[u] = 1;
+          report(u, t);
+        } else if ((e.initiatorType === 'fetch' || e.initiatorType === 'xmlhttprequest') && !NOT_LIST.test(u.split(/[?#]/)[0])) {
+          seen[u] = 1;
+          probe(u);
+        }
       }
     }
     if (typeof PerformanceObserver === 'function') {

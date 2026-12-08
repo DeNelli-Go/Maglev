@@ -59,6 +59,9 @@ const AUTH_REQUIRED_TEXT = 'This link needs you to sign in again. Paste the link
 const NO_APP_TEXT = 'No app on this phone can open this file.';
 /** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */
 export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
+/** A finished download whose move into the chosen folder failed. The file is safe in app storage and the move is tried again. */
+export const COPY_FAILED_LEAD = "Couldn't save to your folder";
+export const COPY_FAILED_TEXT = "Maglev couldn't move this file into your download folder. It is kept safe in the app. Pick the folder again in Storage settings and Maglev tries again.";
 const FILE_MISSING_TEXT = 'The file was deleted or moved outside Maglev. Download it again, or remove it from the list.';
 const PROBE_BLOCKED_BODY =
   'Your network settings block downloads right now. Open settings to change that, or add it anyway and it starts when downloads are allowed.';
@@ -323,6 +326,7 @@ export function downloadStatus(
       return mk('Finishing', 'muted', null, size, 'size');
     }
     case 'finished':
+      if (d.copyFailed) return mk(COPY_FAILED_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, COPY_FAILED_TEXT);
       if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
       if (d.sortFallback) {
         const rootLeaf = opts.rootName || (d.folder.split(/[\\/]/).filter(Boolean).pop() || 'Maglev');
@@ -415,6 +419,7 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
     return `${r.title}. ${r.body}`;
   }
   if (d.state === 'paused' && d.pausedBy === 'storage_unavailable') return FOLDER_GONE_TEXT;
+  if (d.state === 'finished' && d.copyFailed) return COPY_FAILED_TEXT;
   if (d.state === 'finished' && d.fileMissing) return FILE_MISSING_TEXT;
   if (d.debridJobId && d.state === 'needs_link') return null;
   if (d.state === 'needs_link' && d.error?.code === 'AUTH_REQUIRED') return AUTH_BODY;
@@ -554,8 +559,15 @@ export function probeErrorView(
   code: string | undefined,
   message: string | undefined,
   httpStatus?: number | null,
+  /** 'sheet': a sheet in the browser, which has no field to paste into, so the lines send people back to the page. */
+  where: 'add' | 'sheet' = 'add',
 ): { body: string; primary: 'pasteAnother' | 'retry' | 'blocked' | 'allowDevice' } {
   const k = (code ?? '').toUpperCase();
+  if (where === 'sheet') {
+    if (k === 'NOT_A_FILE') return { body: 'This is a web page, not a file. Open the page and use its own download button.', primary: 'pasteAnother' };
+    if (k === 'AUTH_REQUIRED') return { body: 'This site wants you to sign in. Sign in on the site, then use its download button again.', primary: 'pasteAnother' };
+    if (k === 'LINK_REFUSED') return { body: "The site refused this link. Open the page in Maglev's browser and start the download from there.", primary: 'pasteAnother' };
+  }
   // Trying again fails the same way; the user can change the setting or add it now and let it wait.
   if (k === 'LAN_ADDRESS') return { body: `${LAN_ADDRESS_TEXT} ${LAN_ADDRESS_BODY}`, primary: 'allowDevice' };
   if (k === 'BLOCKED') return { body: PROBE_BLOCKED_BODY, primary: 'blocked' };
@@ -643,13 +655,14 @@ export const whyCopy = {
   /** A torrent that has no file list yet. */
   resolvingSentence: "Maglev needs this torrent's file list from someone who has it.",
   resolvingNoPeers: ' No one sharing it has been found yet.',
-  resolvingAsking: (n: number) => ` Asking the ${n} it found.`,
+  // Addresses the network returned: nothing says they have this torrent, so they are not called peers.
+  resolvingAsking: (n: number) => ` Trying ${n.toLocaleString('en-US')} ${n === 1 ? 'address' : 'addresses'} the network returned.`,
   askTrackers: 'Ask trackers again',
   askedWait: (secs: number) => `Asked · try again in ${secs} s`,
   linkConnecting: (host: string) => `Waiting for ${host} to send the file.`,
   linkWaiting: (host: string) => `${host} stopped sending. Maglev retries by itself.`,
   none: ', none sending',
-  labels: { found: 'Peers found', connected: 'Connected', trackers: 'Trackers replied', trying: 'Trying for', lastData: 'Last data', server: 'Server' },
+  labels: { found: 'Peers found', addresses: 'Addresses found', connected: 'Connected', trackers: 'Trackers replied', trying: 'Trying for', lastData: 'Last data', server: 'Server' },
 } as const;
 
 /** The block's content. The screen draws it; `askTrackers` says whether the "Ask trackers again" button belongs. */
@@ -774,7 +787,7 @@ export interface TorrentResolvingWhyInput {
  */
 export function torrentResolvingWhy(i: TorrentResolvingWhyInput): WhyModel {
   const L = whyCopy.labels;
-  const stats: { label: string; value: string }[] = [...foundRow(i.peersTotal), ...trackersRow(i.trackers)];
+  const stats: { label: string; value: string }[] = [...(i.peersTotal == null ? [] : [{ label: L.addresses, value: String(i.peersTotal) }]), ...trackersRow(i.trackers)];
   stats.push({ label: L.trying, value: formatClock(i.resolvingSecs * 1000) });
   return {
     kind: 'resolving',

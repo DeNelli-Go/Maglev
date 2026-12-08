@@ -87,6 +87,8 @@ export const notices = {
     removedMany: (count: string | number) => `Removed ${toName(count)} transfers.`,
     removeFailed: (name: string | number) => `Couldn't remove ${toName(name)}. Try again.`,
     removeFailedMany: (count: string | number) => `Couldn't remove ${toName(count)} transfers. Try again.`,
+    /** A finished file couldn't be moved into the chosen folder (deleted, say). It stays in app storage. */
+    copyFailed: "Can't save to your download folder. Pick it again in storage settings.",
     pauseFailed: (label: string | number) => `Couldn't pause ${toName(label)}. Try again.`,
     resumeFailed: (label: string | number) => `Couldn't resume ${toName(label)}. Try again.`,
     pauseAllFailed: "Couldn't pause all. Try again.",
@@ -257,6 +259,8 @@ export const empty = {
   search: {
     unavailable: { title: 'Search is unavailable right now', body: 'Check your connection and try again.' },
     noSource: { title: 'No source covers this category', body: 'Turn on a source that searches it.' },
+    /** Every source is off, so no category (including All) can be searched. */
+    noneOn: { title: 'No sources are on', body: 'Turn on a source in Settings → Search sources.' },
     idle: (sources: number | string) => ({
       title: `Search ${toName(sources)} ${Number(sources) === 1 ? 'source' : 'sources'} at once`,
       body: 'Tap the box to see your recent searches.',
@@ -868,8 +872,12 @@ export const backupCopy = {
   never: 'No backup yet',
   secrets: 'Passwords, API keys and tokens are never saved in a backup.',
   notIncluded: 'Downloaded files, browsing history, chat history and the crash log are not included.',
-  exportDone: (name: string) => `Saved ${name}`,
+  exportDone: 'Backup saved',
+  /** The file name goes in the body with break points after each dash and dot, so a narrow screen wraps it between words, not inside one. */
+  exportDoneName: (name: string) => name.replace(/([-.])/g, '$1\u{200b}'),
   exportFailed: "Couldn't save the backup",
+  exportFailedFolder: "That folder isn't there any more. Pick another one.",
+  exportFailedOther: 'Try again, or pick another folder.',
   readFailed: "Couldn't read that file",
   previewTitle: 'Restore this backup',
   partsHeader: 'What to restore',
@@ -947,7 +955,7 @@ export const statsCopy = {
   saved: {
     title: 'What you saved',
     video: 'Video', videoSub: 'of watching saved', videoOnly: 'Video sites only',
-    songs: 'Songs', albums: (n: string) => `in ${n} albums or playlists`,
+    songs: 'Songs', albums: (n: string, count: number) => `in ${n} ${count === 1 ? 'album or playlist' : 'albums or playlists'}`,
     photos: 'Photos', photosSub: 'pictures and posts',
     files: 'Other files', filesSub: 'apps, archives, documents',
     records: 'Records', noNames: 'No names shown',
@@ -957,7 +965,7 @@ export const statsCopy = {
     title: 'Quality and format',
     mostly: (q: string) => `Mostly ${q}.`, picked4k: (n: string) => ` You picked 4K ${n} times.`,
     video: 'Video', audio: 'Audio only', photo: 'Photos',
-    videos: 'videos', tracks: 'tracks', photosUnit: 'photos',
+    videos: (n: number) => (n === 1 ? 'video' : 'videos'), tracks: (n: number) => (n === 1 ? 'track' : 'tracks'), photosUnit: (n: number) => (n === 1 ? 'photo' : 'photos'),
     lowest: '480p or less', original: 'Original',
     favouriteNote: 'Lime squares are your favourite in each group.',
   },
@@ -1099,7 +1107,7 @@ export const snapchatCopy = {
 export const quickShareCopy = {
   setting: {
     title: 'Add without asking',
-    subtitle: 'Shared magnets, torrent files and file links start at once. Web pages still show the card.',
+    subtitle: 'Shared magnets, torrent files and file links start at once with all their files. A torrent file opened from a file manager still asks which files, and web pages still show the card.',
   },
   gettingDetails: 'Getting details…',
   magnetName: 'Magnet link',
@@ -1388,6 +1396,8 @@ export const listsCopy = {
   sources: {
     title: 'Search sources and trackers',
     updated: (when: string) => `Updated ${when}`,
+    /** After a check that found the list current or applied a new one. */
+    checked: (when: string) => `Checked ${when}`,
     builtIn: 'Built in',
   },
   /** Short results shown in the row value. */
@@ -1592,7 +1602,7 @@ export const networkCopy = {
     limitRange: 'Pick between 50 MB and 1 TB.',
     limitAmountLabel: 'Mobile data limit amount',
     limitUnitLabel: (unit: string) => `Unit: ${unit}. Tap to change.`,
-    periodLabel: 'Count it',
+    periodLabel: 'Count data used',
     perDay: 'Per day',
     perMonth: 'Per month',
     monthStartTitle: 'Month starts on',
@@ -1938,7 +1948,7 @@ export const signInCopy = {
  * The title of the error card when reading a video's options fails, by what went wrong: a slow site is not an
  * unusable link, and a missing video is not an outdated reader. Other codes get the general title.
  */
-export function videoReadErrorTitle(code: string | null | undefined): string {
+export function videoReadErrorTitle(code: string | null | undefined, post = false): string {
   switch (code) {
     case 'READ_TIMEOUT':
       return 'The site took too long';
@@ -1979,7 +1989,8 @@ export function videoReadErrorTitle(code: string | null | undefined): string {
     case 'LAN_ADDRESS':
       return empty.addDownload.badLink.title;
     default:
-      return "Couldn't read this video";
+      // A photo post is not a video: the general title names the post instead.
+      return post ? "Couldn't read this post" : "Couldn't read this video";
   }
 }
 

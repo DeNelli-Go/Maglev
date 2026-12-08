@@ -87,7 +87,7 @@ function ListRowBody({
           </Text>
         )}
         {subtitle ? (
-          <Text style={[styles.subtitle, subtitleTone === 'danger' && { color: colors.danger }]} numberOfLines={2}>
+          <Text style={[styles.subtitle, subtitleTone === 'danger' && { color: colors.danger }]} >
             {subtitle}
           </Text>
         ) : null}

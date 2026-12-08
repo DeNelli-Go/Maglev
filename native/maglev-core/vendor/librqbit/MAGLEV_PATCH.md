@@ -433,3 +433,16 @@ the web seed workers use the embedder's HTTP client when one is set, and the ses
 that is https only, resolves names to public addresses only and refuses local redirect targets, because a seed URL is
 chosen by whoever made the .torrent or the magnet link. `SessionOptions::web_seed_url_ok` is asked in
 `run_worker` before a seed is used (an IP literal never reaches the resolver, and restored seeds skip the add path).
+
+## Save the bitfield when a torrent pauses (hunk 31)
+
+Why: the have-pieces bitfield is written to `<sessionDir>/<hash>.bitv` only after every `FLUSH_BITV_EVERY_BYTES` of completed pieces and when a
+torrent finishes. `Session::stop` pauses each torrent but did not write it, so the pieces completed since the last write were forgotten when the
+session was stopped. The VPN rule stops and rebuilds the session (network-off), and the torrent then came back up to 16 MiB behind: those
+pieces were checked as missing and downloaded again. A pause inside a running session kept its state in memory, which hid the loss.
+
+- `src/torrent_state/live/mod.rs` `LiveTorrent::pause`: calls `try_flush_bitv` before the piece tracker is taken. It only queues the snapshot to the
+  flusher task, so it never waits on the disk; `Session::stop` already waits a second for that task before cancelling.
+- The unflushed counter is raised to at least 1 first, so the save is forced. `process_received_chunk` sets the have bit under one lock and
+  `on_piece_completed` adds to the counter under a later one; a pause between the two saw a zero counter, skipped the save, and took the tracker, so
+  that piece was lost too.

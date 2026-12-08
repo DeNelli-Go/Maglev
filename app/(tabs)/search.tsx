@@ -705,8 +705,8 @@ export default function SearchScreen() {
       enabledCount === 0 ? (
         <EmptyBlock
           icon="search"
-          title={empty.search.noSource.title}
-          body={empty.search.noSource.body}
+          title={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).title}
+          body={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).body}
           primary={{ label: 'Change sources', onPress: openProviders }}
         />
       ) : (
@@ -736,8 +736,8 @@ export default function SearchScreen() {
     body = (
       <EmptyBlock
         icon="search"
-        title={empty.search.noSource.title}
-        body={empty.search.noSource.body}
+        title={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).title}
+        body={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).body}
         primary={{ label: 'Change sources', onPress: openProviders }}
       />
     );
@@ -990,7 +990,8 @@ export default function SearchScreen() {
         onReset={() => {
           setSourceFilter(null);
           setSizeFilter({});
-          setHideNoShare(true);
+          updatePrefs({ sort: 'best', hideDead: true });
+          setRankTick((n) => n + 1);
         }}
       />
       <ResultPreviewSheet

@@ -228,6 +228,10 @@ object EngineHost {
     private val finishOpen = ConcurrentHashMap<String, PendingIntent>()
     /** Keys the batch-done notice showing now names, so removing or deleting the last of them takes the notice away. */
     private val batchDoneKeys = ConcurrentHashMap.newKeySet<String>()
+    /** The batch-done notice showing now and its Open action, so a removed item can be taken out of its counts. */
+    private var batchDoneShown: Pair<DownloadBatch.Done, PendingIntent?>? = null
+    /** Guards [batchDoneShown] and [batchDoneKeys]: the poll thread posts a new notice while a removal corrects the old one. */
+    private val batchDoneLock = Any()
     /** Memory copy of [KEY_PAUSED_BY_ALL]; null until first read. */
     @Volatile private var pausedByAllKeys: Set<String>? = null
     @Volatile private var cachedTypeFolders: List<Map<String, Any?>> = emptyList()
@@ -955,28 +959,36 @@ object EngineHost {
     private fun withFileMissing(res: Map<String, Any?>): Map<String, Any?> {
         val c = ctx
         val hasFb = c != null && StorageManager.hasAnySortFallback(c)
-        if (missingDownloads.isEmpty() && !hasFb) return res
+        if (missingDownloads.isEmpty() && !hasFb && copyFailedAt.isEmpty()) return res
         val out = LinkedHashMap(res)
         if (res["downloads"] != null) {
             out["downloads"] = Json.list(res["downloads"]).map { d ->
                 val id = d["id"] as? String
                 val missing = d["state"] == "finished" && id != null && missingDownloads.contains(id)
                 val fallback = hasFb && id != null && c != null && StorageManager.hasSortFallback(c, DL_PREFIX + id)
-                if (missing || fallback) {
+                // The file finished but the move into the chosen folder failed; it waits in app storage for a retry.
+                val copyFailed = d["state"] == "finished" && id != null && copyFailedAt.containsKey(DL_PREFIX + id)
+                if (missing || fallback || copyFailed) {
                     LinkedHashMap(d).also {
                         if (missing) it["file_missing"] = true
                         if (fallback) it["sort_fallback"] = true
+                        if (copyFailed) it["copy_failed"] = true
                     }
                 } else {
                     d
                 }
             }
         }
-        if (hasFb && c != null && res["torrents"] != null) {
+        if ((hasFb || copyFailedAt.isNotEmpty()) && c != null && res["torrents"] != null) {
             out["torrents"] = Json.list(res["torrents"]).map { t ->
                 val id = t["id"] as? String
-                if (id != null && StorageManager.hasSortFallback(c, id)) {
-                    LinkedHashMap(t).also { it["sort_fallback"] = true }
+                val fb = hasFb && id != null && StorageManager.hasSortFallback(c, id)
+                val copyFailed = id != null && copyFailedAt.containsKey(id)
+                if (fb || copyFailed) {
+                    LinkedHashMap(t).also {
+                        if (fb) it["sort_fallback"] = true
+                        if (copyFailed) it["copy_failed"] = true
+                    }
                 } else {
                     t
                 }
@@ -1431,23 +1443,47 @@ object EngineHost {
     /** Hands a finished batch to the poster, with the file's Open action when exactly one file was saved. */
     private fun deliverBatchDone(done: DownloadBatch.Done) {
         val open = if (done.saved.size == 1) finishOpen[done.saved[0].key] else null
-        // The new notice replaces the old one in place, so only its own items can take it away.
-        batchDoneKeys.clear()
-        batchDoneKeys.addAll(done.saved.map { it.key })
-        NoticePoster.postBatchDone(done, open)
+        // One lock for read, update and post, so a late correction of the old notice can't land after this newer one.
+        synchronized(batchDoneLock) {
+            // The new notice replaces the old one in place, so only its own items can take it away.
+            batchDoneKeys.clear()
+            batchDoneKeys.addAll(done.saved.map { it.key })
+            batchDoneShown = done to open
+            NoticePoster.postBatchDone(done, open)
+        }
         done.saved.forEach { finishOpen.remove(it.key) }
     }
 
     /**
      * The item behind [key] was removed or its file deleted. The batch-done notice goes when it named only this item,
      * or when every item it named is gone: its Open would point at a file that isn't there. The quiet note about the
-     * item's subtitles goes too. A notice that still names other saved files stays.
+     * item's subtitles goes too. A notice that still names other saved files stays, with the removed item taken out of
+     * its saved, stopped and paused counts.
      */
     private fun dropFinishedNotice(key: String, id: String) {
         // Out of the open batch too, so the batch's end doesn't announce it later.
         noticeBatch.forget(key)
         finishOpen.remove(key)
-        if (batchDoneKeys.remove(key) && batchDoneKeys.isEmpty()) NoticePoster.cancel(Notifications.ID_BATCH_DONE)
+        synchronized(batchDoneLock) {
+            val shown = batchDoneShown
+            if (shown != null && shown.first.names(key)) {
+                // A removed item must leave the notice's counts at once: "1 paused" for something that is gone is wrong.
+                val next = shown.first.without(key)
+                batchDoneKeys.remove(key)
+                if (next.saved.isEmpty()) {
+                    batchDoneShown = null
+                    batchDoneKeys.clear()
+                    NoticePoster.cancel(Notifications.ID_BATCH_DONE)
+                } else if (!NoticePoster.isShowing(Notifications.ID_BATCH_DONE)) {
+                    // The user swiped or tapped the notice away; a correction would bring back what they dismissed.
+                    batchDoneShown = null
+                    batchDoneKeys.clear()
+                } else {
+                    batchDoneShown = next to shown.second
+                    NoticePoster.postBatchDone(next, shown.second, quiet = true)
+                }
+            }
+        }
         ctx?.let { Notifications.cancel(it, Notifications.noteId(id)) }
     }
 
@@ -3046,6 +3082,8 @@ object EngineHost {
             missingDownloads.remove(id)
             // Its site subtitles, fetched or still being fetched, go with it.
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.discard(it, id) }
+            // The ones already saved next to the video go too when its files are deleted.
+            ctx?.let { com.maglev.engine.videosites.SubtitleStaging.removePlaced(it, id, deleteFiles) }
             forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
             dropFinishedNotice(DownloadNoticeModel.keyOfDownload(id), id)
         }
@@ -3168,7 +3206,9 @@ object EngineHost {
     private fun checkSafPermission(): Boolean? {
         val c = ctx ?: return null
         val uri = StorageManager.customUri(c) ?: return null
-        return !SafStorageManager.hasPersistedPermission(c, android.net.Uri.parse(uri))
+        val tree = android.net.Uri.parse(uri)
+        // A folder deleted in a file manager keeps its permission, so also ask whether the folder itself is still there.
+        return !SafStorageManager.hasPersistedPermission(c, tree) || !SafStorageManager.isRootWritable(c, tree)
     }
 
     private fun probeTypeFolders(c: Context, rootPath: String, safLost: Boolean): List<Map<String, Any?>> {
@@ -3324,6 +3364,7 @@ object EngineHost {
         } else {
             copyFailedAt[id] = SystemClock.elapsedRealtime()
             lastCopyError = error
+            forceEmit = true
         }
         emitStorageStatus()
     }
@@ -3407,6 +3448,7 @@ object EngineHost {
         } else {
             copyFailedAt[key] = SystemClock.elapsedRealtime()
             lastCopyError = error ?: "Copy failed"
+            forceEmit = true
         }
         emitStorageStatus()
     }

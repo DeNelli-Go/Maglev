@@ -124,7 +124,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
         setMessage(res.debugMessage || known);
         setCanRetry(false);
       } else {
-        setMessage(res.debugMessage || probeErrorView(res.code, res.debugMessage, res.httpStatus).body);
+        setMessage(res.debugMessage || probeErrorView(res.code, res.debugMessage, res.httpStatus, 'sheet').body);
         setCanRetry(true);
       }
       setPhase('error');

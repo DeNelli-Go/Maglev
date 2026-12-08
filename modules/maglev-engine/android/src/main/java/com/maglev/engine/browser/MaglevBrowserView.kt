@@ -22,6 +22,7 @@ import android.os.Message
 import android.os.SystemClock
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.MotionEvent
 import org.json.JSONObject
@@ -338,6 +339,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // The injected script that finds media under a long press (prop mediaHitScript), and the dark pages switch.
     private var mediaHitJs = ""
     private var darkPages = false
+    // Maglev's resolved look. The WebView reads dark or light from its own theme, so it is built with this one, not the phone's.
+    private var appDark = false
     // Safety: a reload that never reports loaded ends after PULL_SAFETY_MS.
     private val reloadSafety = Runnable { if (!destroyed) endReload() }
 
@@ -603,6 +606,51 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     /** Allow algorithmic darkening of pages that have no dark look. Takes effect on the next page load. */
+    /**
+     * The WebView decides light or dark (darkening, prefers-color-scheme, text pages) from the theme of the context it is
+     * built with, which follows the phone. A different look than the one it was built with needs a new WebView.
+     */
+    fun setAppDark(value: Boolean) {
+        if (value == appDark) return
+        appDark = value
+        if (destroyed) return
+        if (restoreTried || webView.url != null) rebuildKeepingHistory() else swapWebView(webView)
+    }
+
+    /**
+     * Builds the new WebView for a look change without losing the tab's back/forward list: the old view's state goes
+     * into a bundle and the blank new view takes it before anything loads (the order restoreState needs). The
+     * back-button flags that go with each entry are kept too. Without a usable list it falls back to loading the address.
+     */
+    private fun rebuildKeepingHistory() {
+        val bundle = Bundle()
+        val list = try {
+            if (webView.copyBackForwardList().size == 0) null else webView.saveState(bundle)
+        } catch (_: Throwable) {
+            null
+        }
+        if (list == null || list.size == 0) {
+            rebuildForPrivacy()
+            return
+        }
+        val address = webView.url ?: curUrl
+        val flags = history.snapshot()
+        swapWebView(webView)
+        val restored = try {
+            webView.restoreState(bundle)
+        } catch (_: Throwable) {
+            null
+        }
+        if (restored == null || restored.size == 0) {
+            emitPage()
+            if (address.isNotBlank() && !address.equals("about:blank", ignoreCase = true)) loadRequested(address)
+            return
+        }
+        navigationUrl = restored.currentItem?.url
+        history.restore(flags)
+        emitPage()
+    }
+
     fun setDarkPages(value: Boolean) {
         darkPages = value
         if (!destroyed) applyDarkPages(webView)
@@ -1135,7 +1183,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Hardware key presses (dispatchKeyEvent) and IME actions or keys (InputConnection) count as user input.
         // https://developer.android.com/reference/android/view/View#dispatchKeyEvent(android.view.KeyEvent)
         // https://developer.android.com/reference/android/view/inputmethod/InputConnectionWrapper
-        val w = object : WebView(context) {
+        val themed = ContextThemeWrapper(context, if (appDark) android.R.style.Theme_DeviceDefault else android.R.style.Theme_DeviceDefault_Light)
+        val w = object : WebView(themed) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) noteKey(event.keyCode)
                 return super.dispatchKeyEvent(event)
@@ -1158,9 +1207,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         // Before anything else touches the WebView: setProfile throws after a navigation or evaluateJavascript.
         if (privateMode) applyPrivate(w)
-        // Black hides the white flash before a page paints. Old WebViews (Android 8 and 9) show this colour
-        // through any page without its own background, which turns plain pages black, so they get white.
-        w.setBackgroundColor(if (supportsDarkPages()) Color.BLACK else Color.WHITE)
+        // Dark hides the white flash before a page paints. Plain text and JSON pages draw no background of their own, so
+        // this colour shows through them: it must match the theme the text colour comes from. Old WebViews (Android 8 and 9)
+        // show it through every page without a background, so they get white.
+        w.setBackgroundColor(if (appDark && supportsDarkPages()) Color.BLACK else Color.WHITE)
         val s = w.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
