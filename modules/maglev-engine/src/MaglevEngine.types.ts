@@ -798,8 +798,8 @@ export interface ExistingFile {
   size: number | null;
   height: number | null;
   durationSecs: number | null;
-  /** For a part: how far each track got (`role` is main, video or audio). */
-  tracks: { role: 'main' | 'video' | 'audio'; done: number; total: number }[];
+  /** For a part: how far each track got (`role` is main, video or audio). `unit` says what `done` and `total` count: bytes of a part file, or whole segments of a stream track. */
+  tracks: { role: 'main' | 'video' | 'audio'; done: number; total: number; unit: 'bytes' | 'parts' }[];
 }
 
 /** `keep` and `again` for a finished file; `continue` and `start_over` for a part. */

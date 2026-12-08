@@ -2237,6 +2237,8 @@ export const existingFile = {
     picture: 'Picture',
     sound: 'Sound',
     whole: 'Downloaded',
+    /** A stream track counts whole parts, not bytes. */
+    parts: (done: number, total: number) => `${done} of ${total} parts`,
     details: 'Maglev saved this part earlier. Start over deletes it and downloads again.',
     // Another downloader's shorter file of the same name: Continue takes it over once the folder is allowed.
     detailsOther: 'Another app saved it. Android will ask you to open this folder for Maglev. Start over saves a copy under a new name.',
