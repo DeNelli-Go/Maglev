@@ -216,7 +216,7 @@ check('kotlin: main-frame errors fall back only for the pending upgrade', /overr
 check('kotlin: a host that does not exist is reported plainly, never as a certificate problem, and a redirect hop never falls back to http', (() => {
   const i = view.indexOf('override fun onReceivedError');
   const body = view.slice(i, i + 1800);
-  return /ERROR_HOST_LOOKUP/.test(body) && /!lookup \|\| \(!viaRedirect && HttpsFirst\.isUpgradeFailure\(pending\.host, failed\)\)/.test(body) && /refuse\(failed, HttpsFirst\.notFoundReason\(viaRedirect\)\)/.test(body) && !/"ssl"/.test(body) && /redirectTarget = if \(request\.isRedirect\) uri\.toString\(\) else null/.test(view) &&
+  return /ERROR_HOST_LOOKUP/.test(body) && /!lookup \|\| \(!viaRedirect && HttpsFirst\.isUpgradeFailure\(pending\.host, failed\)\)/.test(body) && /onLoadError\(mapOf\("url" to failed, "kind" to kind\)\)/.test(body) && /lookup -> HttpsFirst\.notFoundReason\(viaRedirect\)/.test(body) && !/"ssl"/.test(body) && /redirectTarget = if \(request\.isRedirect\) uri\.toString\(\) else null/.test(view) &&
     /private fun beginLoad[\s\S]{0,400}redirectTarget = null/.test(view) && /redirectTarget = https\b/.test(view) && /redirectTarget = clean\b/.test(view);
 })());
 check('screen: a missing-site notice of a background tab is kept on the tab and shown when it comes forward', /d\.missing = message/.test(read('app/browser.tsx')) && /if \(!d\?\.missing\) return;/.test(read('app/browser.tsx')) && /missing\?: string/.test(read('utils/browser/tabData.ts')));
