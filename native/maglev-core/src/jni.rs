@@ -1321,9 +1321,38 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp4Tag(
         return MP3_FAILED;
     };
     let cover = env.convert_byte_array(&cover).unwrap_or_default();
-    let tags = Mp4Tags { title, artist, album, track: u16::try_from(track).unwrap_or(0), cover };
+    let tags = Mp4Tags { title, artist, album, track: u16::try_from(track).unwrap_or(0), cover, ..Default::default() };
     catch_unwind(AssertUnwindSafe(|| {
         match crate::mp4_tags::tag_file(std::path::Path::new(&src), std::path::Path::new(&dst), &tags, audio_only != 0) {
+            Ok(()) => MP3_OK,
+            Err(Mp4TagError::NoSpace) => MP3_NO_SPACE,
+            Err(Mp4TagError::NotPlain) => MP4_NOT_PLAIN,
+            Err(Mp4TagError::Io) => MP3_FAILED,
+        }
+    }))
+    .unwrap_or(MP3_FAILED)
+}
+
+/// Writes a copy of the video MP4 at `src` to `dst` (which must not exist) with what `spec_json` names (title, artist,
+/// date, description, chapters, subtitle files; see `mp4_tags::video_tags_from_json`) and `cover` (JPEG or PNG bytes,
+/// may be empty). Returns 0 done, 1 the storage is full, 2 anything else, 3 not a plain MP4 this writer can rewrite. A
+/// failed copy is deleted here; the caller keeps the file as it was. Not synced: the caller syncs it before the rename.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp4Embed(
+    mut env: JNIEnv,
+    _class: JClass,
+    src: JString,
+    dst: JString,
+    spec_json: JString,
+    cover: JByteArray,
+) -> jint {
+    let (Some(src), Some(dst), Some(spec)) = (read_str(&mut env, &src), read_str(&mut env, &dst), read_str(&mut env, &spec_json)) else {
+        return MP3_FAILED;
+    };
+    let cover = env.convert_byte_array(&cover).unwrap_or_default();
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(tags) = crate::mp4_tags::video_tags_from_json(&spec, cover) else { return MP3_FAILED };
+        match crate::mp4_tags::tag_file(std::path::Path::new(&src), std::path::Path::new(&dst), &tags, false) {
             Ok(()) => MP3_OK,
             Err(Mp4TagError::NoSpace) => MP3_NO_SPACE,
             Err(Mp4TagError::NotPlain) => MP4_NOT_PLAIN,
