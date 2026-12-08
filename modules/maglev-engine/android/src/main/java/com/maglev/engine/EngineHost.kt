@@ -228,6 +228,8 @@ object EngineHost {
     private val finishOpen = ConcurrentHashMap<String, PendingIntent>()
     /** Keys the batch-done notice showing now names, so removing or deleting the last of them takes the notice away. */
     private val batchDoneKeys = ConcurrentHashMap.newKeySet<String>()
+    /** The batch-done notice showing now and its Open action, so a removed item can be taken out of its counts. */
+    @Volatile private var batchDoneShown: Pair<DownloadBatch.Done, PendingIntent?>? = null
     /** Memory copy of [KEY_PAUSED_BY_ALL]; null until first read. */
     @Volatile private var pausedByAllKeys: Set<String>? = null
     @Volatile private var cachedTypeFolders: List<Map<String, Any?>> = emptyList()
@@ -1442,6 +1444,7 @@ object EngineHost {
         // The new notice replaces the old one in place, so only its own items can take it away.
         batchDoneKeys.clear()
         batchDoneKeys.addAll(done.saved.map { it.key })
+        batchDoneShown = done to open
         NoticePoster.postBatchDone(done, open)
         done.saved.forEach { finishOpen.remove(it.key) }
     }
@@ -1449,13 +1452,27 @@ object EngineHost {
     /**
      * The item behind [key] was removed or its file deleted. The batch-done notice goes when it named only this item,
      * or when every item it named is gone: its Open would point at a file that isn't there. The quiet note about the
-     * item's subtitles goes too. A notice that still names other saved files stays.
+     * item's subtitles goes too. A notice that still names other saved files stays, with the removed item taken out of
+     * its saved, stopped and paused counts.
      */
     private fun dropFinishedNotice(key: String, id: String) {
         // Out of the open batch too, so the batch's end doesn't announce it later.
         noticeBatch.forget(key)
         finishOpen.remove(key)
-        if (batchDoneKeys.remove(key) && batchDoneKeys.isEmpty()) NoticePoster.cancel(Notifications.ID_BATCH_DONE)
+        val shown = batchDoneShown
+        if (shown != null && shown.first.names(key)) {
+            // A removed item must leave the notice's counts at once: "1 paused" for something that is gone is wrong.
+            val next = shown.first.without(key)
+            batchDoneKeys.remove(key)
+            if (next.saved.isEmpty()) {
+                batchDoneShown = null
+                batchDoneKeys.clear()
+                NoticePoster.cancel(Notifications.ID_BATCH_DONE)
+            } else {
+                batchDoneShown = next to shown.second
+                NoticePoster.postBatchDone(next, shown.second, quiet = true)
+            }
+        }
         ctx?.let { Notifications.cancel(it, Notifications.noteId(id)) }
     }
 
