@@ -183,6 +183,8 @@ object EngineHost {
     @Volatile private var lastEmitAt = 0L
     @Volatile private var lastPollAt = 0L
     private val prevFinished = HashMap<String, Boolean>()
+    /** Rows that last poll had failed writing to the folder; see [noteFolderErrors]. Touched only under the poll lock. */
+    private val folderErrorIds = HashSet<String>()
     private val prevState = HashMap<String, String?>()
     /** Info-hashes already handed to the media scanner for their current completion. */
     private val mediaScanned = ConcurrentHashMap.newKeySet<String>()
@@ -942,6 +944,7 @@ object EngineHost {
         // Joining video and audio parts comes first: the copy into the user's folder only sees `finished`.
         runPendingMuxes(downloads)
         copyStagedDownloads(downloads)
+        noteFolderErrors(downloads, torrents)
         placeVideoSubtitles(downloads)
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
@@ -950,6 +953,23 @@ object EngineHost {
             pollsSinceDownloadCheck = 0
             checkDownloadFiles(downloads)
         }
+    }
+
+    /**
+     * A download that fails while writing straight into the folder (the folder was deleted or replaced mid-download)
+     * never reaches the copy step, which is what usually re-reads the folder and tells the screens. Re-reading it when
+     * such an error first shows up keeps an open Storage screen's "Folder access lost" banner true.
+     */
+    private fun noteFolderErrors(downloads: List<Map<String, Any?>>, torrents: List<Map<String, Any?>>) {
+        val now = HashSet<String>()
+        for (row in downloads + torrents) {
+            val code = (row["error"] as? Map<*, *>)?.get("code") as? String ?: continue
+            if (code == "PERMISSION" || code == "STORAGE_UNAVAILABLE") (row["id"] as? String)?.let { now.add(it) }
+        }
+        val fresh = now.any { it !in folderErrorIds }
+        folderErrorIds.clear()
+        folderErrorIds.addAll(now)
+        if (fresh) ioScope.launch { emitStorageStatus() }
     }
 
     /** `listTorrents` for JS: the native list with `file_missing` on the rows Kotlin found without their file. */
