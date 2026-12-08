@@ -3,7 +3,7 @@
  * (`stats_monthly_part`), and the slice reader computes the same parts for the detail rows in a range, so a card sums one list
  * whether a month is folded or not. Pure.
  */
-import { mediaOf } from './media.ts';
+import { isHeightFormat, mediaOf } from './media.ts';
 import { localParts } from './time.ts';
 import type { StatsRecord } from './types.ts';
 
@@ -67,7 +67,8 @@ export function partsOfRows(rows: readonly StatsRecord[], tz?: number): PartAdd[
     add('host', r.host ?? '', 1, r.sessionBytes, 0);
     const media = mediaOfRow(r);
     add('media', media, 1, r.sessionBytes, r.durationSecs && r.durationSecs > 0 ? r.durationSecs : 0);
-    if (r.format) add('format', r.format, 1, 0, 0);
+    // A song never counts toward the video qualities, even when its row still carries the page's video height.
+    if (r.format && !(media === 'audio' && isHeightFormat(r.format))) add('format', r.format, 1, 0, 0);
     const p = localParts(r.finishedAt * 1000, tz);
     add('wkhr', String(p.weekday * 24 + p.hour), 1, 0, 0);
     if (timed) add('speed', String(speedBucket(r.sessionBytes / r.activeSecs)), 1, 0, 0);

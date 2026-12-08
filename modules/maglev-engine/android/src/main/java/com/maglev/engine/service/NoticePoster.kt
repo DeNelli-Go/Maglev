@@ -125,10 +125,10 @@ object NoticePoster {
     }
 
     /** The one sound: posted ahead of everything else that waits, and every time it is handed over. */
-    fun postBatchDone(done: DownloadBatch.Done, openFile: PendingIntent?) {
+    fun postBatchDone(done: DownloadBatch.Done, openFile: PendingIntent?, quiet: Boolean = false) {
         // A batch can end twice with the same names; each must be heard, so the key is never "unchanged".
         val key = "batch:" + SystemClock.elapsedRealtimeNanos()
-        submit(Notifications.ID_BATCH_DONE, Prio.BATCH, 0L, Request(key, false) { Notifications.batchDone(it, done, openFile) })
+        submit(Notifications.ID_BATCH_DONE, Prio.BATCH, 0L, Request(key, false) { Notifications.batchDone(it, done, openFile, quiet) })
     }
 
     /**
@@ -375,7 +375,8 @@ object NoticePoster {
         }
     }
 
-    private fun isShowing(id: Int): Boolean = try {
+    /** Whether the system still lists notice [id]; false once the user swiped it away or tapped it. */
+    fun isShowing(id: Int): Boolean = try {
         val nm = ctx?.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         // Unknown counts as showing: a failed lookup must not turn into a post every second.
         nm?.activeNotifications?.any { it.id == id } ?: true

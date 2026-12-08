@@ -31,7 +31,7 @@ object StorageManager {
     private const val KEY_NAME = "tree_name"
     private const val KEY_COPIED = "copied_ids"
     private const val KEY_SORT_FALLBACK = "saf_sort_fallback_ids"
-    private const val PROBE = ".maglev_probe"
+    private const val PROBE_PREFIX = ".maglev_probe_"
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -84,11 +84,16 @@ object StorageManager {
     private fun probeUncached(dir: File): Boolean {
         return try {
             if (!dir.exists() && !dir.mkdirs()) return false
-            val probe = File(dir, PROBE)
-            probe.writeText("ok")
-            val ok = probe.exists()
-            probe.delete()
-            ok
+            // A fresh name every time. Under scoped storage an app cannot open a file another app made in a shared folder,
+            // so a fixed name left behind by a side-by-side build (or an earlier run) would fail every probe and push
+            // downloads to app storage for good. A file this probe created itself is always one it may write and delete.
+            val probe = File.createTempFile(PROBE_PREFIX, null, dir)
+            try {
+                probe.writeText("ok")
+                probe.exists()
+            } finally {
+                probe.delete()
+            }
         } catch (_: Exception) {
             false
         }

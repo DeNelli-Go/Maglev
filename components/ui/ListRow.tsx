@@ -6,7 +6,7 @@ import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
 import { ExperimentalTag } from './ExperimentalTag';
 import { FocusAnchor, rowKey } from '../settings/settingsFocus';
-import { useDebugButton } from '../../utils/debug/debugControls';
+import { RowTitleScope, useDebugButton } from '../../utils/debug/debugControls';
 
 export interface ListRowProps {
   title: string;
@@ -87,7 +87,7 @@ function ListRowBody({
           </Text>
         )}
         {subtitle ? (
-          <Text style={[styles.subtitle, subtitleTone === 'danger' && { color: colors.danger }]} numberOfLines={2}>
+          <Text style={[styles.subtitle, subtitleTone === 'danger' && { color: colors.danger }]} >
             {subtitle}
           </Text>
         ) : null}
@@ -95,7 +95,9 @@ function ListRowBody({
       {selected !== undefined ? (
         <View style={styles.check}>{selected ? <PixelIcon name="check" size={20} color={colors.accentText} /> : null}</View>
       ) : accessory ? (
-        <View>{accessory}</View>
+        <View>
+          <RowTitleScope.Provider value={title}>{accessory}</RowTitleScope.Provider>
+        </View>
       ) : (
         <>
           {value ? (

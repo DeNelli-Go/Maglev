@@ -15,11 +15,16 @@ export function extOf(name: string): string {
   return /^[a-z0-9]{1,5}$/.test(ext) ? ext : '';
 }
 
-/** A tagged format wins (an audio format is audio, a video height is video); otherwise the file extension decides. */
+export const isHeightFormat = (format: string | null | undefined): boolean => !!format && /^\d{3,4}p$/.test(format);
+
+/**
+ * A tagged format wins (an audio format is audio, a video height is video); otherwise the file extension decides.
+ * An audio file never counts as video: an audio-only save from a video site can still carry the page's height.
+ */
 export function mediaOf(name: string, format: string | null | undefined): StatsMedia {
   if (format && AUDIO_FORMATS.has(format)) return 'audio';
-  if (format && /^\d{3,4}p$/.test(format)) return 'video';
   const ext = extOf(name);
+  if (isHeightFormat(format)) return AUDIO.has(ext) ? 'audio' : 'video';
   if (VIDEO.has(ext)) return 'video';
   if (AUDIO.has(ext)) return 'audio';
   if (PHOTO.has(ext)) return 'photo';

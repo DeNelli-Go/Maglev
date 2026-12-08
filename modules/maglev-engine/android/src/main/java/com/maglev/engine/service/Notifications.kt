@@ -314,7 +314,7 @@ object Notifications {
      * The one notification with the one sound, when a batch is over. A single file opens itself ([openFile], built
      * when it finished); more than one opens Transfers. Replaces the one still showing and sounds again.
      */
-    fun batchDone(context: Context, done: DownloadBatch.Done, openFile: PendingIntent?): Notification {
+    fun batchDone(context: Context, done: DownloadBatch.Done, openFile: PendingIntent?, quiet: Boolean = false): Notification {
         val names = done.saved.map { it.name }
         val single = done.saved.size == 1 && done.stopped == 0 && done.paused == 0
         val title = DownloadNoticeText.batchTitle(names, done.stopped, done.paused)
@@ -324,8 +324,9 @@ object Notifications {
             .setColor(LIME)
             .setContentTitle(title)
             .setContentText(DownloadNoticeText.batchText(names, done.saved.firstOrNull()?.size ?: 0L, single))
-            // Sounds every time: a new batch replaces the old notice in place and must be heard again.
-            .setOnlyAlertOnce(false)
+            // Sounds every time: a new batch replaces the old notice in place and must be heard again. A correction of
+            // the same notice (an item was removed) is silent.
+            .setOnlyAlertOnce(quiet)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -371,6 +372,12 @@ object Notifications {
     /** The id of [notifyNote]'s notice for a download, so removing the download can take it away. */
     fun noteId(id: String): Int = 5000 + (id.hashCode() and 0xFFFF)
 
+    /**
+     * The id of [notifyCopyFailed]'s notice. It has its own range so a later note about the same download (its
+     * subtitles failing, say) can't replace the folder warning while the file is still outside the folder.
+     */
+    fun copyFailedId(id: String): Int = 0x0300_0000 + (id.hashCode() and 0xFFFF)
+
     fun notifyNote(context: Context, id: String, name: String, openFile: PendingIntent?, note: String) {
         val nid = noteId(id)
         val b = NotificationCompat.Builder(context, CH_COMPLETED)
@@ -383,6 +390,27 @@ object Notifications {
             .setGroup(GROUP_COMPLETED)
             .setContentIntent(contentIntent(context, id))
         if (openFile != null) b.addAction(0, "Open", openFile)
+        post(context, nid, b.build())
+        postCompletedSummary(context, nid, name)
+    }
+
+    /**
+     * A finished file that could not be moved into the person's folder. It is not in the folder, so there is no Open:
+     * the action and the tap go to Storage settings, where picking the folder again makes Maglev try the copy again.
+     */
+    fun notifyCopyFailed(context: Context, id: String, name: String) {
+        val nid = copyFailedId(id)
+        val settings = contentIntent(context, route = "settings/storage")
+        val b = NotificationCompat.Builder(context, CH_COMPLETED)
+            .setSmallIcon(R.drawable.ic_tile_maglev)
+            .setContentTitle(name)
+            .setContentText(DownloadNoticeText.COPY_FAILED)
+            .setSilent(true)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setGroup(GROUP_COMPLETED)
+            .setContentIntent(settings)
+        if (settings != null) b.addAction(0, DownloadNoticeText.STORAGE_SETTINGS, settings)
         post(context, nid, b.build())
         postCompletedSummary(context, nid, name)
     }

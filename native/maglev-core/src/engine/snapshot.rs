@@ -25,6 +25,9 @@ impl MaglevEngine {
             has_error: error.is_some(),
             resolving: false,
         });
+        // Every file skipped: a plain pause that no Resume button can undo, so never Queued or Seeding.
+        let all_skipped = nothing_selected(h);
+        let state = if error.is_none() && all_skipped { TorrentState::Paused } else { state };
         let (down_bps, up_bps, peers_live, peers_seen, seeds_live, peers_mobile) = match &stats.live {
             Some(l) => (
                 l.download_speed.as_bytes(),
@@ -120,6 +123,7 @@ impl MaglevEngine {
             kept_aside: m.kept_aside.clone(),
             files_were_there: m.files_were_there,
             included_bytes: if exact.is_some() { total_bytes } else { included_bytes(h) },
+            all_skipped,
             main_file: main_file(h),
             resolving_secs: None,
             stalled_secs: m.stalled_since_ms.map(|since| resolving_secs(since, now_ms())),
@@ -188,6 +192,7 @@ impl MaglevEngine {
             kept_aside: m.kept_aside.clone(),
             files_were_there: m.files_were_there,
             included_bytes: e.total_bytes,
+            all_skipped: false,
             main_file: None,
             resolving_secs: None,
             stalled_secs: None,
@@ -263,6 +268,7 @@ impl MaglevEngine {
             kept_aside: m.kept_aside.clone(),
             files_were_there: m.files_were_there,
             included_bytes: 0,
+            all_skipped: false,
             main_file: None,
             resolving_secs: resolving,
             stalled_secs: None,

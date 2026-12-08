@@ -16,15 +16,17 @@ interface Props {
   blocks?: BlockContext;
   /** Set while a magnet looks for its metadata. */
   resolving?: { peersSeen: number | null; secs: number } | null;
+  /** Replaces the state's own words, for example "All files skipped". */
+  label?: string;
 }
 
-export function StateBadge({ state, pausedBy, moveProgress, resumesAt, resolving, blocks }: Props) {
+export function StateBadge({ state, pausedBy, moveProgress, resumesAt, resolving, blocks, label }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const tint = stateColor(state, colors);
   return (
     <View style={[styles.badge, { borderColor: tint, backgroundColor: alpha(tint, 0.12) }]}>
-      <Text style={[styles.text, { color: tint }]}>{stateLabel(state, pausedBy, { moveProgress, resumesAt, resolving, blocks })}</Text>
+      <Text style={[styles.text, { color: tint }]}>{label ?? stateLabel(state, pausedBy, { moveProgress, resumesAt, resolving, blocks })}</Text>
     </View>
   );
 }

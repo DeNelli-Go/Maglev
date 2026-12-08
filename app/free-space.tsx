@@ -7,7 +7,7 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { storageCopy } from '../constants/copy';
-import { Button, EmptyBlock, Screen } from '../components/ui';
+import { Button, EmptyBlock, IconButton, Screen } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
 import { DeleteSheet } from '../components/transfers/DeleteSheet';
 import { buildFinishedRows, reserveBytes, selectedBytes, usableFree, type FinishedRow } from '../components/transfers/freeSpace';
@@ -88,10 +88,10 @@ export default function FreeSpaceScreen() {
             </Text>
             <Text style={styles.size}>{item.size === null ? storageCopy.unknown : formatBytes(item.size)}</Text>
           </View>
-          <Button
-            label={storageCopy.removeAction}
+          {/* An icon, not the full label on every row: the long label squeezed the names. The label stays for screen readers. */}
+          <IconButton
             icon="trash"
-            variant="ghost"
+            accessibilityLabel={`${storageCopy.removeAction}: ${item.name}`}
             onPress={() => {
               setSelected(new Set([item.id]));
               setConfirmOpen(true);

@@ -9,6 +9,8 @@ import { transfersMenuCopy as copy } from '../../constants/copy';
 export interface TransfersMenuSheetProps {
   visible: boolean;
   onClose: () => void;
+  /** The header button that opened the menu, so focus goes back to it on close. */
+  returnFocusRef?: React.RefObject<any>;
   /** Something is running: Pause all applies. */
   canPause: boolean;
   /** Something is paused: Resume all applies. */
@@ -38,7 +40,7 @@ export function TransfersMenuSheet(p: TransfersMenuSheetProps) {
     fn();
   };
   return (
-    <Sheet visible={p.visible} onClose={p.onClose} title={copy.title} stableHeight>
+    <Sheet visible={p.visible} onClose={p.onClose} title={copy.title} stableHeight returnFocusRef={p.returnFocusRef}>
       {p.canPause ? (
         <ListRow icon="pause" title={copy.pauseAll} subtitle={copy.pauseAllBody} accessibilityLabel={copy.pauseAll} onPress={run(p.onPauseAll)} />
       ) : null}

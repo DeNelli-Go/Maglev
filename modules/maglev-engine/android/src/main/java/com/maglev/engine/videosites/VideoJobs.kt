@@ -545,21 +545,21 @@ object VideoJobs {
         "ENGINE_UNAVAILABLE" -> QuickShareText.ENGINE_FAILED
         in STORAGE_CODES -> QuickShareText.STORAGE_TITLE
         VideoSites.READ_TIMEOUT -> QuickShareText.tooLong(VideoHosts.hostOf(url)?.removePrefix("www.") ?: url)
-        else -> QuickShareText.errorTitle(code, source)
+        else -> QuickShareText.errorTitle(code, source, VideoHosts.isPostLink(url))
     }
 
-    private fun bodyOf(code: String, extra: String?, site: String?, source: String?): String = when (code) {
+    private fun bodyOf(code: String, extra: String?, site: String?, source: String?, url: String?): String = when (code) {
         PLAYLIST -> QuickShareText.PLAYLIST_BODY
         NO_SPACE -> QuickShareText.freeUp(extra ?: "some space")
         DUPLICATE -> QuickShareText.ALREADY_BODY
         "ENGINE_UNAVAILABLE" -> ""
         in STORAGE_CODES -> QuickShareText.STORAGE_BODY
         VideoSites.READ_TIMEOUT -> QuickShareText.TOO_LONG_BODY
-        else -> QuickShareText.errorBody(code, site, source)
+        else -> QuickShareText.errorBody(code, site, source, VideoHosts.isPostLink(url))
     }
 
     private fun markFailed(j: JSONObject, code: String, extra: String? = null, site: String? = null, source: String? = null) {
-        j.put("state", "failed").put("code", code).put("message", bodyOf(code, extra, site, source))
+        j.put("state", "failed").put("code", code).put("message", bodyOf(code, extra, site, source, j.optString("url")))
         // The site that asked for an account and where it would have come from (`details` on the bridge's errors).
         if (site != null) j.put("site", site) else j.remove("site")
         if (source != null) j.put("source", source) else j.remove("source")
@@ -597,7 +597,7 @@ object VideoJobs {
             "storage" -> QuickShareText.OPEN_STORAGE to "settings/storage"
             else -> QuickShareText.SHOW to "from/notification"
         }
-        VideoNotices.jobFailed(c, id, titleOf(code, url, source), bodyOf(code, extra, site, source).ifEmpty { url }, label, route, retry = step == "try_again")
+        VideoNotices.jobFailed(c, id, titleOf(code, url, source), bodyOf(code, extra, site, source, url).ifEmpty { url }, label, route, retry = step == "try_again")
     }
 
     /** A job as `videoWorkList` sends it. */

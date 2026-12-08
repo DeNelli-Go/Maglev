@@ -134,4 +134,17 @@ mod tests {
             assert!(opts.replace_web_seeds);
         }
     }
+
+    // Removing every file of a torrent leaves "download nothing". `None` would mean every file, so the empty
+    // list has to come back as an empty list after a restart.
+    #[test]
+    fn test_empty_only_files_round_trip() {
+        let json = format!(
+            r#"{{"info_hash":"{INFO_HASH}","trackers":[],"output_folder":"/tmp/t","only_files":[],"is_paused":true}}"#
+        );
+        let t: SerializedTorrent = serde_json::from_str(&json).unwrap();
+        let again: SerializedTorrent = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        let (_, opts) = again.into_add_torrent().unwrap();
+        assert_eq!(opts.only_files, Some(vec![]));
+    }
 }

@@ -64,6 +64,8 @@ export interface TorrentTelemetry {
   finished?: boolean;
   name: string;
   state: TorrentState;
+  /** Of `peersConnected`, the extra peers reached over mobile data for Boost (download only). Absent means 0. */
+  peersMobile?: number;
   downloadSpeedBytes: number;
   uploadSpeedBytes: number;
   progressPercent: number;
@@ -94,6 +96,8 @@ export interface TorrentTelemetry {
   health?: HealthTag | null;
   /** Sum of the included, non-padding file lengths. */
   includedBytes?: number;
+  /** True when every file of the torrent is skipped (for example all were removed): it is paused with nothing to download. */
+  allSkipped?: boolean;
   /** Name of the largest included file, null until the metadata is known. Picks the card's file icon. */
   mainFile?: string | null;
   /** Downloaded bytes of every file, skipped ones too. Absent from an older engine. */
@@ -122,6 +126,8 @@ export interface TorrentTelemetry {
   sortedInto?: string | null;
   /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
   sortFallback?: boolean;
+  /** True on a finished torrent whose move into the chosen folder failed. The files wait in app storage and the move is tried again. */
+  copyFailed?: boolean;
   /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
   stats?: StatsTag | null;
 }
@@ -503,6 +509,8 @@ export interface Snapshot {
   keptAside?: string[];
   /** `pendingNeed = sum(max(0, includedBytes - progressBytes))` over unfinished torrents. */
   includedBytes: number;
+  /** True when every file is skipped (all removed or unticked). Absent from an older engine. */
+  allSkipped?: boolean;
   /** Name of the largest included file, null until the metadata is known. Absent from an older engine. */
   mainFile?: string | null;
   /** What deleting the files frees: downloaded bytes of every file, skipped ones too. */
@@ -527,6 +535,8 @@ export interface Snapshot {
   sortedInto?: string | null;
   /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
   sortFallback?: boolean;
+  /** True on a finished torrent whose move into the chosen folder failed. The files wait in app storage and the move is tried again. */
+  copyFailed?: boolean;
   /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
   stats?: StatsTag | null;
 }
@@ -858,6 +868,8 @@ export interface DownloadSnapshot {
    * `retryDownload` on such a download is Download again: from 0, same name.
    */
   fileMissing?: boolean;
+  /** True on a `finished` download whose move into the chosen folder failed. The file waits in app storage and the move is tried again. */
+  copyFailed?: boolean;
   /** Seconds spent downloading and then joining separate video and audio parts (not paused, queued or waiting). 0 for items from before 0.26: show "—". */
   activeSecs?: number;
   /** Unix seconds when the item first finished. 0 until then. */
@@ -1150,7 +1162,10 @@ export interface TypeFolderHealth {
 export interface StorageStatus {
   path: string;
   fallback: boolean;
+  /** The chosen folder can't be reached: its permission is gone or the folder itself was deleted. */
   safLost: boolean;
+  /** Why the latest move of a finished file into the chosen folder failed. Absent while nothing is failing. */
+  copyError?: string;
   typeFolders?: TypeFolderHealth[];
 }
 
@@ -1770,6 +1785,8 @@ export interface VideoQueueRequest {
   usedSite?: string | null;
   /** "Use my account for these videos": Kotlin writes the queue's grant for `usedSite` before the queue. */
   useAccount?: boolean;
+  /** The post came from private browsing: every download the queue adds asks Stats to store no host. Kept with the queue. */
+  noSite?: boolean;
   /**
    * In a queue of a post's photos and videos (All), `kind` says what an entry is: `'photo'` is saved as the photo
    * whatever `quality` says, and `'video'` is saved under its `title` (the name you typed and its place in the post).
@@ -1854,6 +1871,8 @@ export interface VideoQueue {
   stoppedWhy?: 'account' | 'other' | null;
   /** The site the playlist read used your account for, when it did. */
   usedSite?: string | null;
+  /** True when the queue hides its host from Stats (private browsing); a Try again keeps it. */
+  noSite?: boolean | null;
   /** True on a running queue that holds a grant to use your account (it shows Stop using my account). */
   usesAccount?: boolean;
   /** What the queue was started with, so a plain Try again keeps it. */

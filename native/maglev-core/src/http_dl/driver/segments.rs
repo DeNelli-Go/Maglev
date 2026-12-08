@@ -192,7 +192,8 @@ pub(super) struct PartsShared {
     wait_ms: AtomicU64,
     /// `DlRecord.down_limit_bps` of the moment (0 = none).
     limit: AtomicU64,
-    started: Instant,
+    /// One schedule for every segment on every network, so the limit holds for the sum.
+    pacer: Mutex<Pacer>,
     file: File,
     total: u64,
     validator: String,
@@ -212,7 +213,7 @@ impl PartsShared {
             bytes: AtomicU64::new(0),
             wait_ms: AtomicU64::new(0),
             limit: AtomicU64::new(limit),
-            started: Instant::now(),
+            pacer: Mutex::new(Pacer::default()),
             file,
             total,
             validator,
@@ -544,7 +545,6 @@ impl Downloads {
         let mut last_flush = Instant::now();
         let mut last_report = Instant::now();
         let mut last_bytes = 0u64;
-        let mut last_held = held_of(&shared.snapshot());
         let mut bps_smooth: f64 = 0.0;
         let mut limit = limit;
         // How many Wi-Fi connections the server takes: the plan, until a refusal lowers it for the rest of
@@ -713,9 +713,11 @@ impl Downloads {
                         }
                         let dt = last_report.elapsed().as_secs_f64().max(0.001);
                         last_report = Instant::now();
-                        let inst = held.saturating_sub(last_held) as f64 / dt;
-                        last_held = held;
-                        bps_smooth = if bps_smooth == 0.0 { inst } else { bps_smooth * 0.6 + inst * 0.4 };
+                        // Speed counts bytes off the wire, not bytes on disk: each part writes in 1 MiB blocks, so on a
+                        // throttled link the written count stands still for seconds and then jumps. A slower blend
+                        // (about 1 s) keeps a paced stream from flickering.
+                        let inst = delta as f64 / dt;
+                        bps_smooth = if bps_smooth == 0.0 { inst } else { bps_smooth * 0.75 + inst * 0.25 };
                         // Quiet parts show no speed, and the average starts over when bytes come back (17.v).
                         let quiet = clock.quiet(now);
                         if quiet >= SPEED_QUIET {
@@ -946,16 +948,12 @@ impl Downloads {
     }
 
     /// The per-download limit, against the bytes of all segments together.
-    async fn pace_parts(&self, shared: &PartsShared, bytes_so_far: u64) {
+    async fn pace_parts(&self, shared: &PartsShared, len: u64) {
         let limit = shared.limit.load(Ordering::Relaxed);
-        if limit == 0 {
-            return;
-        }
-        let wait = pace_delay(bytes_so_far, shared.started.elapsed(), limit);
+        let wait = shared.pacer.lock().reserve(Instant::now(), len, limit);
         if !wait.is_zero() {
-            let slept = wait.min(Duration::from_secs(2));
-            tokio::time::sleep(slept).await;
-            shared.add_wait(slept);
+            tokio::time::sleep(wait).await;
+            shared.add_wait(wait);
         }
     }
 
@@ -1076,9 +1074,9 @@ impl Downloads {
                     return SegEnd::Fatal(ev);
                 }
                 // Speed and the stall clock count what arrived; progress counts what is written.
-                let so_far = shared.bytes.fetch_add(len, Ordering::Relaxed) + len;
+                shared.bytes.fetch_add(len, Ordering::Relaxed);
                 attempts = 0;
-                self.pace_parts(shared, so_far).await;
+                self.pace_parts(shared, len).await;
             }
             // The connection ended or broke: write what is held (a failure only means those bytes are asked for again).
             let _ = wb.flush(&mut write);
@@ -1751,12 +1749,13 @@ mod tests {
         let (port, _stats) = serve(data.clone(), Mode::Normal).await;
         let d = manager(&dir);
         let t0 = Instant::now();
-        // 8 MiB/s for the whole download. A limit that applied to each of the 4 parts would allow 32 MiB/s and finish
-        // in a third of a second.
+        // 8 MiB/s for the whole download: 9 MiB takes about 1.1 s, less the quarter second of idle time the pacer may
+        // bank at the start, so a correct run can end just under 0.9 s. A limit that applied to each of the 4 parts would
+        // allow 32 MiB/s and finish in about 0.3 s, well under the bound.
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4,"down_limit_bps":8388608}"#).unwrap();
         wait_for(&d, "finished").await;
         let took = t0.elapsed();
-        assert!(took >= Duration::from_millis(900), "finished in {took:?}");
+        assert!(took >= Duration::from_millis(700), "finished in {took:?}");
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
         let _ = std::fs::remove_dir_all(&dir);
     }
