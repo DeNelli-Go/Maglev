@@ -591,7 +591,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('refresh: not for sign-in, other states, other sites or no page', !R.shouldRefresh(dl({ error: { code: 'AUTH_REQUIRED' } }), undefined, t0)
     && !R.shouldRefresh(dl({ state: 'error' }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: 'https://example.com/a' }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: null }), undefined, t0));
   // A download started from a read refreshes on any site; one the browser found refreshes only on a listed host.
-  const off = 'https://soundcloud.com/a/b';
+  const off = 'https://www.mixcloud.com/a/b/';
   check('refresh: a marked download on an unlisted site refreshes', R.shouldRefresh(dl({ pageUrl: off, fromRead: true }), undefined, t0));
   check('refresh: an unmarked download on an unlisted site does not (a browser-found one, or one from before the mark)', !R.shouldRefresh(dl({ pageUrl: off }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: off, fromRead: false }), undefined, t0));
   check('refresh: a listed host refreshes marked or not', R.shouldRefresh(dl({ fromRead: true }), undefined, t0) && R.shouldRefresh(dl({ fromRead: false }), undefined, t0) && R.shouldRefresh(dl({}), undefined, t0));
