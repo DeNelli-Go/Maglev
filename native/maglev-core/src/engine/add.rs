@@ -389,6 +389,12 @@ impl MaglevEngine {
             .filter(|f| only_files.as_ref().is_none_or(|o| o.contains(&(f.index as usize))))
             .map(|f| (f.index as u32, f.path.clone(), f.length))
             .collect();
+        // Another torrent, or a file link, is taking over one of these files right now: refused, so two transfers never
+        // work on the same file at once. Nothing is held or written; the add can be tried again once that check ends.
+        let paths: Vec<String> = rel.iter().map(|p| dir.join(p).to_string_lossy().into_owned()).collect();
+        if crate::takeover::busy_any(&paths) {
+            return Err(EngineError::new(ErrorCode::InvalidState, "Another transfer is using these files."));
+        }
         // Looked at by name and size before librqbit opens anything: the counts for the sheet, and which files are
         // Maglev's own (their check result decides below whether the torrent may start).
         let (existing, own) = existing_in(&dir, &indexed, &can_open_for_write);

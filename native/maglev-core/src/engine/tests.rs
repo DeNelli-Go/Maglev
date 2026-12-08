@@ -1206,6 +1206,28 @@ fn one_file_is_taken_over_by_one_run_at_a_time() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// A take-over (of another torrent, or a file link) is working on a file: a new torrent with that file is refused and
+// nothing is made in the folder; once the take-over ends, the same add goes through.
+#[test]
+fn an_add_waits_while_a_take_over_works_on_its_files() {
+    let (engine, base) = debrid_test_engine("take-over-busy-add");
+    let pieces: [Vec<u8>; 3] = std::array::from_fn(|n| vec![n as u8 + 7; 16_384]);
+    let dl = base.join("dl");
+    let dir = dl.join("Show");
+    let tpath = base.join("s.torrent");
+    std::fs::write(&tpath, three_file_torrent(&pieces)).unwrap();
+    let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false }).to_string();
+    let other = crate::takeover::claim(vec![dir.join("b.bin").to_string_lossy().into_owned()]).unwrap();
+    let Err(err) = engine.add_torrent(&tpath.to_string_lossy(), &opts) else { panic!("added while a take-over held a file") };
+    assert_eq!(err.code, ErrorCode::InvalidState);
+    assert!(!dir.join("a.bin").exists() && !dir.join("b.bin").exists(), "nothing made in the folder");
+    drop(other);
+    let added = engine.add_torrent(&tpath.to_string_lossy(), &opts).unwrap();
+    assert!(engine.meta.lock().get(&added.id).is_some());
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // The last look at the original and its delete follow each other with nothing saved between: the journal already says
 // "deleting" when the original is looked at, so Android closing Maglev in between sends start-up to look again.
 #[test]

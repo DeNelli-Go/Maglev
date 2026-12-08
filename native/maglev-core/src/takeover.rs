@@ -60,6 +60,13 @@ static BUSY: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::M
 #[derive(Debug)]
 pub struct Claim(Vec<String>);
 
+/// True when a take-over is working on any of these real paths. An add checks it first: librqbit would open a file in
+/// the middle of its swap, and the swap's rename never replaces a file, so the copy would end up beside it.
+pub fn busy_any(keys: &[String]) -> bool {
+    let busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    keys.iter().any(|k| busy.contains(k))
+}
+
 /// Claims every key, or none when one is already claimed: two runs on one file would each delete what the other
 /// still needs.
 pub fn claim(keys: Vec<String>) -> Option<Claim> {
