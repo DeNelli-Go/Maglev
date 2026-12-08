@@ -317,8 +317,10 @@ jobs:
       - name: Verify jniLibs layout
         run: |
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            test -f "modules/maglev-engine/android/src/main/jniLibs/$abi/libmaglev_core.so" \
-              || { echo "Missing $abi/libmaglev_core.so"; find modules/maglev-engine/android/src/main/jniLibs -type f; exit 1; }
+            for lib in libmaglev_core.so libqjs.so; do
+              test -f "modules/maglev-engine/android/src/main/jniLibs/$abi/$lib" \
+                || { echo "Missing $abi/$lib"; find modules/maglev-engine/android/src/main/jniLibs -type f; exit 1; }
+            done
           done
 
       - name: Install dependencies
