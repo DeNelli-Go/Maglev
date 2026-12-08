@@ -18,9 +18,6 @@ export type RemoveFilesEvent =
       /** Files to delete: included files, and skipped files that still hold bytes on disk. */
       indices: number[];
       bytes: number;
-      allIncludedCount: number;
-      /** How many of `indices` are included files. Skipped ones never count toward "keep one file". Defaults to all. */
-      includedCount?: number;
       /** How many files the user picked, before the empty skipped ones were dropped. */
       requested?: number;
     }
@@ -69,7 +66,6 @@ export function buildRemoveRequest(
   const byIndex = new Map(files.map((f) => [f.index, f]));
   const indices: number[] = [];
   let bytes = 0;
-  let includedCount = 0;
   for (const i of picked) {
     const f = byIndex.get(i);
     if (!f) continue;
@@ -78,14 +74,11 @@ export function buildRemoveRequest(
     if (skipped && held <= 0) continue;
     indices.push(i);
     bytes += held;
-    if (!skipped) includedCount++;
   }
   return {
     type: 'REQUEST',
     indices,
     bytes,
-    allIncludedCount: files.filter((f) => f.priority !== 'skip').length,
-    includedCount,
     requested: picked.length,
   };
 }
@@ -117,15 +110,8 @@ export function removeFilesStep(state: RemoveFilesState, event: RemoveFilesEvent
         }
         return same;
       }
-      if ((event.includedCount ?? event.indices.length) >= event.allIncludedCount) {
-        return {
-          state,
-          effects: [
-            { type: 'notice', text: 'Keep at least one file.', tone: 'danger' },
-            { type: 'haptic', style: 'warning' },
-          ],
-        };
-      }
+      // Removing every included file is allowed: the torrent stays in Transfers with every file skipped, and a
+      // file can be ticked again later.
       return {
         state: { kind: 'confirming', indices: event.indices, bytes: event.bytes },
         effects: [{ type: 'openSheet' }],

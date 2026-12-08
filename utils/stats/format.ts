@@ -70,7 +70,15 @@ export const fmtSpeed = (bps: number): string => {
   return `${p.n} ${p.unit}`;
 };
 
-export const fmtHour = (h: number): string => `${String(h).padStart(2, '0')}:00`;
+/** The top of an hour in the device's own clock style, formatted like the browser history times (12-hour or 24-hour by locale). */
+export const fmtHour = (h: number): string => {
+  const hour = ((Math.floor(h) % 24) + 24) % 24;
+  try {
+    return new Date(2000, 0, 1, hour, 0).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  } catch {
+    return `${String(hour).padStart(2, '0')}:00`;
+  }
+};
 export const fmtDays = (n: number): string => `${n} ${n === 1 ? 'day' : 'days'}`;
 export const fmtCount = (n: number): string => Math.round(n).toLocaleString('en-US');
 export const dayLabel = dayLabelOf;

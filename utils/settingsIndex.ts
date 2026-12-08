@@ -158,6 +158,13 @@ const ALL_SETTINGS: SettingEntry[] = [
   ],
   ),
   e(
+    "about-reddit",
+    "Reddit community",
+    "about",
+    "About",
+    ["reddit", "community", "subreddit", "forum", "chat", "help", "questions", "maglevdownloader"],
+  ),
+  e(
     "about-support-maglev",
     "Support Maglev",
     "about",
@@ -1331,11 +1338,12 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "speed-boost",
-    "Boost",
+    "Boost mode",
     "speed",
     "Speed and sharing",
     [
     "boost",
+    "boost mode",
     "speed up",
     "faster",
     "wifi and mobile data",
@@ -1378,11 +1386,11 @@ const ALL_SETTINGS: SettingEntry[] = [
     "no limit",
     "no cap",
   ],
-    "Boost",
+    "Boost mode",
   ),
   e(
     "speed-boost-period",
-    "Count it",
+    "Count data used",
     "speed",
     "Speed and sharing",
     [
@@ -1393,7 +1401,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "reset",
     "mobile data used",
   ],
-    "Boost",
+    "Boost mode",
   ),
   e(
     "speed-boost-month-start",
@@ -1407,7 +1415,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "reset day",
     "mobile data",
   ],
-    "Boost",
+    "Boost mode",
   ),
   e(
     "speed-boost-charging",
@@ -1420,7 +1428,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "battery",
     "boost",
   ],
-    "Boost",
+    "Boost mode",
   ),
   e(
     "network-ssid-enable",
@@ -1806,7 +1814,6 @@ const ALL_SETTINGS: SettingEntry[] = [
     "restart",
     "reboot",
     "continue",
-    "boot",
     "startup",
     "resume",
   ],
@@ -2581,7 +2588,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-hide-small",
     "Hide small files in Find videos",
     "browser-more",
-    "Browser · More",
+    "Browser · Found files and security",
     [
       "hide small",
       "small files",
@@ -2897,7 +2904,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-https-first",
     "Try https first",
     "browser-more",
-    "Browser · More",
+    "Browser · Found files and security",
     [
       "https",
       "secure",
@@ -2953,7 +2960,7 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "browser-hub-more",
-    "More",
+    "Found files and security",
     "browser",
     "Browser",
     [

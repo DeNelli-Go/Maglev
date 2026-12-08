@@ -158,6 +158,13 @@ async function main() {
   s = model.torrentStatus(torrent({ state: 'PAUSED', pausedBy: 'user', downloadSpeedBytes: 0, includedBytes: 600 * MB, totalSizeBytes: 2 * GB, downloadedBytes: 300 * MB }), '—');
   check('skipped files: the amount and the percent use the included bytes', s.pct === '50%' && s.value === '300 MB of 600 MB', JSON.stringify(s));
 
+  // Every file skipped (all removed): a plain muted line, no percent or size, and the button opens the page.
+  const none = { state: 'PAUSED', pausedBy: null, allSkipped: true, downloadSpeedBytes: 0, includedBytes: 0, totalSizeBytes: 0, downloadedBytes: 0, progressPercent: 0, etaSeconds: -1 };
+  s = model.torrentStatus(torrent(none), '—');
+  check('all files skipped reads as a muted line with no percent', s.text === 'All files skipped' && s.tone === 'muted' && !s.pct, JSON.stringify(s));
+  check('all files skipped: no NaN or Infinity percent', model.torrentProgressPercent(torrent(none)) === 0);
+  check('all files skipped: the button is Choose files, never Resume', model.torrentCardAction(torrent(none)).kind === 'choose');
+
   // Narrow card: the amount shortens when the phrase would get under MIN_PHRASE_DP (80 dp).
   const lay = (o) => ({ windowWidth: 411, fontScale: 1, hasRail: true, hasPlay: false, hasAction: true, ...o });
   check('line width: window minus margins, border, padding, rail and button', hold.statusLineWidth(lay({})) === 411 - 32 - 2 - 16 - 36 - 52);
@@ -334,10 +341,10 @@ async function main() {
   // The block while the torrent has no file list.
   let rw = copy.torrentResolvingWhy({ peersTotal: 0, trackers: [], resolvingSecs: 75 });
   check('title, no peers: sentence plus "No one sharing it has been found yet."', rw.title === "Why it hasn't started" && rw.sentence === "Maglev needs this torrent's file list from someone who has it. No one sharing it has been found yet.", rw.sentence);
-  check('stats with no trackers: Peers found and Trying for (m:ss) only', rw.stats.map((x) => `${x.label}=${x.value}`).join('|') === 'Peers found=0|Trying for=1:15', JSON.stringify(rw.stats));
+  check('stats with no trackers: Addresses found and Trying for (m:ss) only', rw.stats.map((x) => `${x.label}=${x.value}`).join('|') === 'Addresses found=0|Trying for=1:15', JSON.stringify(rw.stats));
   rw = copy.torrentResolvingWhy({ peersTotal: 7, trackers: [{ status: 'working' }, { status: 'error' }], resolvingSecs: 9 });
-  check('with peers: "Asking the 7 it found."', rw.sentence === "Maglev needs this torrent's file list from someone who has it. Asking the 7 it found.", rw.sentence);
-  check('Trackers replied shows "{working} of {total}"', rw.stats.map((x) => `${x.label}=${x.value}`).join('|') === 'Peers found=7|Trackers replied=1 of 2|Trying for=0:09', JSON.stringify(rw.stats));
+  check('with addresses: "Trying 7 addresses the network returned."', rw.sentence === "Maglev needs this torrent's file list from someone who has it. Trying 7 addresses the network returned.", rw.sentence);
+  check('Trackers replied shows "{working} of {total}"', rw.stats.map((x) => `${x.label}=${x.value}`).join('|') === 'Addresses found=7|Trackers replied=1 of 2|Trying for=0:09', JSON.stringify(rw.stats));
   check('no Ask trackers button: the engine refuses reannounce until the torrent is downloading or seeding', rw.askTrackers === false && rw.kind === 'resolving');
   check('stop-waiting limit words come from the setting', copy.peerLimitText(10) === '10 min' && copy.peerLimitText(60) === '1 hour' && copy.peerLimitText(360) === '6 hours' && copy.peerLimitText(0) === null);
   let lw = copy.linkWhy({ situation: 'connecting', host: 'x.test', resumable: true, quietMs: 7000, lastDataAgoMs: null });

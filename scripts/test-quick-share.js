@@ -301,7 +301,7 @@ async function main() {
     const notifAt = direct.indexOf('VideoNotices.canPost(app)');
     const writeAt = direct.indexOf('VideoJobs.createDirect(');
     check('Ask each time for video and notifications off open the card before any job is written',
-      askAt > 0 && notifAt > askAt && writeAt > notifAt && /!audio && quality == "ask"/.test(direct) && /askHint = true/.test(direct) && /shareNote = QuickShareText\.NEEDS_NOTIFICATIONS/.test(direct));
+      askAt > 0 && notifAt > askAt && writeAt > notifAt && /!audio && quality == "ask"/.test(direct) && /shareNote = QuickShareText\.NEEDS_NOTIFICATIONS/.test(direct));
     check('the bar shows only after the job is on disk; a failed write opens the card saying so, and a live job of the link gets Already',
       /is VideoJobs\.Direct\.Added -> showBar\(/.test(direct) && /VideoJobs\.Direct\.Already -> showBar\(QuickShareText\.BAR_ALREADY, site, null\)/.test(direct) &&
         /VideoJobs\.Direct\.Failed -> \{\s*startVideo\(url[^)]*\)\s*video\?\.writeFailed\(\)/.test(direct) && /BAR_STARTS_LATER/.test(direct));
@@ -316,7 +316,7 @@ async function main() {
     const notices = read(ENGINE_KT + 'videosites/VideoNotices.kt');
     check('the notifications check covers the app switch and a blocked Problems channel', /fun canPost\(/.test(notices) && /areNotificationsEnabled\(\)/.test(notices) && /IMPORTANCE_NONE/.test(notices));
     const flow = read(ENGINE_KT + 'share/QuickVideoFlow.kt');
-    check('the card shows the Ask each time hint with Change only when the share opened it', /askHint && asks/.test(flow) && /CardAction\.CHANGE_SETTINGS, QuickShareText\.CHANGE/.test(flow) && /settings\/video-sites\?focus=video-sites-quality/.test(flow));
+    check('the card shows the Ask each time hint with Change whenever the stored quality asks, whatever path opened it', !/askHint/.test(flow) && /if \(asks\) QuickShareText\.ASK_HINT/.test(flow) && /if \(asks\) listOf\(VButton\(CardAction\.CHANGE_SETTINGS/.test(flow) && /CardAction\.CHANGE_SETTINGS, QuickShareText\.CHANGE/.test(flow) && /settings\/video-sites\?focus=video-sites-quality/.test(flow));
   }
   // Issue #309: Soul Browser sends no action, the link as data and a mime type. 1.1 closed the card on it with nothing shown.
   check('#309 only a maglev:// route closes the card silently',

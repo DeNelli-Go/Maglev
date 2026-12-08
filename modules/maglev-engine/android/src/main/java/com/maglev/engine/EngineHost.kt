@@ -183,6 +183,8 @@ object EngineHost {
     @Volatile private var lastEmitAt = 0L
     @Volatile private var lastPollAt = 0L
     private val prevFinished = HashMap<String, Boolean>()
+    /** Rows that last poll had failed writing to the folder; see [noteFolderErrors]. Touched only under the poll lock. */
+    private val folderErrorIds = HashSet<String>()
     private val prevState = HashMap<String, String?>()
     /** Info-hashes already handed to the media scanner for their current completion. */
     private val mediaScanned = ConcurrentHashMap.newKeySet<String>()
@@ -228,6 +230,10 @@ object EngineHost {
     private val finishOpen = ConcurrentHashMap<String, PendingIntent>()
     /** Keys the batch-done notice showing now names, so removing or deleting the last of them takes the notice away. */
     private val batchDoneKeys = ConcurrentHashMap.newKeySet<String>()
+    /** The batch-done notice showing now and its Open action, so a removed item can be taken out of its counts. */
+    private var batchDoneShown: Pair<DownloadBatch.Done, PendingIntent?>? = null
+    /** Guards [batchDoneShown] and [batchDoneKeys]: the poll thread posts a new notice while a removal corrects the old one. */
+    private val batchDoneLock = Any()
     /** Memory copy of [KEY_PAUSED_BY_ALL]; null until first read. */
     @Volatile private var pausedByAllKeys: Set<String>? = null
     @Volatile private var cachedTypeFolders: List<Map<String, Any?>> = emptyList()
@@ -938,6 +944,7 @@ object EngineHost {
         // Joining video and audio parts comes first: the copy into the user's folder only sees `finished`.
         runPendingMuxes(downloads)
         copyStagedDownloads(downloads)
+        noteFolderErrors(downloads, torrents)
         placeVideoSubtitles(downloads)
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
@@ -948,6 +955,23 @@ object EngineHost {
         }
     }
 
+    /**
+     * A download that fails while writing straight into the folder (the folder was deleted or replaced mid-download)
+     * never reaches the copy step, which is what usually re-reads the folder and tells the screens. Re-reading it when
+     * such an error first shows up keeps an open Storage screen's "Folder access lost" banner true.
+     */
+    private fun noteFolderErrors(downloads: List<Map<String, Any?>>, torrents: List<Map<String, Any?>>) {
+        val now = HashSet<String>()
+        for (row in downloads + torrents) {
+            val code = (row["error"] as? Map<*, *>)?.get("code") as? String ?: continue
+            if (code == "PERMISSION" || code == "STORAGE_UNAVAILABLE") (row["id"] as? String)?.let { now.add(it) }
+        }
+        val fresh = now.any { it !in folderErrorIds }
+        folderErrorIds.clear()
+        folderErrorIds.addAll(now)
+        if (fresh) ioScope.launch { emitStorageStatus() }
+    }
+
     /** `listTorrents` for JS: the native list with `file_missing` on the rows Kotlin found without their file. */
     fun listTorrents(): Map<String, Any?> = withFileMissing(call { NativeCore.nativeListTorrents() })
 
@@ -955,28 +979,36 @@ object EngineHost {
     private fun withFileMissing(res: Map<String, Any?>): Map<String, Any?> {
         val c = ctx
         val hasFb = c != null && StorageManager.hasAnySortFallback(c)
-        if (missingDownloads.isEmpty() && !hasFb) return res
+        if (missingDownloads.isEmpty() && !hasFb && copyFailedAt.isEmpty()) return res
         val out = LinkedHashMap(res)
         if (res["downloads"] != null) {
             out["downloads"] = Json.list(res["downloads"]).map { d ->
                 val id = d["id"] as? String
                 val missing = d["state"] == "finished" && id != null && missingDownloads.contains(id)
                 val fallback = hasFb && id != null && c != null && StorageManager.hasSortFallback(c, DL_PREFIX + id)
-                if (missing || fallback) {
+                // The file finished but the move into the chosen folder failed; it waits in app storage for a retry.
+                val copyFailed = d["state"] == "finished" && id != null && copyFailedAt.containsKey(DL_PREFIX + id)
+                if (missing || fallback || copyFailed) {
                     LinkedHashMap(d).also {
                         if (missing) it["file_missing"] = true
                         if (fallback) it["sort_fallback"] = true
+                        if (copyFailed) it["copy_failed"] = true
                     }
                 } else {
                     d
                 }
             }
         }
-        if (hasFb && c != null && res["torrents"] != null) {
+        if ((hasFb || copyFailedAt.isNotEmpty()) && c != null && res["torrents"] != null) {
             out["torrents"] = Json.list(res["torrents"]).map { t ->
                 val id = t["id"] as? String
-                if (id != null && StorageManager.hasSortFallback(c, id)) {
-                    LinkedHashMap(t).also { it["sort_fallback"] = true }
+                val fb = hasFb && id != null && StorageManager.hasSortFallback(c, id)
+                val copyFailed = id != null && copyFailedAt.containsKey(id)
+                if (fb || copyFailed) {
+                    LinkedHashMap(t).also {
+                        if (fb) it["sort_fallback"] = true
+                        if (copyFailed) it["copy_failed"] = true
+                    }
                 } else {
                     t
                 }
@@ -1066,7 +1098,8 @@ object EngineHost {
                 "QUEUED" -> { queued++; done += Json.long(t["progress_bytes"]); total += Json.long(t["total_bytes"]) }
                 "CHECKING" -> { checking++; done += Json.long(t["progress_bytes"]); total += Json.long(t["total_bytes"]) }
                 "INITIALIZING" -> init++
-                "PAUSED" -> when (t["paused_by"]) {
+                // Every file skipped: nothing is wanted, so it is neither "paused" work nor a reason to keep the service up.
+                "PAUSED" -> if (t["all_skipped"] == true) Unit else when (t["paused_by"]) {
                     null, "user" -> paused++
                     "wifi_only" -> { byRules++; wifiPaused = true }
                     "battery" -> { byRules++; batteryPaused = true }
@@ -1146,6 +1179,8 @@ object EngineHost {
                 }
                 // The user removed files from a finished torrent. Either it stays finished (the mark is dropped
                 // after a short while) or it un-finishes and finishes again, which is not a new download.
+                // Every file removed: nothing is left to finish again, so the mark must not silence a later real download.
+                if (t["all_skipped"] == true) quietCompletion.remove(id)
                 val quietSince = quietCompletion[id]
                 if (quietSince != null && prev == true && finished &&
                     SystemClock.elapsedRealtime() - quietSince > QUIET_COMPLETION_MS
@@ -1431,24 +1466,51 @@ object EngineHost {
     /** Hands a finished batch to the poster, with the file's Open action when exactly one file was saved. */
     private fun deliverBatchDone(done: DownloadBatch.Done) {
         val open = if (done.saved.size == 1) finishOpen[done.saved[0].key] else null
-        // The new notice replaces the old one in place, so only its own items can take it away.
-        batchDoneKeys.clear()
-        batchDoneKeys.addAll(done.saved.map { it.key })
-        NoticePoster.postBatchDone(done, open)
+        // One lock for read, update and post, so a late correction of the old notice can't land after this newer one.
+        synchronized(batchDoneLock) {
+            // The new notice replaces the old one in place, so only its own items can take it away.
+            batchDoneKeys.clear()
+            batchDoneKeys.addAll(done.saved.map { it.key })
+            batchDoneShown = done to open
+            NoticePoster.postBatchDone(done, open)
+        }
         done.saved.forEach { finishOpen.remove(it.key) }
     }
 
     /**
      * The item behind [key] was removed or its file deleted. The batch-done notice goes when it named only this item,
      * or when every item it named is gone: its Open would point at a file that isn't there. The quiet note about the
-     * item's subtitles goes too. A notice that still names other saved files stays.
+     * item's subtitles goes too. A notice that still names other saved files stays, with the removed item taken out of
+     * its saved, stopped and paused counts.
      */
     private fun dropFinishedNotice(key: String, id: String) {
         // Out of the open batch too, so the batch's end doesn't announce it later.
         noticeBatch.forget(key)
         finishOpen.remove(key)
-        if (batchDoneKeys.remove(key) && batchDoneKeys.isEmpty()) NoticePoster.cancel(Notifications.ID_BATCH_DONE)
-        ctx?.let { Notifications.cancel(it, Notifications.noteId(id)) }
+        synchronized(batchDoneLock) {
+            val shown = batchDoneShown
+            if (shown != null && shown.first.names(key)) {
+                // A removed item must leave the notice's counts at once: "1 paused" for something that is gone is wrong.
+                val next = shown.first.without(key)
+                batchDoneKeys.remove(key)
+                if (next.saved.isEmpty()) {
+                    batchDoneShown = null
+                    batchDoneKeys.clear()
+                    NoticePoster.cancel(Notifications.ID_BATCH_DONE)
+                } else if (!NoticePoster.isShowing(Notifications.ID_BATCH_DONE)) {
+                    // The user swiped or tapped the notice away; a correction would bring back what they dismissed.
+                    batchDoneShown = null
+                    batchDoneKeys.clear()
+                } else {
+                    batchDoneShown = next to shown.second
+                    NoticePoster.postBatchDone(next, shown.second, quiet = true)
+                }
+            }
+        }
+        ctx?.let {
+            Notifications.cancel(it, Notifications.noteId(id))
+            Notifications.cancel(it, Notifications.copyFailedId(id))
+        }
     }
 
     private fun ensureServiceStarted(c: Context) {
@@ -3046,6 +3108,8 @@ object EngineHost {
             missingDownloads.remove(id)
             // Its site subtitles, fetched or still being fetched, go with it.
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.discard(it, id) }
+            // The ones already saved next to the video go too when its files are deleted.
+            ctx?.let { com.maglev.engine.videosites.SubtitleStaging.removePlaced(it, id, deleteFiles) }
             forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
             dropFinishedNotice(DownloadNoticeModel.keyOfDownload(id), id)
         }
@@ -3168,7 +3232,9 @@ object EngineHost {
     private fun checkSafPermission(): Boolean? {
         val c = ctx ?: return null
         val uri = StorageManager.customUri(c) ?: return null
-        return !SafStorageManager.hasPersistedPermission(c, android.net.Uri.parse(uri))
+        val tree = android.net.Uri.parse(uri)
+        // A folder deleted in a file manager keeps its permission, so also ask whether the folder itself is still there.
+        return !SafStorageManager.hasPersistedPermission(c, tree) || !SafStorageManager.isRootWritable(c, tree)
     }
 
     private fun probeTypeFolders(c: Context, rootPath: String, safLost: Boolean): List<Map<String, Any?>> {
@@ -3314,7 +3380,7 @@ object EngineHost {
                 StorageManager.markSortFallback(c, id)
                 forceEmit = true
             }
-            copyFailedAt.remove(id)
+            if (copyFailedAt.remove(id) != null) Notifications.cancel(c, Notifications.copyFailedId(id))
             lastCopyError = null
             // Only when the tree resolves to a real path. Otherwise the document provider indexes it itself.
             val treePath = SafStorageManager.treeToPosixPath(tree)
@@ -3322,8 +3388,10 @@ object EngineHost {
                 try { scanPaths(c, treePath, copiedRels) } catch (t: Throwable) { Log.w(TAG, "media scan failed", t) }
             }
         } else {
-            copyFailedAt[id] = SystemClock.elapsedRealtime()
+            val firstFailure = copyFailedAt.put(id, SystemClock.elapsedRealtime()) == null
             lastCopyError = error
+            forceEmit = true
+            if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfTorrent(id), id, (detail["snapshot"] as? Map<*, *>)?.get("name") as? String ?: id)
         }
         emitStorageStatus()
     }
@@ -3397,7 +3465,7 @@ object EngineHost {
                 StorageManager.markSortFallback(c, key)
                 forceEmit = true
             }
-            copyFailedAt.remove(key)
+            if (copyFailedAt.remove(key) != null) Notifications.cancel(c, Notifications.copyFailedId(key.removePrefix(DL_PREFIX)))
             lastCopyError = null
             val treePath = SafStorageManager.treeToPosixPath(tree)
             if (treePath != null && mediaScanned.add(key)) {
@@ -3405,10 +3473,22 @@ object EngineHost {
             }
             try { StorageManager.freeStagedDownload(c, folder, name, copiedRel) } catch (t: Throwable) { Log.w(TAG, "staged cleanup failed", t) }
         } else {
-            copyFailedAt[key] = SystemClock.elapsedRealtime()
+            val firstFailure = copyFailedAt.put(key, SystemClock.elapsedRealtime()) == null
             lastCopyError = error ?: "Copy failed"
+            forceEmit = true
+            if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfDownload(key.removePrefix(DL_PREFIX)), key.removePrefix(DL_PREFIX), name)
         }
         emitStorageStatus()
+    }
+
+    /**
+     * The file finished but could not be moved into the person's folder. A "Saved" notice with an Open for it would be
+     * wrong, so it goes (or is never announced) and a notice that says what happened takes its place. Told once per
+     * run of failures; the retries stay quiet.
+     */
+    private fun announceCopyFailed(c: Context, key: String, id: String, name: String) {
+        dropFinishedNotice(key, id)
+        Notifications.notifyCopyFailed(c, id, name)
     }
 
     /** Resolves (outputFolder, relPath, sortedInto) for a torrent file, or null. Blocking. */

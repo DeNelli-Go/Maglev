@@ -67,7 +67,7 @@
         "height": 630
       },
       "datePublished": "2026-11-12",
-      "dateModified": "2026-12-05",
+      "dateModified": "2026-12-08",
       "author": {
         "@id": "https://harshdayal.dev/#person"
       },
@@ -97,7 +97,7 @@
       "operatingSystem": "Android 7.0 or later",
       "softwareVersion": "1.5",
       "datePublished": "2026-11-12",
-      "dateModified": "2026-12-05",
+      "dateModified": "2026-12-08",
       "offers": {
         "@type": "Offer",
         "price": "0",
@@ -130,8 +130,8 @@
           "url": "https://harshdayal.dev/maglev/assets/screens/boost-1080.webp",
           "width": 1080,
           "height": 2400,
-          "caption": "Faster downloads with Boost",
-          "description": "The Transfers tab with Boost on: a strip showing 6.10 MB/s on mobile data and 327 MB of 1 GB used today, a Stop button, and three downloads whose bars carry a bolt and show Wi-Fi and mobile chevrons."
+          "caption": "Faster downloads with Boost mode",
+          "description": "The Transfers tab with Boost mode on: a strip showing 6.10 MB/s on mobile data and 327 MB of 1 GB used today, a Stop button, and three downloads whose bars carry a bolt and show Wi-Fi and mobile chevrons."
         },
         {
           "@type": "ImageObject",
@@ -567,15 +567,15 @@
       "name": "How do I report a bug or ask for a feature?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Open an issue on GitHub, or tap Report a bug in Settings → About. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first."
+        "text": "Open an issue on GitHub, or tap Report a bug in Settings → About. For questions and chat, join r/MaglevDownloader on Reddit. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first."
       }
     },
     {
       "@type": "Question",
-      "name": "Does Boost use my mobile data?",
+      "name": "Does Boost mode use my mobile data?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Only while it runs on Wi-Fi, and only up to your limit: 1 GB a day by default, which you can set from 250 MB to 5 GB. Boost is off by default."
+        "text": "Only while it runs on Wi-Fi, and only up to your limit: 1 GB a day by default, which you can change to any amount from 50 MB to 1 TB, or turn off if your plan has unlimited mobile data. Boost mode is off by default."
       }
     }
   ]
@@ -603,6 +603,7 @@
         <a href="/maglev#install">Install</a>
         <a href="/maglev#faq">FAQ</a>
         <a href="/maglev/sponsor">Sponsor</a>
+        <a href="/maglev/privacy">Privacy</a>
       </nav>
     </details>
     <a class="gh" href="https://github.com/Kaos599/Maglev" rel="noopener" aria-label="GitHub"><svg class="px" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M5 2h4v2H7v2H5V2Zm0 10H3V6h2v6Zm2 2H5v-2h2v2Zm2 2v-2H7v2H3v-2H1v2h2v2h4v4h2v-4h2v-2H9Zm0 0v2H7v-2h2Zm6-12v2H9V4h6Zm4 2h-2V4h-2V2h4v4Zm0 6V6h2v6h-2Zm-2 2v-2h2v2h-2Zm-2 2v-2h2v2h-2Zm0 2h-2v-2h2v2Zm0 0h2v4h-2v-4Z"/></svg><span>GitHub</span></a>
@@ -623,7 +624,7 @@
       </div>
       <p class="cta-note" data-dl-note>The button picks the right file for your phone, and you can choose another one after you tap it.</p>
       <p class="cta-note" data-dl-note-desktop hidden>Maglev is an Android app. Click Download, then scan the code that appears with your phone.</p>
-      <p class="meta">v1.5 · updated <time datetime="2026-12-05">5 December 2026</time> · by <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
+      <p class="meta">v1.5 · updated <time datetime="2026-12-08">8 December 2026</time> · by <a href="https://harshdayal.dev" rel="author">Harsh Dayal</a></p>
       <ul class="facts" aria-label="At a glance">
         <li>Free</li><li>No ads</li><li>Open source, GPL-3.0</li><li>Android 7 and up</li>
       </ul>
@@ -880,23 +881,23 @@
     </article>
     <article class="ft" id="boost">
       <div class="ft-text">
-        <h3>Boost: Wi-Fi and mobile data together</h3>
-        <p>With Boost on (Settings → Network, off by default), link downloads and video-site downloads on Wi-Fi also fetch some of their parts over mobile data at the same time, so the two speeds add up. Nothing is uploaded over mobile data by Boost.</p>
+        <h3>Boost mode: Wi-Fi and mobile data together</h3>
+        <p>With Boost mode on (Settings → Speed and sharing, off by default), link downloads and video-site downloads on Wi-Fi also fetch some of their parts over mobile data at the same time, so the two speeds add up. Nothing is uploaded over mobile data by Boost mode.</p>
         <ul class="specs">
           <li>Needs a file that downloads in parts: a download in one piece, or a site that allows one connection, gets no faster</li>
           <li>Sites that only work from one address (YouTube among them), debrid and signed-in downloads stay on Wi-Fi</li>
-          <li>A mobile data limit is always on: 250 MB to 5 GB, 1 GB a day by default, counted per day or per month (you pick the day the month restarts)</li>
-          <li>Boost is off while a VPN is on, while roaming, with a proxy set, with Wi-Fi only or Only download over a VPN on, with Data Saver or battery saver on, and when the phone is hot</li>
+          <li>A mobile data limit is on by default: 1 GB a day, any amount from 50 MB to 1 TB that you type, counted per day or per month (you pick the day the month restarts). Turn the limit off if your plan has unlimited mobile data</li>
+          <li>Boost mode is off while a VPN is on, while roaming, with a proxy set, with Wi-Fi only or Only download over a VPN on, with Data Saver or battery saver on, and when the phone is hot</li>
           <li>Can be set to run only while charging, and lets go of mobile data 30 seconds after downloads finish</li>
           <li>Torrents open a few extra peers over mobile data, for downloading only; private torrents stay on Wi-Fi</li>
-          <li>While it runs, Transfers shows a Boost strip with the mobile speed, how much of your limit is used and a Stop button</li>
+          <li>While it runs, Transfers shows a Boost mode strip with the mobile speed, how much of your limit is used and a Stop button</li>
         </ul>
       </div>
       <figure class="phone">
         <picture>
           <source type="image/avif" srcset="/maglev/assets/screens/boost-540.avif 540w, /maglev/assets/screens/boost-1080.avif 1080w" sizes="(min-width: 900px) 320px, 260px">
           <source type="image/webp" srcset="/maglev/assets/screens/boost-540.webp 540w, /maglev/assets/screens/boost-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px">
-          <img src="/maglev/assets/screens/boost-540.webp" srcset="/maglev/assets/screens/boost-540.webp 540w, /maglev/assets/screens/boost-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="The Transfers tab with Boost on: a strip showing 6.10 MB/s on mobile data and 327 MB of 1 GB used today, a Stop button, and three downloads whose bars carry a bolt and show Wi-Fi and mobile chevrons." loading="lazy" decoding="async">
+          <img src="/maglev/assets/screens/boost-540.webp" srcset="/maglev/assets/screens/boost-540.webp 540w, /maglev/assets/screens/boost-1080.webp 1080w" sizes="(min-width: 900px) 320px, 260px" width="1080" height="2400" alt="The Transfers tab with Boost mode on: a strip showing 6.10 MB/s on mobile data and 327 MB of 1 GB used today, a Stop button, and three downloads whose bars carry a bolt and show Wi-Fi and mobile chevrons." loading="lazy" decoding="async">
         </picture>
       </figure>
     </article>
@@ -1158,11 +1159,11 @@
     </details>
     <details>
       <summary><span class="q">How do I report a bug or ask for a feature?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Open an issue on <a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">GitHub</a>, or tap Report a bug in Settings → About. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first.</p></div>
+      <div class="a"><p>Open an issue on <a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">GitHub</a>, or tap Report a bug in Settings → About. For questions and chat, join <a href="https://www.reddit.com/r/MaglevDownloader/" rel="noopener">r/MaglevDownloader</a> on Reddit. You can also attach a debug log from Settings → About → Export debug log, which strips links, cookies, passwords and tracker keys first.</p></div>
     </details>
     <details>
-      <summary><span class="q">Does Boost use my mobile data?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Only while it runs on Wi-Fi, and only up to your limit: 1 GB a day by default, which you can set from 250 MB to 5 GB. Boost is off by default.</p></div>
+      <summary><span class="q">Does Boost mode use my mobile data?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
+      <div class="a"><p>Only while it runs on Wi-Fi, and only up to your limit: 1 GB a day by default, which you can change to any amount from 50 MB to 1 TB, or turn off if your plan has unlimited mobile data. Boost mode is off by default.</p></div>
     </details>
   </div>
 </section>
@@ -1186,12 +1187,13 @@
       <li><a href="/maglev/compare">Compare apps</a></li>
       <li><a href="/maglev#faq">FAQ</a></li>
       <li><a href="https://github.com/Kaos599/Maglev/issues" rel="noopener">Report a bug</a></li>
+      <li><a href="https://www.reddit.com/r/MaglevDownloader/" rel="noopener">Reddit</a></li>
       <li><a href="/maglev/sponsor">Sponsor</a></li>
       <li><a href="/maglev/privacy">Privacy</a></li>
       <li><a href="/maglev/brand">Brand</a></li>
       <li><a href="https://github.com/Kaos599/Maglev/blob/main/LICENSE" rel="noopener">GPL-3.0 licence</a></li>
     </ul>
-    <p class="fine">Icons are <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> by Gerrit Halfmann (MIT). Fonts are Inter and Silkscreen (SIL Open Font License), served from this site. Maglev v1.5, page updated 5 December 2026.</p>
+    <p class="fine">Icons are <a href="https://github.com/halfmage/pixelarticons" rel="noopener">Pixelarticons</a> by Gerrit Halfmann (MIT). Fonts are Inter and Silkscreen (SIL Open Font License), served from this site. Maglev v1.5, page updated 8 December 2026.</p>
   </div>
 </footer>
 </body>

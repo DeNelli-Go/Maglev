@@ -137,9 +137,13 @@ export default function UpdatesSettings() {
   // The filter lists' "Updated" line: the newest list in use, from native's status (it moves only when one goes live).
   const newestFilters = newestUpdate(filterStatus);
   const adLine = newestFilters != null ? listsCopy.adList.updated(relativeTime(newestFilters)) : null;
+  // The time of the last check that got an answer wins: the file's own date only moves when a new file is published.
   const sourcesStamp = listPrefs.sourcesFile ? Date.parse(listPrefs.sourcesFile.generatedAt) || listPrefs.lastListCheckAt : null;
-  const sourcesLine =
-    listPrefs.appliedSerial > 0 && sourcesStamp ? listsCopy.sources.updated(relativeTime(sourcesStamp)) : listsCopy.sources.builtIn;
+  const sourcesLine = listPrefs.lastSourcesOkAt
+    ? listsCopy.sources.checked(relativeTime(listPrefs.lastSourcesOkAt))
+    : listPrefs.appliedSerial > 0 && sourcesStamp
+      ? listsCopy.sources.updated(relativeTime(sourcesStamp))
+      : listsCopy.sources.builtIn;
   const lines = (...parts: (string | null)[]) => parts.filter(Boolean).join('\n');
 
   const checking = update.kind === 'checking' || managedCheck.status === 'checking';

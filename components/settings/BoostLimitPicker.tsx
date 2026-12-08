@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { BOOST_LIMIT_MAX_MB, BOOST_LIMIT_MIN_MB } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
@@ -29,8 +30,8 @@ function toMb(text: string, unit: Unit): number | null {
 
 /**
  * The mobile data limit: a switch (off is No limit, saved as 0), and when on a typed amount with a unit button that
- * cycles MB, GB, TB. It takes and gives whole MB. A typed amount is a draft: it saves on blur or submit, and only
- * when it is valid.
+ * cycles MB, GB, TB. It takes and gives whole MB. A typed amount is a draft: it saves on blur, on submit and when the
+ * screen goes away, and only when it is valid. An invalid draft is dropped and the last valid limit stays.
  */
 export function BoostLimitPicker({ valueMb, onChange }: { valueMb: number; onChange: (mb: number) => void }) {
   const { colors } = useTheme();
@@ -56,6 +57,32 @@ export function BoostLimitPicker({ valueMb, onChange }: { valueMb: number; onCha
     setInvalid(false);
   }, [valueMb]);
 
+  // The latest draft and props, read when the screen goes away: tapping back does not always blur the field first.
+  const latest = useRef({ text, unit, on, valueMb, onChange });
+  latest.current = { text, unit, on, valueMb, onChange };
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        const d = latest.current;
+        // Off means the field is hidden, so its leftover text is not a request to turn the limit back on.
+        if (!d.on) return;
+        const mb = toMb(d.text, d.unit);
+        if (mb === null || mb === d.valueMb || mb === savedMb.current) return;
+        savedMb.current = mb;
+        d.onChange(mb);
+      },
+      [],
+    ),
+  );
+
+  // Back dismisses the keyboard without blurring the field on Android, so the typed amount would sit unsaved.
+  // The ref reads the latest draft; save() is defined below and only runs after render.
+  const saveDraft = useRef<() => void>(() => {});
+  useEffect(() => {
+    const sub = Keyboard.addListener('keyboardDidHide', () => saveDraft.current());
+    return () => sub.remove();
+  }, []);
+
   const save = (nextText: string, nextUnit: Unit, normalise: boolean) => {
     const mb = toMb(nextText, nextUnit);
     setInvalid(mb === null);
@@ -67,6 +94,11 @@ export function BoostLimitPicker({ valueMb, onChange }: { valueMb: number; onCha
       setText(t.text);
       setUnit(t.unit);
     }
+  };
+
+  saveDraft.current = () => {
+    // Off means the field is hidden, so there is no draft to save.
+    if (on) save(text, unit, true);
   };
 
   const onToggle = (next: boolean) => {
