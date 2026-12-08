@@ -180,6 +180,10 @@ object StreamSniff {
     const val MAX_PER_FRAME = 50
     /** Addresses one frame asks about when the WebView can't tell the response type itself. */
     const val MAX_PROBES = 40
+    /** Probes in flight at once. The rest wait, so a page that fires many fetches can't open dozens of connections. */
+    const val PROBE_CONCURRENCY = 3
+    /** A probe that has not answered by then is dropped, so a slow server can't hold a slot or a connection open. */
+    const val PROBE_TIMEOUT_MS = 4000
     const val MAX_MESSAGE_CHARS = 8 * 1024
 
     val SCRIPT = """
@@ -200,15 +204,37 @@ object StreamSniff {
       n++;
       send({ t: 'm', u: u, m: t });
     }
+    var queue = [], inFlight = 0;
     function probe(u){
       if (probes >= $MAX_PROBES || typeof fetch !== 'function') return;
       probes++;
-      var c = typeof AbortController === 'function' ? new AbortController() : null;
-      fetch(u, c ? { signal: c.signal } : {}).then(function(r){
-        var t = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      queue.push(u);
+      pump();
+    }
+    function pump(){
+      while (inFlight < $PROBE_CONCURRENCY && queue.length) run(queue.shift());
+    }
+    function run(u){
+      inFlight++;
+      var c = typeof AbortController === 'function' ? new AbortController() : null, done = false, timer;
+      // Frees the slot once, whichever of answer, failure or timeout comes first.
+      function finish(){
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
         if (c) c.abort();
-        report(u, t);
-      }).catch(function(){});
+        inFlight--;
+        pump();
+      }
+      timer = setTimeout(finish, $PROBE_TIMEOUT_MS);
+      try {
+        fetch(u, c ? { signal: c.signal } : {}).then(function(r){
+          var t = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+          var live = !done;
+          finish();
+          if (live) report(u, t);
+        }).catch(finish);
+      } catch (e) { finish(); }
     }
     function check(list){
       for (var i = 0; i < list.length; i++) {
