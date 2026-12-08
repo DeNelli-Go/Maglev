@@ -4,7 +4,7 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import { audioCopy, signInCopy, videoSitesCopy } from '../../constants/copy';
 import { useMaglevEngine } from '../../context/EngineContext';
-import { ListRow } from '../../components/ui';
+import { ListRow, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { VideoSiteUpdates } from '../../components/settings/VideoSiteUpdates';
 import { signInRowCaption } from '../../utils/signInSettings';
@@ -166,6 +166,13 @@ export default function VideoSitesSettings() {
           />
         </Card>
       ) : null}
+      <Card>
+        <ListRow
+          title={audioCopy.lyricsLabel}
+          subtitle={audioCopy.lyricsCaption}
+          accessory={<Toggle value={prefs.lyrics} onValueChange={(lyrics) => setPrefs({ lyrics })} accessibilityLabel={audioCopy.lyricsLabel} />}
+        />
+      </Card>
       <Card>
         <ListRow
           title={signInCopy.settingsRow}

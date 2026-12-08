@@ -97,6 +97,11 @@ export interface BrowserPrefs {
   /** The MP3 rate when the format is MP3: Variable adapts to the sound, the others are fixed. */
   mp3Bitrate: Mp3BitratePref;
   /**
+   * Find a song's words for an MP3, Opus or M4A save, write them into the file and as a `.lrc` next to it. On by
+   * default; a missing or non-boolean value reads as on. Kotlin reads it when the download is added.
+   */
+  lyrics: boolean;
+  /**
    * What sharing one video link does: open the Quick card, or start the download at once with the defaults above.
    * Kotlin reads it in the share activity with no JS running. A missing or unknown value reads as the card.
    */
@@ -180,6 +185,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     audioQuality: 'best',
     audioFormat: 'best',
     mp3Bitrate: 'variable',
+    lyrics: true,
     shareAction: 'card',
     blockThirdPartyCookies: true,
     httpsFirst: true,
@@ -270,6 +276,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     audioQuality: (AUDIO_QUALITIES as readonly unknown[]).includes(o.audioQuality) ? (o.audioQuality as AudioQualityPref) : d.audioQuality,
     audioFormat: (AUDIO_FORMATS as readonly unknown[]).includes(o.audioFormat) ? (o.audioFormat as AudioFormatPref) : d.audioFormat,
     mp3Bitrate: (MP3_BITRATES as readonly unknown[]).includes(o.mp3Bitrate) ? (o.mp3Bitrate as Mp3BitratePref) : d.mp3Bitrate,
+    lyrics: o.lyrics !== false,
     shareAction: (SHARE_ACTIONS as readonly unknown[]).includes(o.shareAction) ? (o.shareAction as ShareAction) : d.shareAction,
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,

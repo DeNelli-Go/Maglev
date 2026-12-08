@@ -744,6 +744,8 @@ export interface GovernanceConfig {
   audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
   /** The MP3 rate when the format is MP3. Saved for Kotlin. */
   mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
+  /** Lyrics: find a song's words for an MP3, Opus or M4A save. Saved by `QuickSharePrefs` as `lyrics`; nothing saved reads as on. */
+  lyrics?: boolean;
   /** What sharing one video link does: `card` (the Quick card) or `download` (start at once with the defaults). Saved by `QuickSharePrefs` as `share_action`. */
   shareAction?: 'card' | 'download';
   /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
@@ -1135,6 +1137,11 @@ export interface DownloadOptions {
   /** Written into an M4A as its album and track number (1 to 65535), when given. */
   audioAlbum?: string;
   audioTrack?: number;
+  /**
+   * The site's own subtitle track (its language code) to try first as the song's lyrics, when the Lyrics setting is
+   * on: one in the video's own language (`lyricsCaptionsOf`). Kotlin only; never sent to Rust.
+   */
+  lyricsCaptions?: string;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
   /** Override sort-by-type for this add. Absent follows settings unless folder is set. */

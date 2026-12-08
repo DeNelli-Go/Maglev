@@ -196,6 +196,8 @@ export interface VideoSiteInfo {
   audioSources: AudioSource[];
   /** The site's subtitles: its own tracks first, then the automatic ones. */
   subtitles: VideoSiteSubtitle[];
+  /** The site's own subtitle track to try as a song's lyrics (`lyricsCaptionsOf`). Null or absent when there is none. */
+  lyricsCaptions?: string | null;
   /** A post with several videos (a carousel, Bilibili parts): how many. Maglev saves the first. Null for one video. */
   postVideos: number | null;
   /** The page address yt-dlp settled on (`webpage_url`), so a site off the list can be named from it. Null when it gave none. */
@@ -1119,6 +1121,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     trackKey: chosen?.key ?? null,
     audioSources: audioSourcesOf(all, streams, chosen?.key ?? null, duration),
     subtitles: subtitlesOf(r),
+    lyricsCaptions: lyricsCaptionsOf(r),
     postVideos: count,
     webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
     photos: photosOf(r),
@@ -1397,6 +1400,20 @@ export function soundLanguageTag(t: VideoSiteAudioTrack): 'Original' | 'Dubbed' 
   if (t.isDescription) return 'Audio description';
   if (t.isOriginal) return 'Original';
   return t.rank !== null && t.rank < 5 ? 'Dubbed' : null;
+}
+
+/**
+ * The site's own subtitle track in the video's own language (yt-dlp's `language`): the words as they are sung, so worth
+ * trying as lyrics. Never an automatic track, and never one in another language, which would be a translation. As
+ * `VideoSiteInfo.lyricsCaptionsOf` in Kotlin.
+ */
+export function lyricsCaptionsOf(r: Record<string, unknown>): string | null {
+  const lang = typeof r.language === 'string' ? r.language.trim().toLowerCase() : '';
+  const subs = r.subtitles;
+  if (!lang || !subs || typeof subs !== 'object' || Array.isArray(subs)) return null;
+  const keys = Object.keys(subs as object);
+  const base = (s: string) => s.toLowerCase().split('-')[0];
+  return keys.find((k) => k.toLowerCase() === lang) ?? keys.find((k) => base(k) === base(lang)) ?? null;
 }
 
 function subtitlesOf(r: Record<string, unknown>): VideoSiteSubtitle[] {

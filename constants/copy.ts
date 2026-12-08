@@ -2116,6 +2116,8 @@ export const audioCopy = {
   formats: { best: 'Best quality', original: 'Original', opus: 'Opus', m4a: 'M4A', mp3: 'MP3' },
   mp3Label: 'MP3 bitrate',
   mp3Caption: 'Variable adapts to the sound. A fixed bitrate above the source makes a bigger file, not a better one.',
+  lyricsLabel: 'Lyrics',
+  lyricsCaption: 'Save song lyrics next to the audio and inside it, when they can be found.',
   mp3Rates: { variable: 'Variable', '320': '320 kbps', '256': '256 kbps', '192': '192 kbps', '128': '128 kbps', '96': '96 kbps' },
   /** Download options: the section titles above the ladder, the format chips and the MP3 chips. */
   soundQuality: 'Sound quality',
