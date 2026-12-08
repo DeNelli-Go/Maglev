@@ -75,8 +75,6 @@ const noDeps: TabStoreDeps = {
   wipeCount: async () => 0,
 };
 
-const env = () => ({ now: Date.now() });
-
 export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
   let deps = initialDeps;
   let state: TabsState | null = null;
@@ -84,6 +82,8 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
   let lastSaveHistory: boolean | null = null;
   let lastPrivate: boolean | null = null;
   const isPriv = () => deps.isPrivate?.() === true;
+  // A blank tab the store makes (start, close last, close all) follows private browsing.
+  const env = () => ({ now: Date.now(), private: isPriv() });
   let lastWipe: number | null = null;
   const listeners = new Set<() => void>();
 

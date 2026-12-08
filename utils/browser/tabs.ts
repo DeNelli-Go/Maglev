@@ -55,8 +55,11 @@ export type TabRow = { id: string; url: string; title: string; position: number;
 /** What a saved group looks like in the `tab_groups` table. */
 export type GroupRow = { id: string; name: string; color: string; position: number };
 
-/** Injected so tests are deterministic. */
-export type TabsEnv = { now: number; newId?: () => string };
+/**
+ * Injected so tests are deterministic. `private`: private browsing is on, so a blank tab made to start or to replace
+ * closed tabs is private (and may join private groups).
+ */
+export type TabsEnv = { now: number; newId?: () => string; private?: boolean };
 
 let counter = 0;
 /** Default id: time plus a counter plus a random part. Unique within and across runs. */
@@ -77,8 +80,8 @@ const blank = (id: string, now: number, opener: string | null = null, state: Tab
   private: priv,
 });
 
-/** One blank, live, active tab, in no group. */
-export function createTabsState(env: TabsEnv, priv = false): TabsState {
+/** One blank, live, active tab, in no group. Private while private browsing is on. */
+export function createTabsState(env: TabsEnv, priv = env.private === true): TabsState {
   const id = idOf(env);
   return { tabs: [blank(id, env.now, null, 'live', priv)], activeId: id, groups: [] };
 }
