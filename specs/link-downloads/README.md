@@ -14,7 +14,7 @@ Maglev checks the new link against what it saved about the file:
 
 Leaving the page, closing the browser or cancelling puts back what Update link paused: the download runs again. One you paused yourself stays paused.
 
-A link found in the browser carries the page's cookies, which are kept in memory only. When Android closes Maglev, a download on such a link waits for a new link on restart ("Sign in again"), with its bytes. A pasted link without secrets stays paused or running as it was.
+A link found in the browser carries the page's cookies, which are kept in memory only. When Android closes Maglev, a download on such a link waits for a new link on restart ("Sign in again"), with its bytes. A link from a video-site read (a signed link, often with the cookies the read set) waits the same way, but as an expired link the app fetches again from its page ("Link expired · Update"): the states are the same, only the words and the refresh differ. A pasted link without secrets stays paused or running as it was.
 
 Check it:
 
