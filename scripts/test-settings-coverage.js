@@ -2,7 +2,7 @@
 // Settings search coverage: every user-facing setting row on a Settings page has a
 // utils/settingsIndex.ts entry on that page, and every entry points at a row that exists.
 // Rule: anything added to Settings must be searchable (AGENTS.md section 4, rule 7).
-// ListRow, ChipGroup and SectionHeader wrap themselves in FocusAnchor by title, so a matching
+// ListRow, ChipGroup, SliderSetting and SectionHeader wrap themselves in FocusAnchor by title, so a matching
 // entry is all a row needs. Needs Node 22.18+ (imports the TypeScript files directly).
 
 process.removeAllListeners("warning");
@@ -54,7 +54,7 @@ const ALLOW = {
   "subtitles: osStatus.title": "always-visible Add OpenSubtitles / OpenSubtitles row wrapped in FocusAnchor('OpenSubtitles')",
 };
 // Row component props that hold a user-facing label.
-const LABEL_PROP = { ListRow: "title", ChipGroup: "label" };
+const LABEL_PROP = { ListRow: "title", ChipGroup: "label", SliderSetting: "label" };
 
 const norm = (s) => s.trim().toLowerCase().replace(/\s+/g, " ");
 
@@ -203,7 +203,7 @@ async function main() {
         const t = resolve(attrValue(elementProps(src, m.index), "title"), src);
         if (t) anchored.add(norm(t));
       }
-      for (const m of src.matchAll(/<(ListRow|ChipGroup)\b/g)) {
+      for (const m of src.matchAll(/<(ListRow|ChipGroup|SliderSetting)\b/g)) {
         const props = elementProps(src, m.index);
         const val = attrValue(props, LABEL_PROP[m[1]]);
         const title = resolve(val, src);
