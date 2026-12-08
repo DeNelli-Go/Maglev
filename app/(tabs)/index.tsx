@@ -39,7 +39,6 @@ import { useMessageBar } from '../../components/transfers/useMessageBar';
 import { batchCanUndo, useVideoWork } from '../../components/transfers/useVideoWork';
 import { WorkRows, filterRows, useWorkRows } from '../../components/transfers/WorkRows';
 import { TRAIN_MS } from '../../components/brand/BarTrain';
-import { useReduceMotion } from '../../components/motion/useReduceMotion';
 import { batchUndoWindowMs } from '../../utils/undoWindow';
 import { BlockContextProvider, queueLimitOf, useActiveBlocks } from '../../utils/blocks/useActiveBlocks';
 import * as DocumentPicker from 'expo-document-picker';
@@ -235,7 +234,6 @@ export default function TransfersScreen() {
     () => all.some((t) => t.state === 'PAUSED') || downloads.some((d) => d.state === 'paused'),
     [all, downloads],
   );
-  const reduce = useReduceMotion();
   useTransfersOnScreen(focused);
 
   // A batch or playlist where everything went in gets one toast, never a box; seen adding on the bar, it gets the train.
@@ -254,9 +252,10 @@ export default function TransfersScreen() {
           : { message: messageBarCopy.notices.added(q.total, !!q.batch) },
         Math.max(ADDED_TOAST_MS, undoLeft),
       );
-      if (sawItAdding && addingVisibleRef.current && !reduce) setArrival({ id: Date.now(), label: messageBarCopy.arrived(q.total, !!q.batch) });
+      // With Remove animations on the arrival still shows: the line, the full rail and the train standing at the dock.
+      if (sawItAdding && addingVisibleRef.current) setArrival({ id: Date.now(), label: messageBarCopy.arrived(q.total, !!q.batch) });
     },
-    [showNotice, reduce],
+    [showNotice],
   );
   useEffect(() => {
     if (!arrival) return;

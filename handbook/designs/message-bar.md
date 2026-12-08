@@ -112,7 +112,7 @@ The owner approved this motion for the message bar; it is the one place springs 
 | Rail | Width animates 220 ms ease-out to each new value |
 | Train | Glides 0 → 55% of the clock to the dock, bounces back 4 dp and forward again by 70%, holds; sparks fade out over 700 ms, rising 8–14 dp |
 
-With Android's **Remove animations** on (`useReduceMotion`): no train, no sparks, no spring and no bounce. Open and fold jump; a swipe past the third hides the bar at once; the arrival is skipped (the toast still says it). The swipe itself still follows the finger, because that is direct manipulation, not animation.
+With Android's **Remove animations** on (`useReduceMotion`, which also counts an animator duration scale of 0): no glide, no sparks, no spring and no bounce. Open and fold jump; a swipe past the third hides the bar at once; the arrival still shows, standing still: the line, the full rail and the train at the dock, for the same time, then the bar folds. The swipe itself still follows the finger, because that is direct manipulation, not animation.
 
 ## Notifications
 

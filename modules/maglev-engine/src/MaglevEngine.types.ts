@@ -1560,6 +1560,11 @@ export interface MaglevEngineApi {
    */
   setTransfersOnScreen(onScreen: boolean): Promise<void>;
   /**
+   * True when Android's animator duration scale is 0 (Developer options, or Remove animations on phones that set only
+   * that scale). The app's reduce-motion flag reads it with React Native's own; false without the native module.
+   */
+  animationsOff(): Promise<boolean>;
+  /**
    * Stops a background video job at any state (Cancel on its banner): a read is killed, and a video the job added in
    * the last 30 s is removed with its partial files. `{}` once the job is gone, or was already.
    */

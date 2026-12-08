@@ -676,6 +676,16 @@ class MaglevEngineModule : Module() {
             promise.resolve(mapOf("ok" to true))
         }
 
+        // For the app's reduce-motion flag: React Native reads only the transition scale, and some ways of turning
+        // animations off set only this one.
+        AsyncFunction("animationsOff") { promise: Promise ->
+            val c = context
+            val off = c != null && runCatching {
+                android.provider.Settings.Global.getFloat(c.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+            }.getOrDefault(false)
+            promise.resolve(off)
+        }
+
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
             val err = if (c == null) "Module is not attached" else if (channel == "problems") {

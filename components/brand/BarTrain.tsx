@@ -28,8 +28,8 @@ const SPARKS = [
 
 /**
  * The brand's maglev train, small, gliding along the message bar's rail when a batch has gone in: it docks at the
- * right end with a small bounce and drops a few lime sparks. [width] is the bar's width. With reduce motion on it is
- * never drawn; the toast says the same thing.
+ * right end with a small bounce and drops a few lime sparks. [width] is the bar's width. With Remove animations on it
+ * stands still at the dock with no sparks, so the arrival is still seen without any motion.
  */
 export function BarTrain({ width }: { width: number }) {
   const reduce = useReduceMotion();
@@ -39,7 +39,11 @@ export function BarTrain({ width }: { width: number }) {
   const dock = Math.max(0, width - TRAIN_W - 8);
 
   useEffect(() => {
-    if (reduce) return;
+    if (reduce) {
+      clock.value = 1;
+      sparks.value = 0;
+      return;
+    }
     // The owner-approved arrival is one 1.5 s glide with a bounce, longer than motion.duration.max on purpose.
     clock.value = withTiming(1, { duration: TRAIN_MS, easing: Easing.bezier(0.5, 0, 0.3, 1) }); // design-exception: the train's one glide
     sparks.value = withDelay(TRAIN_MS * DOCK_AT, withTiming(1, { duration: SPARK_MS, easing: Easing.out(Easing.cubic) })); // design-exception: sparks fade over 700 ms
@@ -53,7 +57,7 @@ export function BarTrain({ width }: { width: number }) {
     ],
   }));
 
-  if (reduce || width <= 0) return null;
+  if (width <= 0) return null;
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
       <Animated.View style={[styles.train, trainStyle]}>

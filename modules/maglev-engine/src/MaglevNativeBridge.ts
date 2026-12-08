@@ -911,7 +911,16 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     } catch {
       // Only a hint for notifications; nothing on screen depends on it.
     }
+  }  public async animationsOff(): Promise<boolean> {
+    // An older native build has no such function: React Native's own reduce-motion flag still applies.
+    if (!NativeModule || typeof NativeModule.animationsOff !== 'function') return false;
+    try {
+      return (await NativeModule.animationsOff()) === true;
+    } catch {
+      return false;
+    }
   }
+
   public async videoSitesConfigure(enabled: boolean, mobileData: boolean): Promise<void> {
     if (!NativeModule || typeof NativeModule.videoSitesConfigure !== 'function') return;
     try {
