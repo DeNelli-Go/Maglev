@@ -485,7 +485,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin: an Instagram read ignores "no video" so a photo post answers, and a post with neither ends on no video', /keepsPhotos\(read\.url\)\) it\.addOption\("--ignore-no-formats-error"\)/.test(vs) && /!trimmed\.has\("images"\) && keepsPhotos\(read\.url\)[\s\S]{0,200}NO_VIDEO/.test(vs));
     check('kotlin: trim keeps the photos of Instagram posts only, and counts a carousel\'s videos without its photos', /fun imagesOf[\s\S]{0,300}startsWith\("Instagram"/.test(vs) && /if \(images != null\) videos else entries\.length\(\)/.test(vs));
     check('kotlin: a video with a length is never a photo, even when its formats did not come', /fun imagesOf[\s\S]{0,900}optDouble\("duration", 0\.0\) > 0\) return/.test(vs));
-    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,200}trim\(raw, position\)/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null\)/.test(vs));
+    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,300}trim\(raw, position[,)]/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null[,)]/.test(vs));
     const pq = read(`${KT}videosites/PlaylistQueue.kt`);
     check('kotlin queue: photo entries read the post without the place, then add the photo at the entry\'s place as a plain file', pq.includes('"photo")') && /isPhoto\(q, e\)\) VideoHosts\.postLink\(url\)/.test(pq) && /fun isPhoto\(q: JSONObject, e: JSONObject\): Boolean = q\.optString\("quality"\) == "photo" \|\| e\.optString\("kind"\) == "photo"/.test(pq) && /\(e\["kind"\] as\? String\)\?\.takeIf \{ it == "photo" \|\| it == "video" \}\?\.let \{ entry\.put\("kind", it\) \}/.test(pq) && /fun addPhoto[\s\S]{0,600}photoPosition\(url\) \?: 1[\s\S]{0,300}it\.position == position/.test(pq) && /synchronized\(VideoWork\.lock\)[\s\S]{0,200}"running"\) return[\s\S]{0,200}EngineHost\.addDownload\(photo\.url/.test(pq));
     check('kotlin queue: a restored queue is saved paused, its adds read the flag under the lock, and Start all clears it then resumes the added downloads', /spec\["paused"\] == true\) q\.put\("paused", true\)/.test(pq) && /private fun holdOf\(q: JSONObject\)[^\n]*optBoolean\("paused", false\)/.test(pq) && /holdOf\(fresh\)/.test(pq) && /fun startAll[\s\S]{0,500}q\.remove\("paused"\)[\s\S]{0,400}EngineHost\.resumeDownload\(d\)/.test(pq) && /videoQueueStartAll[\s\S]{0,200}PlaylistQueue\.startAll/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt')));
@@ -614,7 +614,24 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('card: the button is Update, then Paste new link', DC.downloadActions(dl({})).map((a) => a.label).join() === 'Update,Paste new link');
   check('card: other sites keep Paste new link', DC.downloadActions(dl({ pageUrl: 'https://example.com/a' })).map((a) => a.label).join() === 'Paste new link');
 
-  // ---- TikTok (issue 689): a link lost on restart, and a pasted page
+  // ---- TikTok (issue 689): links signed for the read's cookies, a restart, and a pasted page
+  // TikTok signs each video link for the `tt_chain_token` cookie its page set; fetched without it, the link gets 403.
+  // yt-dlp lists those cookies per format; Kotlin keeps them in memory and hands them to Rust, never to the app.
+  const tiktok = V.buildVideoSiteInfo(fixture('tiktok'));
+  check('tiktok: the read lists its qualities with the page as Referer and never a cookie', tiktok.options.length >= 3
+    && tiktok.options.every((o) => V.engineHeaders(o.video).Referer === 'https://www.tiktok.com/@tiktok/video/7366196093748546821' && !V.engineHeaders(o.video).Cookie)
+    && !JSON.stringify(fixture('tiktok')).includes('"cookies"'));
+  const readCookies = read(ENGINE_KT2 + 'videosites/ReadCookies.kt');
+  const engineHostSrc = read(ENGINE_KT2 + 'EngineHost.kt');
+  const addBody = engineHostSrc.slice(engineHostSrc.indexOf('fun addDownload('), engineHostSrc.indexOf('fun pauseDownload('));
+  const refreshBody = engineHostSrc.slice(engineHostSrc.indexOf('fun refreshDownloadUrl('), engineHostSrc.indexOf('fun refreshDownloadUrl(') + 700);
+  check('tiktok: every add and every new link gets the cookies the read set for that link, before Rust sees the options',
+    /ReadCookies\.addTo\(opts, url\)\s*\n\s*val res = call \{ NativeCore\.nativeAddDownload\(url, Json\.toJson\(opts\)\)/.test(addBody)
+    && /ReadCookies\.addTo\(opts, url\)\s*\n\s*return call \{ NativeCore\.nativeRefreshDownloadUrl\(id, url, Json\.toJson\(opts\)\)/.test(refreshBody));
+  check('tiktok: the read notes each kept format\'s cookies by its link; the answer never carries them', /trim\(raw, position, cookies\)/.test(kt) && /ReadCookies\.note\(link, field\)/.test(kt)
+    && !/"cookies"/.test(kt.slice(kt.indexOf('private val FORMAT_KEYS'), kt.indexOf('fun requestedVideoMissing'))));
+  check('tiktok: the cookies stay in memory (no file, no preferences) and go to Rust as per-host Cookies',
+    !/File\(|openFileOutput|SharedPreferences|getSharedPreferences/.test(readCookies) && readCookies.includes('headers["Cookies"] = merged'));
   // A restart loses the signed link and the cookies: the download waits as an expired link the app refreshes, never "Needs sign-in".
   const lost = dl({ pageUrl: 'https://www.tiktok.com/@tiktok/video/7366196093748546821', fromRead: true, error: { code: 'LINK_EXPIRED', message: 'This link expired. Maglev will fetch a fresh one.' } });
   check('tiktok: a link lost on restart refreshes by itself and the card says Link expired · Update', R.shouldRefresh(lost, undefined, t0)

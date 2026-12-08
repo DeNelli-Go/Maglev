@@ -51,6 +51,71 @@ class VideoSitesTest {
         assertFalse(f.has("fragments"))
     }
 
+    // A TikTok format as yt-dlp lists it (yt-dlp issue 9997): the link is signed for the page's `tt_chain_token`.
+    private val tiktokLink = "https://v16-webapp-prime.tiktok.com/video/tos/a/o1/?mime_type=video_mp4&expire=1716376898&signature=s&tk=tt_chain_token"
+    private val tiktokCookies = "ttwid=1%7Cq%7C1716355292%7C2a; Domain=.tiktok.com; Path=/; Expires=1747459292; " +
+        "tt_csrf_token=EtqF-2_to; Domain=.tiktok.com; Path=/; Secure; " +
+        "tt_chain_token=\"BSDBkE2h7PtOZhqDhXONEg==\"; Domain=.tiktok.com; Path=/; Secure; Expires=1731907292"
+
+    @Test fun trimLeavesTheCookiesOutButHandsThemOverByLink() {
+        val raw = JSONObject().put("title", "T").put(
+            "formats",
+            org.json.JSONArray().put(JSONObject().put("format_id", "h264_540p").put("url", tiktokLink).put("cookies", tiktokCookies)),
+        )
+        val got = HashMap<String, String>()
+        val out = VideoSites.trim(raw, null, got)
+        assertFalse(out.getJSONArray("formats").getJSONObject(0).has("cookies"))
+        assertEquals(tiktokCookies, got[tiktokLink])
+    }
+
+    @Test fun readCookiesGiveTheLinkHostEveryCookieUnquoted() {
+        val c = ReadCookies.parse(tiktokCookies, tiktokLink, 1716355300)
+        assertEquals("v16-webapp-prime.tiktok.com", c[0].host)
+        assertEquals("ttwid=1%7Cq%7C1716355292%7C2a; tt_csrf_token=EtqF-2_to; tt_chain_token=BSDBkE2h7PtOZhqDhXONEg==", c[0].cookie)
+        // A redirect to another TikTok host still gets the site's cookies.
+        assertEquals("tiktok.com", c[1].host)
+        assertEquals(c[0].cookie, c[1].cookie)
+    }
+
+    @Test fun readCookiesDropExpiredSecureOnHttpAndOtherSites() {
+        // Past tt_chain_token's expiry: only the other two are left.
+        assertEquals("ttwid=1%7Cq%7C1716355292%7C2a; tt_csrf_token=EtqF-2_to", ReadCookies.parse(tiktokCookies, tiktokLink, 1740000000)[0].cookie)
+        // Secure cookies never go over plain http.
+        assertEquals("ttwid=1%7Cq%7C1716355292%7C2a", ReadCookies.parse(tiktokCookies, tiktokLink.replace("https:", "http:"), 1716355300)[0].cookie)
+        // A cookie for another site never goes to this host.
+        assertTrue(ReadCookies.parse("a=b; Domain=.other.test; Path=/", tiktokLink, 0).isEmpty())
+        // No Domain: the link's own host only.
+        assertEquals(listOf(ReadCookies.HostCookie("v16-webapp-prime.tiktok.com", "a=b")), ReadCookies.parse("a=b; Path=/", tiktokLink, 0))
+        assertEquals("a\"b\\c", ReadCookies.unquote("\"a\\\"b\\\\c\""))
+        assertEquals("x;", ReadCookies.unquote("\"x\\073\""))
+    }
+
+    @Test fun readCookiesGoFirstIntoTheDownloadOptions() {
+        ReadCookies.clear()
+        ReadCookies.note(tiktokLink, tiktokCookies, 1716355300_000L)
+        val opts = linkedMapOf<String, Any?>(
+            "headers" to mapOf("Referer" to "https://www.tiktok.com/@a/video/1", "Cookies" to listOf(mapOf("host" to "tiktok.com", "cookie" to "mine=1"))),
+        )
+        ReadCookies.addTo(opts, tiktokLink, 1716355300_000L)
+        val headers = opts["headers"] as Map<*, *>
+        assertEquals("https://www.tiktok.com/@a/video/1", headers["Referer"])
+        val list = headers["Cookies"] as List<*>
+        assertEquals("v16-webapp-prime.tiktok.com", (list[0] as Map<*, *>)["host"])
+        assertEquals("mine=1", (list.last() as Map<*, *>)["cookie"])
+        // A joined pair: the sound's link brings its own.
+        val pair = linkedMapOf<String, Any?>("parts" to mapOf("audio" to mapOf("url" to tiktokLink)))
+        ReadCookies.addTo(pair, "https://elsewhere.test/v.mp4", 1716355300_000L)
+        assertEquals(2, ((pair["headers"] as Map<*, *>)["Cookies"] as List<*>).size)
+        // A link no read gave, or one noted too long ago, is left alone.
+        val plain = linkedMapOf<String, Any?>()
+        ReadCookies.addTo(plain, "https://elsewhere.test/v.mp4", 1716355300_000L)
+        assertFalse(plain.containsKey("headers"))
+        val late = linkedMapOf<String, Any?>()
+        ReadCookies.addTo(late, tiktokLink, 1716355300_000L + 7L * 60 * 60 * 1000)
+        assertFalse(late.containsKey("headers"))
+        ReadCookies.clear()
+    }
+
     @Test fun aPlaylistResultGivesItsFirstEntry() {
         val raw = JSONObject("""{"_type":"playlist","entries":[{"title":"A","formats":[{"format_id":"x","url":"u"}]}]}""")
         val out = VideoSites.trim(raw)

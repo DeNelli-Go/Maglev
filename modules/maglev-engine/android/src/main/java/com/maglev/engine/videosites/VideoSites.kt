@@ -857,7 +857,10 @@ object VideoSites {
         // A queue entry asked for one video; if that one is gone on this read, saving the first video under its name is wrong.
         // Only a queue read is that strict: a link someone pasted with a place that holds a photo still opens the post's choices.
         if (read.queueId != null && requestedVideoMissing(raw, position)) throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
-        val trimmed = trim(raw, position)
+        val cookies = HashMap<String, String>()
+        val trimmed = trim(raw, position, cookies)
+        // Some sites (TikTok) only serve a link with the cookies its page set: the downloader gets them from here.
+        for ((link, field) in cookies) ReadCookies.note(link, field)
         // A post with neither a video nor a photo: what yt-dlp would have said without --ignore-no-formats-error.
         if ((trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && !trimmed.has("images") && keepsPhotos(read.url)) {
             throw VideoSitesException(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
@@ -1237,9 +1240,10 @@ object VideoSites {
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,
      * sizes and headers, and the subtitle languages (`{language: [ext]}`, no links: they expire, so subtitles are
      * fetched again at add time). A page with several videos gives its first one and says how many in `playlist_count`;
-     * with [position] (1-based) it gives the video at that place when there is one there.
+     * with [position] (1-based) it gives the video at that place when there is one there. yt-dlp's per-format `cookies`
+     * never go into the answer; with [cookies] each kept format's field is put there by its link, for [ReadCookies].
      */
-    fun trim(raw: JSONObject, position: Int? = null): JSONObject {
+    fun trim(raw: JSONObject, position: Int? = null, cookies: MutableMap<String, String>? = null): JSONObject {
         val entries = raw.optJSONArray("entries")
         val picked = if (!raw.has("formats") && entries != null) {
             var found: JSONObject? = position?.let { entries.optJSONObject(it - 1) }
@@ -1302,6 +1306,14 @@ object VideoSites {
                     if (f.has(k) && !f.isNull(k)) keep.put(k, f.get(k))
                 }
                 dropSecretHeaders(keep.optJSONObject("http_headers"))
+                if (cookies != null) {
+                    val link = if (f.isNull("url")) "" else f.optString("url", "")
+                    val field = if (f.isNull("cookies")) "" else f.optString("cookies", "")
+                    if (link.isNotEmpty() && field.isNotBlank()) cookies[link] = field
+                    // A DASH row is saved from its playlist, on the same site as its pieces.
+                    val manifest = if (f.isNull("manifest_url")) "" else f.optString("manifest_url", "")
+                    if (manifest.isNotEmpty() && field.isNotBlank()) cookies.putIfAbsent(manifest, field)
+                }
                 formats.put(keep)
             }
         }
