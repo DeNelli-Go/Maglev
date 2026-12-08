@@ -7,14 +7,15 @@
    everything in plays the train before its item goes.
 
    The rules worth checking: a thing that is new since your swipe always shows
-   the bar, a bar you swiped away stays away until then, and the bar is never
-   drawn with nothing in it. *)
+   the bar, a bar you swiped away stays away until then, a bar you didn't swipe
+   away stays while anything holds, and the bar is never drawn with nothing in
+   it. *)
 
 CONSTANTS
   Things,    \* item keys, e.g. {"adding", "storage"}
   Adding,    \* the key whose end plays the train
-  DESIGN     \* "forgets" (MessageBar.cfg), "remembers", "trainIgnoresSwipe" or
-             \* "restoresBefore"
+  DESIGN     \* "forgets" (MessageBar.cfg), "remembers", "trainIgnoresSwipe",
+             \* "keepsHidden" or "restoresBefore"
 
 VARIABLES
   items,       \* what holds now, as the last poll saw it
@@ -29,6 +30,12 @@ VARIABLES
 vars == <<items, dismissed, swiped, before, undoOpen, arriving, fresh, hiddenByYou>>
 
 Shown == arriving \/ (items \ dismissed) # {}
+
+\* When something new brings the bar back it shows every item it holds, so all
+\* of them are on screen again and none stays hidden. The rejected designs
+\* "keepsHidden" (the first one shipped) and "restoresBefore" (tried on top of
+\* it) kept the old keys hidden behind the new one.
+Revives == DESIGN \notin {"keepsHidden", "restoresBefore"}
 
 TypeOK ==
   /\ items \subseteq Things
@@ -54,9 +61,10 @@ Init ==
 ThingAppears(t) ==
   /\ t \notin items
   /\ items' = items \cup {t}
+  /\ dismissed' = IF Revives /\ t \notin dismissed THEN {} ELSE dismissed
   /\ fresh' = fresh \cup {t}
   /\ hiddenByYou' = (hiddenByYou /\ t \in dismissed)
-  /\ UNCHANGED <<dismissed, swiped, before, undoOpen, arriving>>
+  /\ UNCHANGED <<swiped, before, undoOpen, arriving>>
 
 \* A poll no longer sees it. The shipped design forgets it was dismissed, so
 \* the same thing coming back later is new.
@@ -134,4 +142,9 @@ StaysAway == hiddenByYou => ~Shown
 
 \* The bar is never drawn with nothing in it.
 NeverEmpty == Shown => (items # {} \/ arriving)
+
+\* While something holds and you haven't swiped the bar away since, it is
+\* drawn: an item you saw on it (a copied link) never goes with another one
+\* (the batch that ended).
+StaysWhileHeld == (~hiddenByYou /\ items # {}) => Shown
 =============================================================================

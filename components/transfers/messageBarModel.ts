@@ -46,8 +46,14 @@ export function undoDismiss(dismissed: ReadonlySet<string>, hidden: readonly str
   return kept.length === dismissed.size ? dismissed : new Set(kept);
 }
 
-/** Forgets keys that no longer hold, so the same thing coming back later is new and brings the bar back. */
+/**
+ * Forgets keys that no longer hold, so the same thing coming back later is new and brings the bar back. And when
+ * something new holds, the bar is back with every item on it, so nothing stays hidden: a copied link shown again
+ * beside a new batch must not vanish when that batch ends (the model's StaysWhileHeld).
+ */
 export function nextDismissed(dismissed: ReadonlySet<string>, items: readonly MessageItem[]): ReadonlySet<string> {
+  if (dismissed.size === 0) return dismissed;
+  if (items.some((i) => !dismissed.has(i.key))) return new Set();
   const keys = new Set(items.map((i) => i.key));
   const kept = [...dismissed].filter((k) => keys.has(k));
   return kept.length === dismissed.size ? dismissed : new Set(kept);
