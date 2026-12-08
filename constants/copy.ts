@@ -1766,6 +1766,8 @@ export const PLAYLIST_COPY = {
   reading: 'Reading the playlist…',
   readFailedTitle: "Couldn't read this playlist",
   tryAgain: 'Try again',
+  /** On a finished playlist: runs only the videos that failed again, in the same list. */
+  tryAgainFailed: (n: number) => `Try again for ${n} failed`,
   back: 'Back',
   picked: (n: number, total: number) => `${n} of ${total} picked`,
   showingFirst: (shown: number, total: number) => `Showing the first ${shown} of ${total}`,

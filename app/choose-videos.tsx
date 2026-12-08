@@ -526,8 +526,28 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
     onClose();
   };
 
+  // A finished list runs its failed videos again where it is, so the ones that went in keep their place in the list.
+  const retryFailedHere = async (entryId?: string) => {
+    if (busy) return;
+    setBusy(true);
+    haptic('tap');
+    const res = await maglevEngine.videoQueueRetryFailed(id, entryId ?? null);
+    setBusy(false);
+    if (!res.ok) {
+      haptic('fail');
+      setRefused(true);
+      return;
+    }
+    setRefused(false);
+    reload.current();
+  };
+
   const retry = async () => {
     if (!queue || busy) return;
+    if (queue.state === 'done') {
+      await retryFailedHere();
+      return;
+    }
     const again = retryableEntries(queue.entries, queue.state).map((e) => ({ id: e.id, title: e.title, url: e.url, ...(e.kind === 'photo' || e.kind === 'video' ? { kind: e.kind } : {}) }));
     if (again.length === 0) return;
     setBusy(true);
@@ -610,10 +630,17 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
         }
         renderItem={({ item, index }) => {
           const failed = item.result === 'failed';
+          // One failed video can run again by itself once the list has ended.
+          const canRetryOne = !isBatch && settled && queue.state === 'done' && (failed || item.result === 'timeout');
           return (
             <View style={styles.resultRow}>
               <Text style={styles.rowTitle} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
               <Text style={[styles.rowMeta, failed && styles.failed]}>{isBatch && failed && (item.code === 'NOT_A_FILE' || item.code === 'NOT_A_FILE_NO_VIDEO') ? BC.notAFile : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
+              {canRetryOne ? (
+                <View style={styles.rowAction}>
+                  <Button label={C.tryAgain} variant="secondary" disabled={busy} onPress={() => void retryFailedHere(item.id)} />
+                </View>
+              ) : null}
             </View>
           );
         }}
@@ -621,7 +648,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       {settled ? (
         <View style={styles.bottom}>
           {canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} size="lg" fullWidth disabled={busy} onPress={() => void tryWithAccount()} /> : null}
-          {retryable > 0 ? <Button label={C.tryAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void retry()} /> : null}
+          {retryable > 0 ? <Button label={queue.state === 'done' ? C.tryAgainFailed(retryable) : C.tryAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void retry()} /> : null}
           <Button label={C.done} size="lg" fullWidth disabled={busy} onPress={() => void done()} />
         </View>
       ) : null}
@@ -656,6 +683,7 @@ const makeStyles = (c: ThemeColors) =>
       borderColor: c.border,
       borderRadius: radius.md,
     },
+    rowAction: { alignItems: 'flex-start', marginTop: spacing.sm },
     moreWrap: { padding: spacing.lg, gap: spacing.sm },
     bottom: { padding: spacing.lg, gap: spacing.sm, borderTopWidth: 1, borderTopColor: c.border },
     error: { ...type.body, fontSize: type.size.md, color: c.danger },

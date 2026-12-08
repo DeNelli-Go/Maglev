@@ -1541,6 +1541,12 @@ export interface MaglevEngineApi {
    * account (and any the list stopped after `SIGN_IN_MISSING`) run again. `INVALID_STATE` for any refusal.
    */
   videoQueueRetryWithAccount(id: string): Promise<EngineResult<{}>>;
+  /**
+   * Try again on a playlist queue that is done: the entries that failed or took too long (only `entryId` when given) run
+   * again in the same queue, and what was added stays. Without `entryId`, entries the list stopped itself before reaching
+   * run again too. `INVALID_STATE` for a batch, a queue that isn't done, or an entry that didn't fail.
+   */
+  videoQueueRetryFailed(id: string, entryId?: string | null): Promise<EngineResult<{}>>;
   /** "Stop using my account" on a running queue's card: its grant goes, the list is untouched. `INVALID_STATE` when it has none. */
   videoQueueStopAccount(id: string): Promise<EngineResult<{}>>;
   /** Stop adding: the entry being read is killed and every entry left ends as `stopped`. */

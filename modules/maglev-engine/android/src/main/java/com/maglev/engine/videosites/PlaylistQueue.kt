@@ -261,6 +261,46 @@ object PlaylistQueue {
         return mapOf("ok" to true, "started" to started)
     }
 
+    /**
+     * `videoQueueRetryFailed` (`YouRetryFailed`): Try again on a playlist queue that is done. Under [VideoWork.lock] the entries
+     * that failed or took too long (only [entryId] when one is named) go back to waiting and the queue runs again; the entries that
+     * were added stay as they are, so nothing is read or added twice. Without [entryId] the entries the list stopped itself before
+     * reaching run again too, and the stop's reason is cleared once none is left. `INVALID_STATE` for a batch, a queue that isn't done
+     * or an entry that didn't fail. A stopped or full queue is started over from the screen instead.
+     */
+    fun retryFailed(c: Context, id: String, entryId: String?): Map<String, Any?> {
+        val ok = try {
+            synchronized(VideoWork.lock) {
+                val q = VideoWork.load(c, id) ?: return@synchronized false
+                if (q.optString("kind") != "queue" || q.optBoolean("batch") || q.optString("state") != "done") return@synchronized false
+                val list = entries(q)
+                val again = list.filter { x ->
+                    val r = x.optString("result")
+                    if (entryId != null) x.optString("id") == entryId && (r == "failed" || r == "timeout")
+                    else r == "failed" || r == "timeout" || r == "listStopped"
+                }
+                if (again.isEmpty()) return@synchronized false
+                for (x in again) {
+                    x.put("result", "waiting")
+                    x.remove("code"); x.remove("site"); x.remove("source")
+                }
+                if (list.none { it.optString("result") == "listStopped" }) {
+                    q.remove("listStoppedBy"); q.remove("listStoppedSite"); q.remove("stoppedWhy")
+                }
+                q.put("state", "running")
+                VideoWork.save(c, q)
+                true
+            }
+        } catch (t: Throwable) {
+            return Json.failure("DISK_FULL", "Couldn't save the list of videos.")
+        }
+        if (!ok) return Json.failure("INVALID_STATE", "These can't be run again.")
+        VideoNotices.cancel(c, id)
+        BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
+        kick(c)
+        return mapOf("ok" to true)
+    }
+
     /** What Start all resumes for an added entry: its id, and whether it is a torrent (resumed as a torrent). Null when it was not added or has no id. */
     private fun resumeTarget(e: JSONObject): Pair<Boolean, String>? =
         if (e.optString("result") != "added") null else e.optString("downloadId").ifEmpty { null }?.let { (e.optString("kind") == "torrent") to it }

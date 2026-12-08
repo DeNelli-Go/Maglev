@@ -170,6 +170,17 @@ export function VideoWorkBanners() {
     [load, withBusy],
   );
 
+  // A finished list runs its failed videos again in the same list; what went in stays.
+  const retryFailed = useCallback(
+    (id: string) =>
+      withBusy(id, async () => {
+        const res = await maglevEngine.videoQueueRetryFailed(id, null);
+        setRetryRefused((r) => ({ ...r, [id]: !res.ok }));
+        await load();
+      }),
+    [load, withBusy],
+  );
+
   // The list stays as it is; the entries left read without your account unless the site is listed.
   const stopAccount = useCallback(
     (id: string) =>
@@ -294,6 +305,9 @@ export function VideoWorkBanners() {
               ? C.summary.stopped(added, q.total)
               : C.summary.done(added, q.total, retryableEntries(q.entries, q.state).length);
         const need = needAccountCount(q);
+        // Only a finished list runs its failed videos again where it is; a stopped or full one is started over from its screen.
+        const failedCount = retryableEntries(q.entries, q.state).length;
+        const canRetryFailed = q.state === 'done' && failedCount > 0;
         const lines = [
           q.title,
           need > 0 ? signInCopy.queueNeedAccount(need) : null,
@@ -310,7 +324,12 @@ export function VideoWorkBanners() {
             onAction={() => openQueue(q.id)}
             onDismiss={() => void dismiss(q.id)}
             extraAction={
-              canTryWithAccount(q) ? <Button label={signInCopy.queueTryWithAccount} variant="secondary" disabled={busy} onPress={() => void tryWithAccount(q.id)} /> : undefined
+              canRetryFailed || canTryWithAccount(q) ? (
+                <View style={styles.actions}>
+                  {canRetryFailed ? <Button label={C.tryAgainFailed(failedCount)} variant="secondary" disabled={busy} onPress={() => void retryFailed(q.id)} /> : null}
+                  {canTryWithAccount(q) ? <Button label={signInCopy.queueTryWithAccount} variant="secondary" disabled={busy} onPress={() => void tryWithAccount(q.id)} /> : null}
+                </View>
+              ) : undefined
             }
           />
         );
