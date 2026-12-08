@@ -123,6 +123,18 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
   let saves = 0;
   let initPromise: Promise<void> | null = null;
 
+  /**
+   * Every write runs here, one after another. A tab save keeps a transaction open across several awaits on the one
+   * connection; a history delete run in between would join that transaction, report success, and come back if the save
+   * rolled back or Android closed Maglev before COMMIT.
+   */
+  let writes: Promise<unknown> = Promise.resolve();
+  function serial<T>(fn: () => Promise<T>): Promise<T> {
+    const job = writes.then(fn);
+    writes = job.catch(() => {});
+    return job;
+  }
+
   const notify = () => {
     version++;
     listeners.forEach((l) => l());
@@ -171,7 +183,11 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     return initPromise;
   }
 
-  async function recordVisit(input: { url: string; title: string }, now: number = Date.now()): Promise<RecordResult> {
+  function recordVisit(input: { url: string; title: string }, now: number = Date.now()): Promise<RecordResult> {
+    return serial(() => writeVisit(input, now));
+  }
+
+  async function writeVisit(input: { url: string; title: string }, now: number): Promise<RecordResult> {
     if (!prefs().saveHistory || prefs().privateBrowsing) return 'skipped'; // private browsing writes nothing
     const page = parsePage(input.url);
     if (!page) return 'skipped';
@@ -257,7 +273,9 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     return rows;
   }
 
-  async function removePages(urls: string[]): Promise<HistoryEntry[]> {
+  const removePages = (urls: string[]): Promise<HistoryEntry[]> => serial(() => removePagesNow(urls));
+
+  async function removePagesNow(urls: string[]): Promise<HistoryEntry[]> {
     await init();
     const removed: HistoryEntry[] = [];
     const unique = [...new Set(urls)];
@@ -268,12 +286,16 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     return removed;
   }
 
-  async function removeHost(host: string): Promise<HistoryEntry[]> {
-    await init();
-    return removeWhere('host = ?', [hostOf(host)]);
+  function removeHost(host: string): Promise<HistoryEntry[]> {
+    return serial(async () => {
+      await init();
+      return removeWhere('host = ?', [hostOf(host)]);
+    });
   }
 
-  async function restorePages(rows: HistoryEntry[]): Promise<void> {
+  const restorePages = (rows: HistoryEntry[]): Promise<void> => serial(() => restorePagesNow(rows));
+
+  async function restorePagesNow(rows: HistoryEntry[]): Promise<void> {
     await init();
     for (const r of rows) {
       await db.run('INSERT OR REPLACE INTO pages (url, title, host, first_visited, last_visited, visits) VALUES (?, ?, ?, ?, ?, ?)', [
@@ -288,14 +310,15 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     if (rows.length) notify();
   }
 
-  async function clearRange(range: HistoryRange, now: number = Date.now()): Promise<number> {
-    await init(now);
-    const r = range === 'all' ? await db.run('DELETE FROM pages') : await db.run('DELETE FROM pages WHERE last_visited >= ?', [startOf(range, now)]);
-    if (r.changes > 0) notify();
-    return r.changes;
+  function clearRange(range: HistoryRange, now: number = Date.now()): Promise<number> {
+    return serial(async () => {
+      await init(now);
+      const r = range === 'all' ? await db.run('DELETE FROM pages') : await db.run('DELETE FROM pages WHERE last_visited >= ?', [startOf(range, now)]);
+      if (r.changes > 0) notify();
+      return r.changes;
+    });
   }
 
-  let tabsQueue: Promise<unknown> = Promise.resolve();
   let tabsBroken = false;
 
   /**
@@ -305,7 +328,7 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
    * saving is a no-op for the session.
    */
   function saveTabs(rows: TabRow[], activeId: string | null, groups: GroupRow[] = []): Promise<boolean> {
-    const job = tabsQueue.then(async () => {
+    return serial(async () => {
       if (tabsBroken) return false;
       // With "Save history" off tabs stay in memory.
       if (!prefs().saveHistory || prefs().privateBrowsing) return false; // private: tabs stay in memory
@@ -360,13 +383,11 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
         return false;
       }
     });
-    tabsQueue = job;
-    return job;
   }
 
   /** Deletes every saved tab and the active id (after "Save history" turns off). Runs after pending saves. Never throws. */
   function deleteTabs(): Promise<void> {
-    const job = tabsQueue.then(async () => {
+    return serial(async () => {
       try {
         await init();
       } catch {
@@ -374,8 +395,6 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
       }
       await wipeTabs();
     });
-    tabsQueue = job;
-    return job;
   }
 
   /**
@@ -419,7 +438,7 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     saveTabs,
     loadTabs,
     deleteTabs,
-    prune,
+    prune: (now?: number): Promise<number> => serial(() => prune(now)),
     recordVisit,
     list,
     suggest,
