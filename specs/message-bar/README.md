@@ -1,0 +1,59 @@
+# Message bar
+
+One bar above Transfers holds the things that are not one download: links being added, storage, a rule or the schedule holding work, Boost, a copied link. You can swipe it away, take that back with Undo, and it comes back only when something new happens. A batch that ends with everything in plays a small train on the bar before its line goes. The polls, your swipe, Undo and the train can land in any order; the model checks that none of those orders shows a bar you hid, hides something new, or draws an empty bar.
+
+Design: [handbook/designs/message-bar.md](../../handbook/designs/message-bar.md).
+
+Check it:
+
+```bash
+node scripts/check-models.js specs/message-bar
+```
+
+## States
+
+```mermaid
+stateDiagram-v2
+  state "No bar" as None
+  state "Bar" as Bar
+  state "Hidden by you" as Hidden
+  state "Train playing" as Train
+  [*] --> None
+  None --> Bar: something holds
+  Bar --> None: nothing holds
+  Bar --> Hidden: you swipe it away
+  Hidden --> Bar: you tap Undo, or something new holds
+  Hidden --> None: nothing holds
+  Bar --> Train: the batch it showed ends with everything in
+  Train --> Bar: the train docks, something else holds
+  Train --> None: the train docks, nothing else holds
+  Train --> Hidden: you swipe it away
+```
+
+## Rules
+
+| Rule | In plain words |
+|---|---|
+| `NewThingShows` | Something that appeared after your swipe always brings the bar back. |
+| `StaysAway` | After you swipe the bar away, it stays away until something new holds or you tap Undo. A train never plays on a bar you hid. |
+| `NeverEmpty` | The bar is drawn only while something holds, or while the train plays. |
+| `TypeOK` | Every variable holds the kind of value its comment promises. |
+
+## Designs tried
+
+| Design | What it did | Expected result |
+|---|---|---|
+| `MessageBar.cfg` | A key that leaves is forgotten from the dismissed set; a swipe stops the train. | All rules hold. |
+| `Remembers.cfg` | The dismissed set keeps a key after it leaves. | `NewThingShows` breaks: storage runs low, you swipe, space comes back, it runs low again, and the bar stays hidden. |
+| `TrainIgnoresSwipe.cfg` | The train finishes on a bar you swiped away. | `StaysAway` breaks: you swipe during the train and the bar is still drawn. |
+
+TLC was not run when this model was written (no TLC jar on that machine); the expected results above were traced by hand, and CI runs `npm run models` first. `dismissed` stays a subset of `items` in every step, which is why a thing that appears is never already dismissed in the shipped design.
+
+## Actions and the code they stand for
+
+| Action | Code |
+|---|---|
+| `ThingAppears`, `ThingLeaves` | `components/transfers/messageBar.ts` `messageItems` on each render (queue poll, free space read, block change, Boost poll, clipboard), and `nextDismissed`, which forgets keys that left |
+| `BatchArrives`, `TrainDocks` | `app/(tabs)/index.tsx` `useArrival`: a live queue ending with everything in starts it; `MessageBar` ends it when the train's clock runs out |
+| `YouSwipe` | `components/transfers/MessageBar.tsx` the pan's end past a third of the width calls `onDismiss` |
+| `YouUndo`, `UndoTimesOut` | The "Message bar hidden." notice's Undo, and its 4 s timeout in `showNotice` |
