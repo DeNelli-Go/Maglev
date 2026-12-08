@@ -27,6 +27,7 @@ import {
   linkProblem,
   needsNewLink,
   removeCopy,
+  shownLink,
   sourceHost,
 } from '../../utils/downloadCopy';
 import { friendlyPath, formatLimit } from '../../components/settings/SettingsParts';
@@ -314,8 +315,9 @@ export default function DownloadScreen() {
       return false;
     }
     try {
-      dismissClip(d.urlDisplay);
-      await Clipboard.setStringAsync(d.urlDisplay);
+      const shown = shownLink(d);
+      dismissClip(shown);
+      await Clipboard.setStringAsync(shown);
       haptic('done');
       if (!quiet) showNotice({ message: LINK_COPIED_TEXT }, 2500);
       return true;
@@ -387,6 +389,8 @@ export default function DownloadScreen() {
   const showSlow = slow && d.state === 'downloading' && canChange;
   const fromPage = canOpenPageForLink(d);
   const host = sourceHost(d.urlDisplay);
+  // The Link row names the page the user added for a video-site download, not the stream server behind it.
+  const rowHost = sourceHost(shownLink(d));
 
   const removeNow = (deleteFiles: boolean) => {
     setRemoveStep('closed');
@@ -551,21 +555,21 @@ export default function DownloadScreen() {
       {/* Rows */}
       <View style={[styles.block, styles.stack]}>
         {problem ? (
-          <ListRow title={RELINK.rowTitle} subtitle={host} icon="link" testID="download-link" />
+          <ListRow title={RELINK.rowTitle} subtitle={rowHost} icon="link" testID="download-link" />
         ) : (
           <ListRow
             title={RELINK.rowTitle}
-            subtitle={host}
+            subtitle={rowHost}
             value={canChange ? RELINK.change : RELINK.copy}
             icon="link"
             disabled={canChange && heldReason != null}
             onPress={canChange ? () => void startChangeLink() : () => void copyLink()}
             accessibilityLabel={
               canChange
-                ? `Link, ${host}. Change the link.`
+                ? `Link, ${rowHost}. Change the link.`
                 : privateLink
-                  ? `Link, ${host}. The link is private.`
-                  : `Link, ${host}. Copies the link.`
+                  ? `Link, ${rowHost}. The link is private.`
+                  : `Link, ${rowHost}. Copies the link.`
             }
             testID="download-link"
           />
