@@ -1240,7 +1240,7 @@ object EngineHost {
                     val rel = files.singleOrNull()?.get("path") as? String
                     if (folder != null && rel != null) {
                         val uri = viewUri(c, folder, rel, id, sortedInto)
-                        if (uri != null) open = Notifications.openFileAction(c, id, uri, SafStorageManager.mimeFor(rel))
+                        if (uri != null) open = Notifications.openFileAction(c, id, uri, SafStorageManager.intentMimeFor(rel))
                     }
                 }
             } catch (t: Throwable) {
@@ -1267,7 +1267,7 @@ object EngineHost {
         return if (prefix != null && !rel.startsWith("$prefix/")) listOf("$prefix/$rel", rel) else listOf(rel)
     }
 
-    /** Same resolution as FileActions.openFile: FileProvider for a POSIX path, else the SAF tree. */
+    /** Same resolution as FileActions.open: FileProvider for a POSIX path, else the SAF tree. */
     private fun viewUri(c: Context, folder: String, rel: String, key: String? = null, sortedInto: String? = null): Uri? {
         val f = File(folder, rel)
         if (f.exists()) {
@@ -3181,7 +3181,7 @@ object EngineHost {
     private fun openActionFor(c: Context, id: String, name: String, folder: String?, sortedInto: String?) = try {
         val uri = (if (folder != null) viewUri(c, folder, name, DL_PREFIX + id, sortedInto) else null)
             ?: StorageManager.copiedUri(c, DL_PREFIX + id)?.let { Uri.parse(it) }
-        if (uri != null) Notifications.openFileAction(c, id, uri, SafStorageManager.mimeFor(name)) else null
+        if (uri != null) Notifications.openFileAction(c, id, uri, SafStorageManager.intentMimeFor(name)) else null
     } catch (t: Throwable) { Log.w(TAG, "open action failed", t); null }
 
     /**
@@ -3495,6 +3495,10 @@ object EngineHost {
     private fun fileLocation(id: String, fileIndex: Int): Triple<String, String, String?>? {
         val d = call { NativeCore.nativeGetDetail(id) }
         if (!isOk(d)) return null
+        return fileLocationIn(d, fileIndex)
+    }
+
+    private fun fileLocationIn(d: Map<String, Any?>, fileIndex: Int): Triple<String, String, String?>? {
         @Suppress("UNCHECKED_CAST")
         val snap = d["snapshot"] as? Map<String, Any?> ?: return null
         val folder = snap["output_folder"] as? String ?: return null
@@ -3518,12 +3522,14 @@ object EngineHost {
 
     /**
      * Opens one torrent file with the app the phone picks (an APK goes to the system installer).
-     * Errors: NOT_FOUND (the file is gone), NO_APP (no app handles its type), INSTALL_NOT_ALLOWED (an APK, and
-     * Maglev may not install apps yet: the app opens that settings screen and calls again).
+     * Errors: NOT_FOUND (the file is gone), PERMISSION (Maglev can't read the folder it is in), NO_APP (no app
+     * handles its type). An APK goes to the system installer, which asks about "Install unknown apps" itself.
      */
     fun openFile(id: String, fileIndex: Int): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
-        val loc = fileLocation(id, fileIndex) ?: return Json.failure("NOT_FOUND", "File not found")
+        val d = call { NativeCore.nativeGetDetail(id) }
+        if (!isOk(d)) return d
+        val loc = fileLocationIn(d, fileIndex) ?: return Json.failure("NOT_FOUND", "File not found")
         val recorded = StorageManager.copiedFiles(c, id)
         val sortedRel = if (recorded != null) recorded[loc.second]
             else safRelCandidates(c, id, loc.second, loc.third).firstOrNull { it != loc.second }
@@ -3533,7 +3539,7 @@ object EngineHost {
     private fun openOutcome(r: FileActions.OpenResult): Map<String, Any?> = when (r) {
         FileActions.OpenResult.Opened -> linkedMapOf("ok" to true)
         FileActions.OpenResult.NoApp -> Json.failure("NO_APP", "No app on this phone can open this file")
-        FileActions.OpenResult.InstallNotAllowed -> Json.failure("INSTALL_NOT_ALLOWED", "Maglev isn't allowed to install apps yet")
+        is FileActions.OpenResult.NoAccess -> Json.failure("PERMISSION", r.message)
         is FileActions.OpenResult.Failed -> Json.failure("NOT_FOUND", r.message)
     }
     fun shareFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact, tree -> FileActions.shareFile(c, f, r, alt, exact, tree) }
@@ -3542,7 +3548,7 @@ object EngineHost {
      * Opens a finished link download with the app the phone picks. Same file resolution as
      * [openFile]: FileProvider for a POSIX path, else the SAF tree once the staged copy was moved there.
      * Errors: NOT_FOUND (unknown id, or the file is gone), INVALID_STATE (not finished), NO_APP,
-     * INSTALL_NOT_ALLOWED (an APK, and Maglev may not install apps yet).
+     * PERMISSION (Maglev can't read the folder it is in).
      */
     fun openDownload(id: String): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
