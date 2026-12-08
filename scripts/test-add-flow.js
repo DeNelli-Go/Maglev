@@ -65,7 +65,7 @@ check('batch: Undo deletes a torrent\'s files only when none was on disk before 
 check('batch: Undo keeps a video file the engine only reused (kept, not fetched)', /removeDownload\(target, withFiles\)/.test(queueKt) && /downloadFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("kept_existing"\) != true/.test(queueKt) && /r\.kept_existing = true;/.test(readRustModule('native/maglev-core/src/http_dl/driver/existing_run.rs')) && /"kept_existing": r\.kept_existing/.test(readRustModule('native/maglev-core/src/http_dl/driver/actions.rs')));
 check('result cards above the list scroll inside a capped height', /<ScrollView[^>]*maxHeight/.test(read('components', 'transfers', 'VideoWorkBanners.tsx')));
 check('a finished batch line offers no Dismiss while Undo is offered', /onDismiss=\{canUndo \? undefined : \(\) => void dismiss\(q\.id\)\}/.test(read('components', 'transfers', 'VideoWorkBanners.tsx')));
-check('batch results: a link that is no file and no video says so', /item\.code === 'NOT_A_FILE_NO_VIDEO'\) \? BC\.notAFile/.test(read('app', 'choose-videos.tsx')) && /"NOT_A_FILE_NO_VIDEO"/.test(queueKt));
+check('batch results: a link that is no file and no video says so', /code === 'NOT_A_FILE_NO_VIDEO'\) return BC\.notAFile/.test(read('app', 'choose-videos.tsx')) && /"NOT_A_FILE_NO_VIDEO"/.test(queueKt));
 check('review rows are at least 64 tall and never use a side stripe', /minHeight: 64/.test(links) && !/borderLeft|borderRight|borderStart/.test(links));
 
 async function finder() {

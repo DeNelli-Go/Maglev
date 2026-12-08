@@ -686,6 +686,14 @@ export const linkBatchCopy = {
   summaryUndone: 'Removed the links you added.',
   detailsTitle: 'Links',
   notAFile: 'Not a file, and no video on the page.',
+  /** Why a file or link entry failed, by the check's own code. Anything not listed reads as the one-link message. */
+  failures: {
+    NETWORK: "Can't reach this site. Check the address.",
+    HTTP_404: "This page doesn't exist (404).",
+    HTTP_STATUS: 'The server returned an error.',
+    AUTH_REQUIRED: 'This link needs a sign in.',
+    LINK_REFUSED: 'The site refused this link.',
+  },
   siteStopped: (site: string) => `${site} stopped these. The rest carried on.`,
   shareGone: "This shared list isn't here any more.",
 } as const;
