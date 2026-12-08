@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Linking } from 'react-native';
 import { useRouter } from 'expo-router';
 import { maglevEngine, type ActiveBlock } from 'maglev-engine';
@@ -10,9 +10,30 @@ import { reasonForBlock, visibleBlocks } from '../../utils/blocks/reasons';
 import { useMinuteTick } from '../../utils/blocks/useMinuteTick';
 import { boostStripModel } from '../../utils/boost';
 import type { LowSpaceWarning } from './lowSpace';
-import { addingKey, barShown, dismissAll, getDismissed, nextDismissed, setDismissed, subscribeDismissed, undoDismiss, type MessageAction, type MessageItem } from './messageBarModel';
+import { addingKey, barShown, dismissAll, getDismissed, nextDismissed, setDismissed, stepCounts, subscribeDismissed, undoDismiss, type MessageAction, type MessageItem } from './messageBarModel';
 import { useBoostStatus } from './useBoostStatus';
 import { batchCanUndo, batchDone, queueLive, type VideoWork } from './useVideoWork';
+
+/** How often a counting-up adding line moves to its next number. */
+const STEP_MS = 120;
+
+/** The adding counts as the bar shows them: each steps toward the polled count (stepCounts). */
+function useCountUp(targets: Readonly<Record<string, number>>): Readonly<Record<string, number>> {
+  const [shown, setShown] = useState<Readonly<Record<string, number>>>(targets);
+  const key = JSON.stringify(targets);
+  useEffect(() => {
+    const next = stepCounts(shown, targets);
+    if (next === shown) return;
+    const timer = setTimeout(() => setShown(next), STEP_MS);
+    return () => clearTimeout(timer);
+    // key stands for targets: a new object with the same counts changes nothing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, key]);
+  // What the bar draws now: a new count at its value, and never above what the poll read.
+  const out: Record<string, number> = {};
+  for (const [id, t] of Object.entries(targets)) out[id] = Math.min(shown[id] ?? t, t);
+  return out;
+}
 
 export interface MessageBarInputs {
   /** Batches and playlists: each one adding is an item with Stop adding, Undo and Show details. */
@@ -64,9 +85,11 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
   const live = useMemo(() => queues.filter(queueLive), [queues]);
   // Adding, or taking back what Undo removes: both stay on the bar until they end.
   const working = useMemo(() => queues.filter((q) => queueLive(q) || q.state === 'undoing'), [queues]);
-  const done = live.reduce((n, q) => n + batchDone(q), 0);
+  const counts = useCountUp(Object.fromEntries(live.map((q) => [q.id, batchDone(q)])));
+  const done = live.reduce((n, q) => n + (counts[q.id] ?? 0), 0);
   const total = live.reduce((n, q) => n + q.total, 0);
   const rail = live.length && total > 0 ? done / total : null;
+  const countsKey = JSON.stringify(counts);
   // Undo goes when the batch's window ends: the ids that still offer it, so the items change then and not only on a poll.
   const undoable = working.filter((q) => batchCanUndo(q, Date.now())).map((q) => q.id).join(',');
 
@@ -80,7 +103,7 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
         out.push({ key: addingKey(q.id), tone: 'neutral', icon: 'download', short: BC.line.removing, title: BC.line.removing, actions: [] });
         return;
       }
-      const n = batchDone(q);
+      const n = counts[q.id] ?? batchDone(q);
       // A batch behind another that is still running hasn't started: it waits its turn.
       const turn = q.state === 'running' && n === 0 && working.slice(0, at).some((o) => o.state === 'running');
       const short = copy.adding(n, q.total, q.batch ? 'links' : 'videos');
@@ -161,7 +184,9 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
       });
     }
     return out;
-  }, [working, busy, undoable, shownBlocks, now, p, router, settings.network.boost.enabled, boost, readBoost]);
+    // countsKey stands for counts, a new object every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [working, busy, undoable, countsKey, shownBlocks, now, p, router, settings.network.boost.enabled, boost, readBoost]);
 
   const dismissed = useSyncExternalStore(subscribeDismissed, getDismissed, getDismissed);
   const keys = items.map((i) => i.key).join('\n');

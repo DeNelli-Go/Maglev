@@ -53,6 +53,24 @@ export function nextDismissed(dismissed: ReadonlySet<string>, items: readonly Me
   return kept.length === dismissed.size ? dismissed : new Set(kept);
 }
 
+/**
+ * One step of the adding counts toward what the last poll read, so "Adding 3 of 20" moves a link at a time instead of
+ * jumping by a poll's worth. A count seen for the first time, or one that went down (a new batch, a retry), takes its
+ * value at once; one far behind (Transfers was away) moves in larger steps so it catches up within about a second.
+ * Returns [shown] itself when every count is there.
+ */
+export function stepCounts(shown: Readonly<Record<string, number>>, targets: Readonly<Record<string, number>>): Readonly<Record<string, number>> {
+  let changed = Object.keys(shown).length !== Object.keys(targets).length;
+  const next: Record<string, number> = {};
+  for (const [id, target] of Object.entries(targets)) {
+    const cur = shown[id];
+    const value = cur === undefined || cur > target ? target : cur + Math.min(target - cur, Math.max(1, Math.ceil((target - cur) / 8)));
+    if (value !== cur) changed = true;
+    next[id] = value;
+  }
+  return changed ? next : shown;
+}
+
 /** The folded line: each item's short words, in order. The bar ellipsizes it. */
 export function summaryLine(items: readonly MessageItem[]): string {
   return items.map((i) => i.short).join(' · ');

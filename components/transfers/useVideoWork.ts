@@ -7,6 +7,8 @@ import { batchUndoWindowMs } from '../../utils/undoWindow';
 import { refreshBatchUndoTimeout } from '../../utils/batchUndoNative';
 
 const POLL_MS = 4000;
+/** While a batch or playlist is adding or being undone: the bar's count follows each link, not every fourth second. */
+const BUSY_POLL_MS = 1000;
 
 /** Entries of a batch that have a final result. The line counts these, never the position in the list. */
 export function batchDone(q: VideoQueue): number {
@@ -86,6 +88,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [rerender, setRerender] = useState(0);
   const live = useRef<Set<string>>(new Set());
+  const busyQueues = useRef(false);
   const onAllAddedRef = useRef(onAllAdded);
   onAllAddedRef.current = onAllAdded;
 
@@ -102,6 +105,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
     }
     const wasLive = live.current;
     live.current = new Set(res.queues.filter(queueLive).map((q) => q.id));
+    busyQueues.current = res.queues.some((q) => q.state === 'running' || q.state === 'undoing');
     for (const q of res.queues) {
       if (told.has(q.id) || !queueAllAdded(q)) continue;
       told.add(q.id);
@@ -118,7 +122,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
       let timer: ReturnType<typeof setTimeout> | undefined;
       const tick = async () => {
         await load();
-        if (alive) timer = setTimeout(() => void tick(), POLL_MS);
+        if (alive) timer = setTimeout(() => void tick(), busyQueues.current ? BUSY_POLL_MS : POLL_MS);
       };
       void tick();
       return () => {

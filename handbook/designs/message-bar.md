@@ -32,7 +32,7 @@ Nothing is announced twice: a notice skipped because Transfers showed the event 
 
 ## Rows for work that is a transfer-to-be
 
-`components/transfers/WorkRows.tsx` draws one row per playlist queue or link batch that ended with something to fix, and per shared video job that has something to show (from `videoWorkList`, polled every 4 s while Transfers is focused; `components/transfers/useVideoWork.ts`). They sit at the top of the list, above the transfers, and follow the filter pills:
+`components/transfers/WorkRows.tsx` draws one row per playlist queue or link batch that ended with something to fix, and per shared video job that has something to show (from `videoWorkList`, polled every 4 s while Transfers is focused, and every second while a batch or playlist is adding or being undone; `components/transfers/useVideoWork.ts`). They sit at the top of the list, above the transfers, and follow the filter pills:
 
 | Filter | Rows shown |
 |---|---|
@@ -61,7 +61,7 @@ The "Queued 8 links." toast on Add multiple is gone: the bar's adding item appea
 
 Items, in order:
 
-1. **Adding** — one per batch or playlist that is adding. Line "Adding 3 of 8 links" ("videos" for a playlist), with "Waiting for Wi-Fi" or "Waiting for the list before it" under it when that holds. Buttons: **Stop adding**, **Stop using my account** when the playlist uses one, **Undo** while the batch can be undone, **Show details**. After Undo it reads "Removing the links you added" with no buttons until that ends. Their progress together drives the rail.
+1. **Adding** — one per batch or playlist that is adding. Line "Adding 3 of 8 links" ("videos" for a playlist), with "Waiting for Wi-Fi" or "Waiting for the list before it" under it when that holds. Buttons: **Stop adding**, **Stop using my account** when the playlist uses one, **Undo** while the batch can be undone, **Show details**. After Undo it reads "Removing the links you added" with no buttons until that ends. Their progress together drives the rail. The count steps up one link at a time toward what the last read found (larger steps when it is far behind, as after coming back to Transfers), so it never jumps by a whole poll.
 2. **Storage** — low space or storage full (`lowSpace.ts` and the `storage_full` block), with Free up space.
 3. **Held by** — each rule or schedule block (`utils/blocks/reasons.ts`), with its setting button.
 4. **Boost** — `boostStripModel`, with Stop boost, Change limit or Open settings.
