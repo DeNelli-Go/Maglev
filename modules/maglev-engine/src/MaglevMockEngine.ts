@@ -1275,6 +1275,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
     if (d.state !== 'error' || d.error?.code !== 'LAN_ADDRESS') return { ok: false, code: 'INVALID_STATE', debugMessage: "This download doesn't need that." };
     return { ok: true };
   }
+  public async openDefaultFolder(): Promise<EngineResult> {
+    return { ok: true };
+  }
   public async openDownloadFolder(id: string): Promise<EngineResult> {
     return this.downloads.snapshots().some((d) => d.id === id) ? { ok: true } : { ok: false, code: 'NOT_FOUND', debugMessage: 'No such download.' };
   }
