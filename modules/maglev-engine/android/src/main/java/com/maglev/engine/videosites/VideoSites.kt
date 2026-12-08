@@ -60,8 +60,12 @@ object VideoSites {
         fun toMap(): Map<String, Any?> = linkedMapOf("used" to used, "site" to site, "source" to source, "stale" to stale)
     }
 
-    /** A read's answer: the trimmed JSON text and how your account was used for it. */
-    class Answer(val json: String, val signIn: SignInUse)
+    /**
+     * A read's answer: the trimmed JSON text and how your account was used for it. [keepsCookies]: its formats carried
+     * cookies, now in [ReadCookies] (memory only). Such an answer is never cached: a later read served from the cache
+     * would hand out links whose cookies are gone, and the site would refuse them.
+     */
+    class Answer(val json: String, val signIn: SignInUse, val keepsCookies: Boolean = false)
 
     /** What a read with your account sent. [cookies] are what [classify] scrubs out of yt-dlp's text. */
     class AccountUse(val site: String, val source: SignInSource, val cookies: List<Cookie>)
@@ -679,7 +683,7 @@ object VideoSites {
         val source = pickSource(context, site)
         if (!read.fresh) cachedAccount(context, read.url, source, site)?.let { return it }
         val answer = withAccountFile(context, read, site, need, source, body)
-        storeAccount(context, read.url, source, site, answer.json)
+        if (!answer.keepsCookies) storeAccount(context, read.url, source, site, answer.json)
         return answer
     }
 
@@ -821,12 +825,12 @@ object VideoSites {
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         if (photos == null) {
             // The video-only answer was held back from the cache until the photos were looked for.
-            if (!answer.signIn.used) store(context, read.url, answer.json)
+            if (!answer.signIn.used && !answer.keepsCookies) store(context, read.url, answer.json)
             return answer
         }
         val text = PhotoReader.mixInto(JSONObject(answer.json), photos).toString()
-        if (!answer.signIn.used) store(context, read.url, text)
-        return Answer(text, answer.signIn)
+        if (!answer.signIn.used && !answer.keepsCookies) store(context, read.url, text)
+        return Answer(text, answer.signIn, answer.keepsCookies)
     }
 
     /** True when [photosOr] adds photos to this link's video read, so it caches the answer itself. */
@@ -860,7 +864,7 @@ object VideoSites {
         val cookies = HashMap<String, String>()
         val trimmed = trim(raw, position, cookies)
         // Some sites (TikTok) only serve a link with the cookies its page set: the downloader gets them from here.
-        for ((link, field) in cookies) ReadCookies.note(link, field)
+        val keepsCookies = ReadCookies.noteRead(cookies)
         // A post with neither a video nor a photo: what yt-dlp would have said without --ignore-no-formats-error.
         if ((trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && !trimmed.has("images") && keepsPhotos(read.url)) {
             throw VideoSitesException(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
@@ -868,8 +872,9 @@ object VideoSites {
         checkReadable(trimmed)?.let { throw it }
         val text = trimmed.toString()
         // A tweet's answer is cached by photosOr once its photos are looked for: caching it now would hand a video-only answer to a second reader meanwhile.
-        if (acct == null && !holdsForPhotos(read.url)) store(context, read.url, text)
-        return Answer(text, use)
+        // An answer whose links need the read's cookies is never cached (see [Answer]).
+        if (acct == null && !holdsForPhotos(read.url) && !keepsCookies) store(context, read.url, text)
+        return Answer(text, use, keepsCookies)
     }
 
     /** `signIn` for an answer: unused, or used with the source and YouTube's stale flag (recorded here too). */

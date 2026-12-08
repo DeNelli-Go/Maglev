@@ -1,60 +1,82 @@
 package com.maglev.engine.videosites
 
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
 /**
- * The cookies yt-dlp set while it read a page, kept per media link, in memory only, so Maglev's downloader can fetch
- * that link the way yt-dlp would.
+ * The cookies yt-dlp set while it read a page, kept per read and per media link, in memory only, so Maglev's
+ * downloader can fetch that link the way yt-dlp would.
  *
  * Some sites only hand a media file to the session that read the page. TikTok signs each video link for the
  * `tt_chain_token` cookie its page set (the link even says `tk=tt_chain_token`), so the same link fetched without
  * that cookie gets 403. yt-dlp lists the cookies that apply to each format in the format's `cookies` field, already
  * scoped to that link's host. [VideoSites.trim] drops the field from what the app sees; this keeps it here instead,
- * and `EngineHost.addDownload` and `EngineHost.refreshDownloadUrl` hand it to Rust as per-host `Cookies`. Nothing is
- * written to disk and nothing reaches JavaScript. After Android closes Maglev the cookies are gone, and the download
- * waits for a fresh read of its page, which brings new ones.
+ * and `EngineHost.addDownload` and `EngineHost.refreshDownloadUrl` hand it to Rust as per-host `Cookies` for a link
+ * from a read (`fromRead`). Nothing is written to disk and nothing reaches JavaScript. After Android closes Maglev the
+ * cookies are gone, and the download waits for a fresh read of its page, which brings new ones.
+ *
+ * One entry per read, not per link: a read lists dozens of links (every quality, its playlist), so a cap on links
+ * would let one long read push out the cookies of a video read a minute earlier and not yet added. A playlist queue
+ * reads its videos ahead of their adds, so the cap is on reads and well above a queue's run of reads.
  */
 object ReadCookies {
     /** Longer than any read's links live (a TikTok link expires within hours), short enough to forget old sessions. */
     private const val TTL_MS = 6L * 60 * 60 * 1000
-    private const val MAX_LINKS = 256
+    /** Reads kept. A playlist queue's videos are read one by one before they are added; 64 covers a long run. */
+    private const val MAX_READS = 64
 
     /** One `Cookie` header value for every host inside [host] (a host or a domain without its leading dot). */
     data class HostCookie(val host: String, val cookie: String)
 
-    private class Entry(val cookies: List<HostCookie>, val at: Long)
+    private class Entry(val links: Map<String, List<HostCookie>>, val at: Long)
 
-    private val byLink = object : LinkedHashMap<String, Entry>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean = size > MAX_LINKS
+    private var nextRead = 0L
+    private val byRead = object : LinkedHashMap<Long, Entry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Entry>?): Boolean = size > MAX_READS
     }
 
-    /** Keeps the cookies yt-dlp gave for [link] (its format's `cookies` field). A field with nothing usable is ignored. */
-    fun note(link: String, field: String?, nowMs: Long = System.currentTimeMillis()) {
-        if (field.isNullOrBlank()) return
-        val cookies = parse(field, link, nowMs / 1000)
-        if (cookies.isEmpty()) return
-        synchronized(byLink) { byLink[link] = Entry(cookies, nowMs) }
+    /**
+     * Keeps the cookies one read gave, by link (each kept format's `url` and `manifest_url` to its `cookies` field).
+     * Returns true when any link had cookies Maglev can send: such a read must not be served from a cache, since the
+     * cookies live here and only here.
+     */
+    fun noteRead(fields: Map<String, String>, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val links = HashMap<String, List<HostCookie>>()
+        for ((link, field) in fields) {
+            if (field.isBlank()) continue
+            val cookies = parse(field, link, nowMs / 1000)
+            if (cookies.isNotEmpty()) links[link] = cookies
+        }
+        if (links.isEmpty()) return false
+        synchronized(byRead) { byRead[nextRead++] = Entry(links, nowMs) }
+        return true
     }
 
-    /** The cookies noted for [link], or none (never read, too old, or Android closed Maglev since). */
+    /** The cookies noted for [link] by the newest read that listed it, or none (never read, too old, or Android closed Maglev since). */
     fun forLink(link: String, nowMs: Long = System.currentTimeMillis()): List<HostCookie> {
-        synchronized(byLink) {
-            val e = byLink[link] ?: return emptyList()
-            if (nowMs - e.at > TTL_MS) {
-                byLink.remove(link)
-                return emptyList()
-            }
-            return e.cookies
+        synchronized(byRead) {
+            byRead.entries.removeAll { nowMs - it.value.at > TTL_MS }
+            // The newest read wins (its key is the highest): a read again of the same page brings the session's fresh cookies.
+            val key = byRead.entries.filter { it.value.links.containsKey(link) }.maxOfOrNull { it.key } ?: return emptyList()
+            // The lookup (`get`) marks the read as used, so a full map drops a read nobody asked for first.
+            return byRead[key]?.links?.get(link) ?: emptyList()
         }
     }
 
     /** Forgets everything (tests). */
-    internal fun clear() = synchronized(byLink) { byLink.clear() }
+    internal fun clear() = synchronized(byRead) { byRead.clear() }
 
     /**
      * Adds the cookies noted for the download's links ([url], and both links of a joined pair in `parts`) to
-     * `headers.Cookies` of the snake_case options going to Rust. They go first: Rust takes the longest matching host,
-     * and the first entry on a tie, and the link was signed for the session that read it, not for the browser's.
+     * `headers.Cookies` of the snake_case options going to Rust, for a link from a read only (`from_read`): a link
+     * pasted or found in the browser never gets a read's cookies, even when a read once listed the same link. They go
+     * first: Rust takes the longest matching host, and the first entry on a tie, and the link was signed for the
+     * session that read it, not for the browser's.
      */
     fun addTo(opts: MutableMap<String, Any?>, url: String, nowMs: Long = System.currentTimeMillis()) {
+        if (opts["from_read"] != true) return
         val links = ArrayList<String>()
         links += url
         (opts["parts"] as? Map<*, *>)?.let { parts ->
@@ -74,21 +96,31 @@ object ReadCookies {
         opts["headers"] = headers
     }
 
-    private val ATTRS = setOf("domain", "path", "expires", "max-age", "version", "comment", "samesite", "priority", "port")
-    private val FLAGS = setOf("secure", "httponly")
+    /**
+     * The attributes yt-dlp writes after each cookie (`YoutubeDL._calc_headers`: Domain, Path, Secure, Expires and
+     * Version), plus Max-Age. Any other `name=value` is a cookie of that name, and so is the first pair whatever its
+     * name: a site may call a cookie `SameSite` or `Comment`.
+     */
+    private val ATTRS = setOf("domain", "path", "expires", "max-age", "version")
 
     private class Parsed(val name: String, val value: String) {
+        /** The cookie's domain without its leading dot, or null for the link's host. */
         var domain: String? = null
+        /** True when the domain had a leading dot: the cookie goes to every host inside it, not one host only. */
+        var wide = false
         var secure = false
-        var expires = 0L
+        /** Unix seconds, or null for a cookie that lives as long as the session. */
+        var expires: Long? = null
+        var maxAge: Long? = null
     }
 
     /**
      * yt-dlp's field is `name=value; Domain=.site; Path=/; Secure; Expires=<unix seconds>; name2=…`: each cookie is
-     * followed by its own attributes. Gives one entry for [link]'s host with every cookie that applies to it, and one per
-     * cookie domain with the cookies of that domain and its parents, so a redirect to a sibling host on the same site
-     * still gets them. A cookie whose domain doesn't cover the link's host, an expired one, and a Secure one on a plain
-     * http link are left out.
+     * followed by its own attributes. Gives one entry for [link]'s host with every cookie that applies to it. A cookie
+     * whose Domain has a leading dot (Python's cookie jar keeps one for a cookie set for a whole site) also goes in an
+     * entry for that domain, with the other cookies of that domain and its parents, so a redirect to a sibling host on
+     * the same site still sends it the way a browser would; a cookie for one host never leaves that host. A cookie
+     * whose domain doesn't cover the link's host, an expired one, and a Secure one on a plain http link are left out.
      */
     internal fun parse(field: String, link: String, nowSec: Long): List<HostCookie> {
         val host = hostOf(link) ?: return emptyList()
@@ -102,24 +134,31 @@ object ReadCookies {
             val lower = key.lowercase()
             val cur = all.lastOrNull()
             if (eq < 0) {
+                // A flag. Only Secure means anything here; HttpOnly and the like change nothing for a download.
                 if (lower == "secure") cur?.secure = true
                 continue
             }
             val v = part.substring(eq + 1).trim()
-            if (lower in ATTRS && cur != null) {
+            if (cur != null && lower in ATTRS) {
                 when (lower) {
-                    "domain" -> cur.domain = v.trimStart('.').lowercase().ifEmpty { null }
-                    "expires" -> cur.expires = v.toLongOrNull() ?: 0L
+                    "domain" -> {
+                        cur.wide = v.startsWith('.')
+                        cur.domain = v.trimStart('.').lowercase().trimEnd('.').ifEmpty { null }
+                    }
+                    "expires" -> cur.expires = expiresOf(v)
+                    "max-age" -> cur.maxAge = v.toLongOrNull()
                 }
                 continue
             }
-            if (lower in FLAGS || key.isEmpty()) continue
+            if (key.isEmpty()) continue
             all += Parsed(key, unquote(v))
         }
         val ok = all.filter { c ->
             val d = c.domain ?: host
-            validName(c.name) && validValue(c.value) && inDomain(host, d) &&
-                (c.expires <= 0L || c.expires > nowSec) && (!c.secure || https)
+            // Max-Age wins over Expires (RFC 6265 5.3); zero or less means the site removed the cookie.
+            val until = c.maxAge?.let { if (it <= 0) Long.MIN_VALUE else nowSec + it } ?: c.expires
+            validName(c.name) && validValue(c.value) && (if (c.wide) inDomain(host, d) else host == d) &&
+                (until == null || until > nowSec) && (!c.secure || https)
         }
         if (ok.isEmpty()) return emptyList()
         fun header(list: List<Parsed>): String {
@@ -130,13 +169,44 @@ object ReadCookies {
         }
         val out = ArrayList<HostCookie>()
         out += HostCookie(host, header(ok))
-        val domains = ok.mapNotNull { it.domain }.filter { it != host }.distinct()
+        // Only a site-wide cookie needs an entry of its own: Rust sends an entry to the hosts inside it, and a host's own
+        // entry already reaches the link.
+        val domains = ok.filter { it.wide }.mapNotNull { it.domain }.filter { it != host }.distinct()
         for (d in domains) {
-            val forD = ok.filter { c -> c.domain != null && inDomain(d, c.domain!!) }
+            val forD = ok.filter { c -> c.wide && c.domain != null && inDomain(d, c.domain!!) }
             if (forD.isNotEmpty()) out += HostCookie(d, header(forD))
         }
         return out
     }
+
+    /**
+     * An `Expires` value: unix seconds (what yt-dlp writes), or a cookie date as a server sends it (RFC 1123, the
+     * older RFC 850 and asctime forms, and the dashed form browsers accept). Null when it can't be read: the cookie is
+     * then kept for the session, as a jar does with a date it doesn't understand.
+     */
+    internal fun expiresOf(v: String): Long? {
+        val s = v.trim().removeSurrounding("\"")
+        s.toLongOrNull()?.let { return it }
+        s.toDoubleOrNull()?.let { return it.toLong() }
+        for (p in DATE_PATTERNS) {
+            val f = SimpleDateFormat(p, Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("GMT")
+                isLenient = false
+            }
+            val pos = ParsePosition(0)
+            val d = f.parse(s, pos) ?: continue
+            if (pos.index == s.length) return d.time / 1000
+        }
+        return null
+    }
+
+    private val DATE_PATTERNS = listOf(
+        "EEE, dd MMM yyyy HH:mm:ss zzz",
+        "EEE, dd-MMM-yyyy HH:mm:ss zzz",
+        "EEEE, dd-MMM-yy HH:mm:ss zzz",
+        "EEE, dd-MMM-yy HH:mm:ss zzz",
+        "EEE MMM d HH:mm:ss yyyy",
+    )
 
     /** Python's cookie quoting: `"…"` with `\"`, `\\` and `\ooo` (octal) escapes inside. */
     internal fun unquote(v: String): String {
