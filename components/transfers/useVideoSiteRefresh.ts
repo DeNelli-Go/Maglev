@@ -16,16 +16,19 @@ type RefreshUrl = (id: string, url: string, options?: import('maglev-engine').Do
  *
  * The automatic try never updates yt-dlp first (a refused link must not wait on a download). When that try fails the
  * card says "Video sites need an update"; its Update button passes `updateFirst` and does the update, then this again.
+ *
+ * `page` is a page link the person pasted on the download's page (Paste new link): it is read instead of the saved
+ * page and becomes the download's page. Only the automatic tries count towards giving up on an unlisted page.
  */
-export async function refreshVideoSiteDownload(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst = false): Promise<boolean> {
-  const ok = await readAgain(d, refreshDownloadUrl, updateFirst);
+export async function refreshVideoSiteDownload(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst = false, page?: string): Promise<boolean> {
+  const ok = await readAgain(d, refreshDownloadUrl, updateFirst, page);
   if (ok) noteRefreshWorked(d.id);
-  else noteRefreshFailed(d);
+  else if (!page) noteRefreshFailed(d);
   return ok;
 }
 
-async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst: boolean): Promise<boolean> {
-  const pageUrl = d.pageUrl;
+async function readAgain(d: DownloadSnapshot, refreshDownloadUrl: RefreshUrl, updateFirst: boolean, page?: string): Promise<boolean> {
+  const pageUrl = page ?? d.pageUrl;
   if (!pageUrl) return false;
   // The default sign-in mode uses your account only for a site on your sign-in list that asks for it, the same rule
   // the download's first read followed, so a refresh never reaches further than the add did. Sites off the video-host

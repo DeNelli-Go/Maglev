@@ -614,6 +614,22 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('card: the button is Update, then Paste new link', DC.downloadActions(dl({})).map((a) => a.label).join() === 'Update,Paste new link');
   check('card: other sites keep Paste new link', DC.downloadActions(dl({ pageUrl: 'https://example.com/a' })).map((a) => a.label).join() === 'Paste new link');
 
+  // ---- TikTok (issue 689): a link lost on restart, and a pasted page
+  // A restart loses the signed link and the cookies: the download waits as an expired link the app refreshes, never "Needs sign-in".
+  const lost = dl({ pageUrl: 'https://www.tiktok.com/@tiktok/video/7366196093748546821', fromRead: true, error: { code: 'LINK_EXPIRED', message: 'This link expired. Maglev will fetch a fresh one.' } });
+  check('tiktok: a link lost on restart refreshes by itself and the card says Link expired · Update', R.shouldRefresh(lost, undefined, t0)
+    && DC.downloadStatus(lost).lead === 'Link expired · Update' && DC.linkProblem(lost).body === 'This link expired. Maglev will fetch a fresh one.');
+  // Paste new link: what the TikTok app shares is the video's page. It is read like the first add, never probed as a file.
+  const ttDl = { pageUrl: 'https://www.tiktok.com/@tiktok/video/7366196093748546821', fromRead: true };
+  check('paste: a video-site page link on a read download is read as a page', R.pastedLinkUse(ttDl, 'https://www.tiktok.com/@tiktok/video/7366196093748546821?_r=1') === 'read');
+  check('paste: a file link goes to the engine as it is, and so does any link on a download no read made', R.pastedLinkUse(ttDl, 'https://cdn.example/v.mp4') === 'file'
+    && R.pastedLinkUse({ pageUrl: 'https://example.com/a', fromRead: false }, 'https://www.tiktok.com/@a/video/1') === 'file');
+  check('paste: a pasted link the engine calls a page, or one the site refuses, is read as a page on a read download only', R.pasteNeedsRead(ttDl, 'NOT_A_FILE') && R.pasteNeedsRead(ttDl, 'LINK_REFUSED')
+    && !R.pasteNeedsRead(ttDl, 'FILE_CHANGED') && !R.pasteNeedsRead({ pageUrl: 'https://example.com/a', fromRead: false }, 'NOT_A_FILE'));
+  const detail = read('app/download/[id].tsx');
+  check('paste: the download page reads a pasted page with that link and gives the download its fresh link', detail.includes('refreshVideoSiteDownload(d, actions.newLink, false, text)')
+    && /const pageUrl = page \?\? d\.pageUrl/.test(read('components/transfers/useVideoSiteRefresh.ts')));
+
   // ---- yt-dlp stays current
   // The library's updater trusted a saved tag, deleted the copy in use before the new one was in place and never
   // checked a checksum. Maglev now fetches yt-dlp's stable release files itself and checks them against SHA2-256SUMS.

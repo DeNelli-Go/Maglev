@@ -110,6 +110,25 @@ export function shouldRefresh(d: DownloadSnapshot, lastTryMs: number | undefined
   return lastTryMs === undefined || nowMs - lastTryMs >= REFRESH_COOLDOWN_MS;
 }
 
+/**
+ * How a link pasted on a video-site download's page is used: `read` reads it as the video's page first (a listed
+ * video-site link, such as the TikTok link the TikTok app shares), `file` gives it to the download as it is (a media
+ * link someone copied). Only a download whose page Maglev can read again (`canReadPageAgain`) ever reads: the pasted
+ * page must give the same quality, which only a read can find.
+ */
+export function pastedLinkUse(d: Pick<DownloadSnapshot, 'pageUrl' | 'fromRead'>, link: string): 'read' | 'file' {
+  return canReadPageAgain(d) && isVideoSiteUrl(link) ? 'read' : 'file';
+}
+
+/**
+ * True when a pasted link the engine refused as a file should be read as a page instead: the engine said it is a web
+ * page (`NOT_A_FILE`) or the site refused a plain request (`LINK_REFUSED`, as TikTok does without the page's
+ * cookies), and the download's page can be read again.
+ */
+export function pasteNeedsRead(d: Pick<DownloadSnapshot, 'pageUrl' | 'fromRead'>, code: string | undefined): boolean {
+  return canReadPageAgain(d) && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED');
+}
+
 /** True when the card and sheet should offer "Get a fresh link" instead of "Paste new link". */
 export function offersFreshLink(d: DownloadSnapshot): boolean {
   // An unlisted site that already gave no link has nothing more to offer than a pasted one.

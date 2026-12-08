@@ -59,6 +59,8 @@ import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReaso
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
 import { ExistingDownloadSheet } from '../../components/detail/ExistingFilesSheet';
 import { LinkFields } from '../../components/transfers/LinkFields';
+import { refreshVideoSiteDownload } from '../../components/transfers/useVideoSiteRefresh';
+import { pastedLinkUse, pasteNeedsRead } from '../../utils/videoSiteRefresh';
 import { debridErrorCopy } from '../../utils/debridCopy';
 
 type RemoveStep = 'closed' | 'choose' | 'confirmDelete';
@@ -213,7 +215,17 @@ export default function DownloadScreen() {
       }
       setBusy(true);
       setLinkError(null);
-      const res = await actions.newLink(d.id, text);
+      // A video-site download takes its page, not a file: a pasted video link (what the TikTok app shares) is read the
+      // way the first add was, and the download gets that read's link for the same quality. A pasted file link goes
+      // to the engine as it is, and is read as a page only when the engine says it is one or the site refuses it.
+      const readPage = () => refreshVideoSiteDownload(d, actions.newLink, false, text);
+      let res: { ok: boolean; code?: string };
+      if (pastedLinkUse(d, text) === 'read') {
+        res = { ok: await readPage() };
+      } else {
+        res = await actions.newLink(d.id, text);
+        if (!res.ok && pasteNeedsRead(d, res.code) && (await readPage())) res = { ok: true };
+      }
       setBusy(false);
       const out = relinkOutcome(res, d.state);
       if (out.kind === 'error') {
