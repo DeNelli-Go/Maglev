@@ -844,9 +844,12 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       let skipRecord = false;
       let newDocument = false;
       patch(id, (d) => {
+        const wasLoading = d.page?.loading === true;
         d.page = e;
         if (e.loading) {
           d.crashed = false;
+          // A reload is a new document: let the once-per-tab player notes show again.
+          if (!wasLoading) d.notes.clear();
           // A certificate refusal belongs to the load that failed, not to every later progress event, so it follows
           // the view's own flag below instead of clearing here.
           if (d.refused !== 'ssl') d.refused = null;

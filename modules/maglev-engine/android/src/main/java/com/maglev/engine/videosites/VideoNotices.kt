@@ -42,6 +42,9 @@ object VideoNotices {
     /** One notification per queue or job, so its progress, then its result, replace each other in place. */
     fun idFor(workId: String): Int = Notifications.banded(Notifications.VIDEO_BAND, workId)
 
+    /** The result notice's id: the one shared [ID_ADDED] for a plain confirmation, the queue's own otherwise. */
+    fun resultId(queueId: String, allAdded: Boolean): Int = if (allAdded) ID_ADDED else idFor(queueId)
+
     /**
      * True when a job's failure would reach the user: Maglev's notifications are on (POST_NOTIFICATIONS granted on
      * Android 13 and later, and not turned off) and the Problems channel isn't blocked. A share with Download right away
@@ -146,9 +149,6 @@ object VideoNotices {
         if (allAdded) cancel(c, id)
     }
 
-    /** The result notice's id: the one shared [ID_ADDED] for a plain confirmation, the queue's own otherwise. */
-    fun resultId(queueId: String, allAdded: Boolean): Int = if (allAdded) ID_ADDED else idFor(queueId)
-
     /** A background job's Try again: the service puts the job back to read again. Not exported, so only Maglev sends it. */
     private fun retryJob(c: Context, jobId: String): PendingIntent {
         val i = Intent(c, MaglevTorrentService::class.java)
@@ -238,7 +238,8 @@ object QueueText {
 
     /**
      * True when the result only confirms the adds: at least one thing was queued and everything got in. "Storage full"
-     * and "Stopped" are never a plain confirmation, even when nothing failed: the person needs to see why it ended.
+     * and "Stopped" are never a plain confirmation, even when nothing failed: the user needs to see why the queue
+     * ended. A failed entry, a timeout or a stopped site also leaves [Counts.notAdded] above zero.
      */
     fun allAdded(state: String, n: Counts): Boolean =
         n.total > 0 && n.notAdded == 0 && state != "full" && state != "stopped"

@@ -204,7 +204,7 @@ export const READ_METHODS: readonly string[] = [
   'shutdown', 'stopMaglev', 'restartEngine', 'cancelResolve', 'getResolveActivity', 'listTorrents', 'getDetail', 'fileHealth', 'exportTorrent',
   'shareExportedTorrent', 'shareViewPng', 'getFreeSpace', 'applyConfig', 'getEffectiveConfig', 'exportDebugLog', 'shareDebugLog', 'getPieceBitfield', 'streamUrl',
   'version', 'sortPreview', 'pickDownloadFolder', 'useDefaultDownloadFolder', 'pickFolder', 'getPlaybackSupport', 'getStorageStatus', 'openFile', 'shareFile',
-  'openFolder', 'openOldFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState', 'setFollowed', 'getFollowed',
+  'openFolder', 'openOldFolder', 'openDefaultFolder', 'openDownloadFolder', 'openDownload', 'shareDownload', 'getActiveBlocks', 'getNetworkState', 'setFollowed', 'getFollowed',
   'getBoostStatus', 'boostStop', 'resetBoostCount',
   'openStream', 'setSchedule', 'getScheduleStatus', 'setFeedAutomation', 'getFeedAutomationStatus', 'setGovernance',
   // Debrid: account reads, and the calls that only forget or cancel
@@ -718,6 +718,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public openOldFolder(id: string): Promise<EngineResult> {
     return this.route('openOldFolder', id);
+  }
+  public openDefaultFolder(): Promise<EngineResult> {
+    return this.route('openDefaultFolder');
   }
   public openDownloadFolder(id: string): Promise<EngineResult> {
     return this.route('openDownloadFolder', id);

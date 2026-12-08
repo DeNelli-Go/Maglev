@@ -120,8 +120,6 @@ class QuickVideoFlow(
      * off: a failure after the bar would have nowhere to show.
      */
     var shareNote: String? = null
-    /** Download right away is on and Video quality is Ask each time: a line under the chips says how to skip the card. */
-    var askHint = false
     var picture: Bitmap? = null
         private set
     private var pictureFrom: String? = null
@@ -162,10 +160,10 @@ class QuickVideoFlow(
     }
 
     /** The lines the share path adds to a reading or read card. */
-    private fun shareLines(): List<String> = listOfNotNull(shareNote, if (askHint && asks) QuickShareText.ASK_HINT else null)
+    private fun shareLines(): List<String> = listOfNotNull(shareNote, if (asks) QuickShareText.ASK_HINT else null)
 
     /** Change, beside the Ask each time hint: Settings › Video sites with Video quality in view. */
-    private fun changeButton(): List<VButton> = if (askHint && asks) listOf(VButton(CardAction.CHANGE_SETTINGS, QuickShareText.CHANGE, primary = false)) else emptyList()
+    private fun changeButton(): List<VButton> = if (asks) listOf(VButton(CardAction.CHANGE_SETTINGS, QuickShareText.CHANGE, primary = false)) else emptyList()
 
     fun changeSettings() {
         if (leaving) return

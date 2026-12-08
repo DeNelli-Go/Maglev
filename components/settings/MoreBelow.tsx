@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import { Animated, StyleSheet, Text } from 'react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, touch, type } from '../../constants/theme';
 import { PixelIcon } from '../PixelIcon';
@@ -8,10 +9,15 @@ import { useReduceMotion } from '../motion';
 
 const MORE_BELOW_LABEL = 'More below';
 const FADE_HEIGHT = 72;
-const FADE_BANDS = 12;
+// Eased stops (0 = clear top, 1 = solid bottom) so the fade starts gently instead of showing a hard edge.
+const FADE_STOPS = [0, 0.08, 0.2, 0.36, 0.55, 0.75, 0.9, 1];
 const BOB_CYCLES = 3;
 
-/** A soft fade into the background over the bottom edge of a scroll view, built from stacked bands (no gradient package). */
+/**
+ * A soft fade into the background over the bottom edge of a scroll view. One SVG gradient, so there are no seams: the old
+ * stack of 6 dp bands landed on fractional pixels on most screen densities, and the anti-aliased edges let a faint line of
+ * content show through just above the tab bar. The last stop is fully opaque and the gradient runs to the very last pixel.
+ */
 export function BottomFade({ hidden }: { hidden: boolean }) {
   const { colors } = useTheme();
   const opacity = useRef(new Animated.Value(hidden ? 0 : 1)).current;
@@ -20,9 +26,16 @@ export function BottomFade({ hidden }: { hidden: boolean }) {
   }, [hidden, opacity]);
   return (
     <Animated.View pointerEvents="none" style={[fadeStyle.root, { opacity }]}>
-      {Array.from({ length: FADE_BANDS }, (_, i) => (
-        <View key={i} style={{ height: FADE_HEIGHT / FADE_BANDS, backgroundColor: colors.bg, opacity: (i + 1) / FADE_BANDS }} />
-      ))}
+      <Svg width="100%" height="100%" preserveAspectRatio="none">
+        <Defs>
+          <LinearGradient id="moreBelowFade" x1="0" y1="0" x2="0" y2="1">
+            {FADE_STOPS.map((o, i) => (
+              <Stop key={i} offset={i / (FADE_STOPS.length - 1)} stopColor={colors.bg} stopOpacity={o} />
+            ))}
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100%" height="100%" fill="url(#moreBelowFade)" />
+      </Svg>
     </Animated.View>
   );
 }

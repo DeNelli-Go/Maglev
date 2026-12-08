@@ -319,7 +319,9 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
                 style={contentStyle}
                 keyboardShouldPersistTaps="handled"
                 bounces={false}
-                showsVerticalScrollIndicator
+                // Android flashes the scrollbar when a scroll view lays out with its indicator on; leaving it off while
+                // everything fits means a short sheet (a result preview) shows no flash at all.
+                showsVerticalScrollIndicator={contentH > viewH + 1}
                 persistentScrollbar={contentH > viewH + 1}
                 onLayout={(e) => setViewH(e.nativeEvent.layout.height)}
                 onContentSizeChange={(_w, h) => setContentH(h)}

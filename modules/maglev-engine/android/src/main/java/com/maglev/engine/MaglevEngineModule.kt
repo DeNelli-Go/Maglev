@@ -623,6 +623,9 @@ class MaglevEngineModule : Module() {
         AsyncFunction("openOldFolder") { id: String, promise: Promise ->
             engine(promise) { EngineHost.openOldFolder(id) }
         }
+        AsyncFunction("openDefaultFolder") { promise: Promise ->
+            engine(promise) { EngineHost.openDefaultFolder() }
+        }
         AsyncFunction("openDownloadFolder") { id: String, promise: Promise ->
             engine(promise) { EngineHost.openDownloadFolder(id) }
         }
