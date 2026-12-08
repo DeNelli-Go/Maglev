@@ -91,6 +91,7 @@ Colours come from `ThemeColors` in `constants/theme.ts`. The table shows the def
 | `firstBorder` | the accent | Border of the "First" chip. |
 | `selBg` | accent at 8% | Background of a selected option card. |
 | `selBorder` | the accent | Border of a selected option card. |
+| `groups` | nine colours (`groupColors`), grey is `textMuted` | Browser tab group dots only, always next to the group's name or count. |
 
 Which role for which job:
 

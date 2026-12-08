@@ -1,6 +1,6 @@
 # Browser tab groups
 
-Status: design, not built. This page is the design the code follows. Where it says "must", a pull request that breaks it will not be merged.
+Status: built. This page is the design the code follows. Where it says "must", a pull request that breaks it will not be merged.
 
 The model is in [specs/tab-groups/](../../specs/tab-groups/README.md). Read this page first, then the model's README.
 
@@ -136,14 +136,14 @@ The model's `SaveLater` design (groups wait for the 500 ms save) breaks `Deleted
 
 ## Colours
 
-Chrome's nine group colours, in Chrome's picker order, mapped to Maglev. Tokens go in `constants/theme.ts` as `groupColors`, each with a dark and a light value, and are reached through `useTheme()` like every colour. Nothing below is built yet.
+Chrome's nine group colours, in Chrome's picker order, mapped to Maglev. Tokens are in `constants/theme.ts` as `groupColors`, each with a dark and a light value, and are reached through `useTheme()` as `colors.groups`.
 
 | Chrome | Name on screen | Dark themes | Light theme | Source |
 |---|---|---|---|---|
 | blue | Blue | `#5B8CFF` | `#1D4ED8` | `accents.blue` |
 | purple | Purple | `#A78BFA` | `#6D28D9` | `accents.violet` |
 | pink | Pink | `#F864C8` | `#A8137F` | `accents.pink` |
-| red | Red | `#FF6B57` | `#B42318` | new; kept 20 degrees of hue away from `danger` so a red group never reads as an error |
+| red | Red | `#FF6B57` | `#B42A12` | new; kept 20 degrees of hue away from `danger` so a red group never reads as an error |
 | orange | Orange | `#FF9F1C` | `#9A4F00` | `accents.orange` |
 | yellow | Yellow | `#FFC83D` | `#8A6100` | `accents.amber` |
 | green | Green | `#52F0B8` | `#0A7452` | `accents.mint` (not `success`, which means "it worked") |
