@@ -2873,7 +2873,7 @@ object EngineHost {
                         if (c == null) {
                             StreamMuxer.mux(v, a, o)
                         } else {
-                            val r = StreamMuxer.mux(c, job.id, v, a, o)
+                            val r = StreamMuxer.mux(c, job.id, v, a, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id))
                             Log.i(TAG, "join ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
@@ -2886,7 +2886,7 @@ object EngineHost {
                         if (c == null) {
                             StreamMuxer.remux(src, o)
                         } else {
-                            val r = StreamMuxer.remux(c, job.id, src, o)
+                            val r = StreamMuxer.remux(c, job.id, src, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id))
                             Log.i(TAG, "rewrap ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
@@ -2996,6 +2996,8 @@ object EngineHost {
         }
         // A sound file's cover is copied to a file of this download's own: the caller may hand over the shared
         // thumbnail, which the list still shows after the download is gone and which another download may use too.
+        // What a video carries inside its file is kept by Kotlin, not the engine: it is only read when the video is joined.
+        val videoTags = opts.remove("video_tags") as? Map<*, *>
         var ownCover: String? = null
         if (c != null && (opts["audio_format"] == "mp3" || opts["audio_format"] == "opus" || opts["audio_format"] == "m4a")) {
             ownCover = Mp3Converter.adoptCover(c, opts["audio_cover_path"] as? String)
@@ -3003,6 +3005,7 @@ object EngineHost {
         }
         val res = call { NativeCore.nativeAddDownload(url, Json.toJson(opts)) }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
+        if (videoTags != null && c != null && isOk(res)) (res["id"] as? String)?.let { com.maglev.engine.videosites.VideoEmbed.stage(c, it, videoTags) }
         pollNow()
         return res
     }
@@ -3136,6 +3139,8 @@ object EngineHost {
             missingDownloads.remove(id)
             // Its site subtitles, fetched or still being fetched, go with it.
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.discard(it, id) }
+            // So does what was kept to put inside the video.
+            ctx?.let { com.maglev.engine.videosites.VideoEmbed.discard(it, id) }
             // The ones already saved next to the video go too when its files are deleted.
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.removePlaced(it, id, deleteFiles) }
             forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
@@ -3218,6 +3223,7 @@ object EngineHost {
      */
     private fun placeVideoSubtitles(downloads: List<Map<String, Any?>>) {
         val c = ctx ?: return
+        com.maglev.engine.videosites.VideoEmbed.sweep(c, downloads)
         com.maglev.engine.videosites.SubtitleStaging.place(c, downloads, { StorageManager.copiedUri(c, DL_PREFIX + it) }) { d, note ->
             val id = d["id"] as? String ?: return@place
             val name = d["name"] as? String ?: id

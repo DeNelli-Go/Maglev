@@ -1,0 +1,179 @@
+package com.maglev.engine.videosites
+
+import android.content.Context
+import android.os.StatFs
+import android.util.Log
+import com.maglev.engine.EngineHost
+import com.maglev.engine.NativeCore
+import com.maglev.engine.share.QuickSharePrefs
+import com.maglev.engine.storage.Mp3Converter
+import com.maglev.engine.storage.StreamMuxer
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+import java.util.MissingResourceException
+
+/**
+ * What a saved video from a video site carries inside its MP4 ("Put subtitles, cover and chapters in the video" in
+ * Settings → Video sites, on by default): the title, the channel, the date, the start of the description, the thumbnail
+ * as its cover, the chapters, and the subtitles chosen on Download options as soft tracks. Rust writes them
+ * (`nativeMp4Embed`, native/maglev-core/src/mp4_tags.rs); Media3's muxer writes none of them.
+ *
+ * When the download is added, [stage] keeps its tags in `files/embed-staging/<downloadId>/` and fetches the thumbnail
+ * there, while the read's links still work. When its video and sound are joined (or its stream rewrapped), [finisher]
+ * gives [StreamMuxer] the step that writes a copy with all of it, and the copy replaces the plain join only once it is
+ * whole and synced. Nothing here can fail or lose a download: any trouble keeps the plain join, as before this existed,
+ * and the subtitles are still written next to the video by [SubtitleStaging]. The folder goes when the download finishes
+ * or is removed.
+ *
+ * Blocking where it says so. Nothing here logs a path, a title or a link.
+ */
+object VideoEmbed {
+    private const val TAG = "VideoEmbed"
+    private const val TAGS = "tags.json"
+    private const val COVER = "cover.img"
+
+    /** How long the join waits for a subtitle fetch that is still running (it is usually done long before). */
+    private const val SUBTITLE_WAIT_MS = 30_000L
+
+    /** A folder whose download isn't in the list is kept this long first: a fresh add may not be listed yet. */
+    private const val SWEEP_AFTER_MS = 10 * 60 * 1000L
+
+    /** Room kept free besides the copy, so other downloads writing at the same time never run out. */
+    private const val SPACE_MARGIN = 64L * 1024 * 1024
+
+    private const val MAX_TEXT = 1024
+    private const val MAX_CHAPTERS = 255
+    private val SAFE_ID = Regex("[A-Za-z0-9_-]+")
+    private val DATE = Regex("\\d{4}-\\d{2}-\\d{2}")
+
+    private fun root(c: Context) = File(c.filesDir, "embed-staging")
+    private fun dir(c: Context, id: String) = File(root(c), id)
+
+    /**
+     * Keeps what the add's `video_tags` (`title`, `artist`, `date`, `description`, `chapters` of `start_ms` and
+     * `title`, `thumbnail`) say for download [id], and starts fetching the thumbnail. Does nothing while the setting is
+     * off. Returns at once.
+     */
+    fun stage(c: Context, id: String, tags: Map<*, *>) {
+        if (!QuickSharePrefs.embedInVideo(c) || !id.matches(SAFE_ID)) return
+        val json = JSONObject()
+        fun text(key: String) = (tags[key] as? String)?.trim()?.take(MAX_TEXT)?.takeIf { it.isNotEmpty() }
+        text("title")?.let { json.put("title", it) }
+        text("artist")?.let { json.put("artist", it) }
+        text("date")?.takeIf { DATE.matches(it) }?.let { json.put("date", it) }
+        text("description")?.let { json.put("description", it) }
+        val chapters = JSONArray()
+        for (raw in (tags["chapters"] as? List<*>).orEmpty().take(MAX_CHAPTERS)) {
+            val m = raw as? Map<*, *> ?: continue
+            val start = (m["start_ms"] as? Number)?.toLong()?.takeIf { it >= 0 } ?: continue
+            val title = (m["title"] as? String)?.trim()?.take(MAX_TEXT)?.takeIf { it.isNotEmpty() } ?: continue
+            chapters.put(JSONObject().put("start_ms", start).put("title", title))
+        }
+        if (chapters.length() > 0) json.put("chapters", chapters)
+        val d = dir(c, id)
+        try {
+            d.mkdirs()
+            File(d, TAGS).writeText(json.toString())
+        } catch (t: Throwable) {
+            Log.w(TAG, "tags not kept (${t.javaClass.simpleName})")
+            return
+        }
+        val thumbnail = tags["thumbnail"] as? String ?: return
+        EngineHost.ioScope.launch {
+            val got = CoverFetch.fetch(c, thumbnail) ?: return@launch
+            try {
+                // Removed meanwhile: the picture has nowhere to go.
+                if (d.isDirectory) File(got).inputStream().use { i -> FileOutputStream(File(d, COVER)).use { o -> i.copyTo(o) } }
+            } catch (t: Throwable) {
+                File(d, COVER).delete()
+                Log.w(TAG, "cover not kept (${t.javaClass.simpleName})")
+            } finally {
+                CoverFetch.delete(c, got)
+            }
+        }
+    }
+
+    /**
+     * The step that puts everything into the finished join of download [id], or null when the setting is off or there is
+     * nothing to put in (a stream found in the browser, a download from before this existed). The step itself runs after
+     * the join, so a subtitle fetch gets the whole download and join to finish. Blocking.
+     */
+    fun finisher(c: Context, id: String): StreamMuxer.Finisher? {
+        if (!QuickSharePrefs.embedInVideo(c) || !id.matches(SAFE_ID)) return null
+        if (!File(dir(c, id), TAGS).isFile && !SubtitleStaging.isStaged(c, id)) return null
+        return StreamMuxer.Finisher { from, to -> write(c, id, from, to) }
+    }
+
+    /** Writes [to] from [from] with everything staged for [id], whole and synced, or leaves no [to] and returns false. */
+    private fun write(c: Context, id: String, from: File, to: File): Boolean {
+        try {
+            to.delete()
+            val d = dir(c, id)
+            val spec = try { JSONObject(File(d, TAGS).readText()) } catch (_: Throwable) { JSONObject() }
+            val subtitles = JSONArray()
+            for ((f, code) in SubtitleStaging.filesForEmbed(c, id, SUBTITLE_WAIT_MS)) {
+                val (language, name) = language(code)
+                subtitles.put(JSONObject().put("path", f.path).put("language", language).put("name", name))
+            }
+            if (subtitles.length() > 0) spec.put("subtitles", subtitles)
+            val cover = Mp3Converter.prepareCover(File(d, COVER).takeIf { it.isFile })
+            if (spec.length() == 0 && cover.isEmpty()) return false
+            val folder = to.parentFile ?: return false
+            // The copy is about as big as the join. Without room for it and a margin, the join is kept as it is rather
+            // than fill the storage under the downloads still running.
+            if (StatFs(folder.path).availableBytes < from.length() + SPACE_MARGIN) {
+                Log.i(TAG, "join $id: kept plain, not enough room for a copy")
+                return false
+            }
+            val r = NativeCore.nativeMp4Embed(from.path, to.path, spec.toString(), cover)
+            if (r != 0) {
+                Log.w(TAG, "join $id: kept plain, the writer answered $r")
+                to.delete()
+                return false
+            }
+            FileOutputStream(to, true).use { it.fd.sync() }
+            Log.i(TAG, "join $id: tags ${spec.length()}, subtitles ${subtitles.length()}, cover ${cover.isNotEmpty()}")
+            return true
+        } catch (t: Throwable) {
+            // An engine without the writer (an old build), a file it can't read, a full disk: the plain join stays.
+            Log.w(TAG, "join $id: kept plain (${t.javaClass.simpleName})")
+            to.delete()
+            return false
+        }
+    }
+
+    /**
+     * The ISO 639-2/T code a track names (`eng`; `und` when unknown) and the name players show ("English (United
+     * States)"), for yt-dlp's code (`en`, `en-US`, `en-orig`, `pt-BR`).
+     */
+    internal fun language(code: String): Pair<String, String> {
+        val base = code.substringBefore('-').substringBefore('_').lowercase(Locale.ROOT)
+        val iso3 = try { Locale.forLanguageTag(base).isO3Language } catch (_: MissingResourceException) { "" }
+        val tag = Locale.forLanguageTag(code.replace('_', '-'))
+        val name = tag.getDisplayName(Locale.getDefault()).takeIf { it.isNotBlank() && tag.language.isNotEmpty() } ?: code
+        return (iso3.takeIf { it.length == 3 } ?: "und") to name
+    }
+
+    /** The download was removed: what was kept for it goes. */
+    fun discard(c: Context, id: String) {
+        if (id.matches(SAFE_ID)) dir(c, id).deleteRecursively()
+    }
+
+    /** Called on every poll: drops the folders of finished downloads, and of downloads gone from the list a while. */
+    fun sweep(c: Context, downloads: List<Map<String, Any?>>) {
+        val ids = root(c).list() ?: return
+        if (ids.isEmpty()) return
+        val byId = HashMap<String, Map<String, Any?>>()
+        for (d in downloads) (d["id"] as? String)?.let { byId[it] = d }
+        val now = System.currentTimeMillis()
+        for (id in ids) {
+            val d = byId[id]
+            val folder = dir(c, id)
+            if (d?.get("state") == "finished" || (d == null && now - folder.lastModified() > SWEEP_AFTER_MS)) folder.deleteRecursively()
+        }
+    }
+}

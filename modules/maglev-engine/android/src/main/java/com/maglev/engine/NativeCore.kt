@@ -130,6 +130,10 @@ object NativeCore {
     // track number (0: none) and cover (JPEG or PNG, may be empty). Returns 0 done, 1 the storage is full, 2 any other
     // failure, 3 not a plain MP4 it can tag (rewrite it with the muxer first). `audioOnly` refuses a picture track.
     @JvmStatic external fun nativeMp4Tag(src: String, dst: String, title: String, artist: String, album: String, track: Int, cover: ByteArray, audioOnly: Boolean): Int
+    // A saved video's tags, chapters and subtitle tracks (not JSON back). Writes a copy of `src` at `dst` (which must not
+    // exist) with what `specJson` names ({title, artist, date, description, chapters: [{start_ms, title}], subtitles:
+    // [{path, language, name}]}) and `cover` (JPEG or PNG, may be empty). Same replies as nativeMp4Tag.
+    @JvmStatic external fun nativeMp4Embed(src: String, dst: String, specJson: String, cover: ByteArray): Int
     @JvmStatic external fun nativeSortPreview(requestJson: String): String
     @JvmStatic external fun nativeVersion(): String
     // The browser's filter engine (native/maglev-core/src/filters). Blocking calls, never on the main thread;

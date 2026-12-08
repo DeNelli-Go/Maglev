@@ -1213,7 +1213,15 @@ object VideoSites {
         "playlist_count",
         // A song's own tags for an M4A, MP3 or Opus save (JioSaavn and music sites list them).
         "album", "artist", "artists", "track_number",
+        // Written into a saved video: the day it came out. The description and chapters are trimmed in [trim].
+        "upload_date",
     )
+
+    /** The description kept for a saved video's tag: the file keeps 255 bytes, so a page of text is never carried. */
+    private const val DESCRIPTION_CHARS = 1000
+
+    /** `chpl`, the chapter list a saved video carries, holds at most 255. */
+    private const val MAX_CHAPTERS = 255
     private val FORMAT_KEYS = listOf(
         "format_id", "url", "ext", "vcodec", "acodec", "height", "width", "filesize", "filesize_approx",
         "tbr", "abr", "audio_channels", "protocol", "http_headers", "language", "language_preference", "format_note",
@@ -1263,6 +1271,18 @@ object VideoSites {
         val out = JSONObject()
         for (k in TOP_KEYS) {
             if (src.has(k) && !src.isNull(k)) out.put(k, src.get(k))
+        }
+        src.optString("description", "").takeIf { it.isNotBlank() && !src.isNull("description") }?.let { out.put("description", it.take(DESCRIPTION_CHARS)) }
+        src.optJSONArray("chapters")?.let { list ->
+            val kept = JSONArray()
+            for (i in 0 until minOf(list.length(), MAX_CHAPTERS)) {
+                val c = list.optJSONObject(i) ?: continue
+                // A JSON number only: put() throws on NaN, and a read must never fail over a chapter.
+                val start = c.optDouble("start_time", Double.NaN)
+                if (start.isNaN() || start.isInfinite() || start < 0) continue
+                kept.put(JSONObject().put("start_time", start).put("title", if (c.isNull("title")) "" else c.optString("title", "")))
+            }
+            if (kept.length() > 0) out.put("chapters", kept)
         }
         val images = imagesOf(raw, if (picked != null) entries else null)
         if (picked != null && entries != null) {

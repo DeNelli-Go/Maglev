@@ -93,6 +93,31 @@ object SubtitleStaging {
         }
     }
 
+    /** True when subtitles were asked for with download [id] and are still staged (fetching, fetched or failed). */
+    fun isStaged(context: Context, id: String): Boolean = id.matches(SAFE_ID) && dir(context, id).isDirectory
+
+    /**
+     * The fetched subtitle files of download [id], for putting into the video while it is joined (see VideoEmbed). A
+     * fetch still running in this process is waited for, at most [waitMs]; one that is still running then, or failed,
+     * gives what is there so far. The files stay staged: they are still written next to the video when it finishes,
+     * since players differ in which they show. Each comes with yt-dlp's language code from its name (`sub.<code>.<ext>`).
+     */
+    fun filesForEmbed(context: Context, id: String, waitMs: Long): List<Pair<File, String>> {
+        if (!isStaged(context, id)) return emptyList()
+        val until = System.currentTimeMillis() + waitMs
+        while (synchronized(lock) { id in fetching } && System.currentTimeMillis() < until) {
+            Thread.sleep(250)
+        }
+        return synchronized(lock) {
+            File(dir(context, id), FILES).listFiles().orEmpty()
+                .filter { it.isFile && it.name.startsWith("sub.") && (it.name.endsWith(".vtt") || it.name.endsWith(".srt")) }
+                .sortedBy { it.name }
+                .map { it to it.name.removePrefix("sub.").substringBeforeLast('.') }
+        }
+    }
+
+    private val SAFE_ID = Regex("[A-Za-z0-9_-]+")
+
     private fun placedPrefs(context: Context) = context.getSharedPreferences("subtitle-placed", Context.MODE_PRIVATE)
 
     /**
