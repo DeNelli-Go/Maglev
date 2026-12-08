@@ -1171,6 +1171,7 @@ export const quickShareCopy = {
     lookingForVideo: 'Looking for a video on this page…',
     readingPlaylist: 'Reading the playlist…',
     stillReading: 'Still reading. Some sites take a while.',
+    downloadAfterRead: "Download saves it as soon as it's read.",
     gettingReady: 'Getting video support ready…',
     moreOptions: 'More options',
     pickQuality: 'Pick a quality',
@@ -1970,6 +1971,8 @@ export const signInCopy = {
  */
 export function videoReadErrorTitle(code: string | null | undefined, post = false): string {
   switch (code) {
+    case 'NETWORK':
+      return "You're offline";
     case 'READ_TIMEOUT':
       return 'The site took too long';
     case 'SITE_UNAVAILABLE':
