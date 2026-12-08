@@ -246,11 +246,26 @@ impl MaglevEngine {
                 warn!("could not close the handle of file {}: {e:#}", p.index);
             }
         }
-        match health_change(health.as_deref(), rollup(&states)) {
-            HealthChange::Keep => false,
+        let found = rollup(&states);
+        let missing: Vec<u32> = states
+            .iter()
+            .filter(|(_, s)| *s == FileState::Missing)
+            .map(|(i, _)| *i)
+            .collect();
+        match health_change(health.as_deref(), found) {
+            HealthChange::Keep => {
+                // Still missing: keep the count on the card in step with the files that are gone now.
+                if health.as_deref() == Some(HEALTH_FILES_MISSING) && found == Some(HEALTH_FILES_MISSING) {
+                    self.remember_missing(id, &missing);
+                }
+                false
+            }
             HealthChange::Set(tag) => {
                 if !self.set_health_if_current(id, h, health.as_deref(), Some(tag)).await {
                     return false;
+                }
+                if tag == HEALTH_FILES_MISSING {
+                    self.remember_missing(id, &missing);
                 }
                 self.tick_soon().await;
                 true
@@ -278,6 +293,22 @@ impl MaglevEngine {
                     }
                 }
             }
+        }
+    }
+
+    /// Stores which files a scan found gone while `files_missing` holds the torrent, so the snapshot can say how
+    /// many ("2 files missing") for files deleted while Maglev was open too, not only at engine start. Written
+    /// only while the tag still holds: a Recheck that cleared it must not get the list back.
+    fn remember_missing(&self, id: &str, missing: &[u32]) {
+        let mut changed = false;
+        self.meta.lock().update(id, |m| {
+            if m.health.as_deref() == Some(HEALTH_FILES_MISSING) && m.lost_files != missing {
+                m.lost_files = missing.to_vec();
+                changed = true;
+            }
+        });
+        if changed {
+            self.save_meta();
         }
     }
 

@@ -158,7 +158,7 @@ A torrent needs your choice when its `health` is `files_missing` (files with ver
 |---|---|
 | `addTorrent`, a magnet's metadata arriving, and a debrid job handed back to a direct torrent (`add_resolved`) | `files_foreign`. The torrent is not added to the session; it waits as a pending entry (state `PAUSED`, `pausedBy: files_foreign`) with a copy of its `.torrent` in `<sessionDir>/held/`. Nothing is numbered any more: there is no `<name> (1)` folder. |
 | `resume` | `files_missing`, answered with `FILES_MISSING`. |
-| The file scan (`scanFileHealth`: the engine's own pass, when Maglev comes to the front, and every 45 s while Maglev is on screen) | `files_missing`. |
+| The file scan (`scanFileHealth`: the engine's own pass, when Maglev comes to the front, and every 45 s while Maglev is on screen) | `files_missing`. It also stores the indices of the files it found gone (`lost_files`) while the tag holds, which is where `missingFiles` comes from. |
 | Engine start, before librqbit restores any torrent | `files_missing`, for each torrent with verified pieces (its saved bitfield) in an included file that is gone. librqbit then adds it paused and does not make the missing files again (vendored patch, hunk 27). The engine remembers those files (`lost_files` in `maglev_meta.json`), because librqbit's own count of them is gone after the check. |
 
 | Answer | Bridge call | Result |
@@ -519,6 +519,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 | `oldFolder` | `null`, or the folder a Pick a folder answer left files in, while that folder still exists. The torrent page says "The old files are still in <folder>." with Open folder. |
 | `existing` | While a `files_foreign` torrent is held (also in the `addTorrent` answer): what its folder holds, from names and sizes alone, `{files, of, bytes, ofBytes, foreign, longer}`. The "N files already here" sheet reads it. Absent otherwise, and for a hold saved before it existed. |
 | `readyFiles` | `{ready, of}` once the check of files that were already Maglev's has ended: how many are whole, out of the files the torrent downloads. The card says "5 ready · 7 to go" for the first minute. `null` when none were there. |
+| `missingFiles` | While `files_missing` holds the torrent: how many of its files are gone from disk (deleted outside Maglev). The engine counts them when it starts and on every file scan, so a delete made while Maglev is open is counted within a scan. `0` when it hasn't counted yet and whenever the torrent isn't held. The card says "1 file missing" or "N files missing" ("Files missing" for 0) with a Download again button, never "Done". Absent from an older engine. Kotlin passes it through unchanged. Also on `TorrentTelemetry`. |
 | `mismatchFiles` | While `files_mismatch` holds the torrent: indices of the files that were there and match no piece. |
 | `checkingFiles` | While the check of files that were already Maglev's hasn't ended: their indices, for the checking page. Empty otherwise. |
 | `holdReason` | `'longer'` while a `files_foreign` torrent is held because a file of the same name in its folder is bigger than the torrent's file; `null` or absent for an earlier install's files and for every torrent that is not held. The torrent page says a bigger file with that name is there and nothing was changed. |

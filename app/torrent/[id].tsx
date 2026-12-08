@@ -70,7 +70,7 @@ import { MoveSheet } from '../../components/detail/MoveSheet';
 import { useTorrentDetail } from '../../components/detail/useTorrentDetail';
 import { buildMagnet, clockTime, isStreamable, limitText, moveFailure } from '../../components/detail/torrentLabels';
 import { actionsFor, type ErrorAction } from '../../components/detail/errorActions';
-import { addTorrentFilterCopy, banners, empty, existingFilesCopy, notices, playCopy, sortByTypeCopy } from '../../constants/copy';
+import { addTorrentFilterCopy, banners, empty, existingFilesCopy, filesMissingCopy, notices, playCopy, sortByTypeCopy } from '../../constants/copy';
 import { deselectVisibleFiles, filterTorrentFiles, selectVisibleFiles, visibleSelectionFlags } from '../../components/add/fileFilter';
 import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { pickPlayFile, playVisible } from '../../components/detail/play';
@@ -1504,6 +1504,7 @@ export default function TorrentDetailScreen() {
         state={snap.state}
         retryInSecs={retryInSecs}
         storageGone={storageGone}
+        filesMissing={snap.health === 'files_missing'}
         onRecheck={handleRecheck}
         onReannounce={handleReannounce}
       />

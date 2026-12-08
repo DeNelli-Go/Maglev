@@ -916,6 +916,12 @@ fn mismatch_of(m: &TorrentMeta) -> Vec<u32> {
     if m.health.as_deref() == Some(HEALTH_FILES_MISMATCH) { m.mismatch.clone() } else { Vec::new() }
 }
 
+/// How many files are gone while `files_missing` holds the torrent; 0 when none are known (the card then says
+/// "Files missing" without a number).
+fn missing_of(m: &TorrentMeta) -> u32 {
+    if m.health.as_deref() == Some(HEALTH_FILES_MISSING) { u32::try_from(m.lost_files.len()).unwrap_or(u32::MAX) } else { 0 }
+}
+
 /// A folder answer that would meet a file bigger than the torrent's file of the same name. Refused like an
 /// earlier install's files, so the dialog comes back: adding there would cut that file short.
 fn longer_folder_error() -> EngineError {

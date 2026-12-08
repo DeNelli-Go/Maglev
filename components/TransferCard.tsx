@@ -359,6 +359,7 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.readyFiles?.ready === y.readyFiles?.ready &&
     x.takingOver === y.takingOver &&
     x.allSkipped === y.allSkipped &&
+    x.missingFiles === y.missingFiles &&
     x.finishedAt === y.finishedAt
   );
 }
