@@ -138,7 +138,8 @@ internal object M4aRoute {
 
     /**
      * The downloaded file as it came, under its real name: a copy through `<name>.mux.tmp` and a rename, so the part stays
-     * until the engine takes the result. When there is no room for a copy the part itself is moved, which needs none.
+     * until the engine takes the result. When there is no room for a copy the part itself is moved, which needs none;
+     * [com.maglev.engine.MuxRunner] then moves it back if the engine can't take the result, so the song is never lost.
      */
     private fun keepAsIs(source: File, output: File) {
         val tmp = File(output.parentFile, output.name + ".mux.tmp")

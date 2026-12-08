@@ -124,7 +124,9 @@ internal object MuxRunner {
      *   when it has stopped cleanly) and the app died before Rust was told. The output is reported as joined instead
      *   of failing with "already exists" on every retry. Rust makes the name unique before the download starts, so
      *   the file is ours. An empty file is not a join: it is removed and the join runs again.
-     * - If Rust cannot be told, a file this run created is removed so no orphan stays behind.
+     * - If Rust cannot be told, a file this run created is removed so no orphan stays behind. When the downloaded part is
+     *   gone, the output holds its only bytes (an M4A kept as it came is moved, not copied, when the disk is full): it
+     *   is moved back to the part instead, so the next poll starts over from the download, and kept when even that fails.
      */
     fun run(
         job: MuxJob,
@@ -181,7 +183,12 @@ internal object MuxRunner {
         if (told) return if (ok) MuxOutcome.JOINED else MuxOutcome.FAILED_REPORTED
         if (ok && createdNow) {
             try {
-                out.delete()
+                // A rename is one step, so after a process death mid-move the bytes are under one name or the other.
+                if (job.extractAudio && !job.source.exists()) {
+                    if (!out.renameTo(job.source)) return MuxOutcome.NOT_REPORTED
+                } else {
+                    out.delete()
+                }
             } catch (_: Throwable) {
                 // nothing more to do; the next poll joins again over it
             }
