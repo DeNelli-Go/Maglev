@@ -163,15 +163,26 @@ export function rangeIndexes(fromText: string, toText: string, count: number): n
 export interface QueueEntryLike {
   result: string;
   code?: string | null;
+  /** In a link batch, what the link is: `file`, `torrent`, `stream`, `link` or `video`. */
+  kind?: string | null;
 }
 
-/** What a queue entry's result says: "Added", "Already in Maglev", the read's error, and so on. */
+/**
+ * What a queue entry's result says: "Added", "Already in Maglev", the read's error, and so on. [failedByKind] gives a
+ * batch's words for a link that isn't a video page: its failure carries a download or engine code, or none, and a
+ * video read's "Couldn't read this video" would be wrong for a file or a torrent. A video code keeps its own words.
+ */
 export function entryResultLabel(
   e: QueueEntryLike,
   labels: Record<string, string>,
+  failedByKind?: Readonly<Record<string, string>>,
 ): string {
   if (e.result === 'failed') {
-    return VIDEO_SITE_MESSAGES[(e.code ?? '') as VideoSiteErrorCode] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
+    const code = e.code ?? '';
+    const ownWords = code !== 'SITE_FAILED' && code in VIDEO_SITE_MESSAGES;
+    const byKind = e.kind ? failedByKind?.[e.kind] : undefined;
+    if (byKind && !ownWords) return byKind;
+    return VIDEO_SITE_MESSAGES[code as VideoSiteErrorCode] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
   }
   return labels[e.result] ?? '';
 }

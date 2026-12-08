@@ -685,6 +685,13 @@ export const linkBatchCopy = {
   summaryUndone: 'Removed the links you added.',
   detailsTitle: 'Links',
   notAFile: 'Not a file, and no video on the page.',
+  /** A link that isn't a video page and couldn't be added, by its kind, on the details screen. */
+  failedByKind: {
+    file: "Couldn't download this file. Try again.",
+    stream: "Couldn't download this file. Try again.",
+    torrent: "Couldn't add this torrent. Try again.",
+    link: "Couldn't use this link. Try again.",
+  },
   siteStopped: (site: string) => `${site} stopped these. The rest carried on.`,
   shareGone: "This shared list isn't here any more.",
 } as const;
