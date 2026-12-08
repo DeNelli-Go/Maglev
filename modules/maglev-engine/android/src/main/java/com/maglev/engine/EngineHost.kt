@@ -3618,6 +3618,16 @@ object EngineHost {
         return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 
+    /**
+     * Opens the folder new downloads go to: the chosen folder, or the default Download/Maglev. Needs no download id,
+     * so the Transfers menu can offer it even when the list is empty. Same result shape as [openFolder].
+     */
+    fun openDefaultFolder(): Map<String, Any?> {
+        val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        val err = FileActions.openFolder(c, StorageManager.activeTarget(c).path)
+        return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
+    }
+
     /** Opens the folder of a link download in any state. Same result shape as [openFolder]. */
     fun openDownloadFolder(id: String): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")

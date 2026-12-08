@@ -6,18 +6,21 @@ import { textSizeCopy, browserTabs } from '../../constants/copy';
 import { browserSettingsCopy, searchEngineNames } from '../../constants/browserSettingsCopy';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { IconButton, ListRow, RadioCard, Toggle } from '../../components/ui';
+import { Button, IconButton, ListRow, RadioCard, StepSlider, Toggle } from '../../components/ui';
 import { SearchEngineSheet } from '../../components/settings/SearchEngineSheet';
 import { useMaglevEngine } from '../../context/EngineContext';
-import { Caption, Card, ChipGroup, Section, SettingsPage } from '../../components/settings/SettingsParts';
+import { Caption, Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
-import { useBrowserPrefs } from '../../utils/prefs/browser';
+import { TEXT_ZOOM_DEFAULT, TEXT_ZOOM_MAX, TEXT_ZOOM_MIN, TEXT_ZOOM_STEP, useBrowserPrefs } from '../../utils/prefs/browser';
 import { MAX_CUSTOM_ENGINES, SEARCH_ENGINES, SEARCH_TEMPLATES, customEngineId, hostOf, resolveEngine, type CustomEngine } from '../../utils/browserUrl';
 
 const UNDO_MS = 5000;
 
-/** Exact sizes in percent. normalizeTextZoom keeps every one of them as it is. */
-const TEXT_SIZES = [80, 90, 100, 115, 130, 150, 175, 200].map((v) => ({ value: v, label: textSizeCopy.value(v) }));
+/** Stops of the text size slider: 50 to 200 percent in steps of 10, the same steps as the in-browser size sheet. */
+const TEXT_STOPS = (TEXT_ZOOM_MAX - TEXT_ZOOM_MIN) / TEXT_ZOOM_STEP + 1;
+/** A saved size off the 10 grid (an older 115 or 175) lands on the nearest stop; the label still shows the saved value. */
+const textStop = (percent: number) => Math.round((percent - TEXT_ZOOM_MIN) / TEXT_ZOOM_STEP);
+const stopPercent = (stop: number) => TEXT_ZOOM_MIN + stop * TEXT_ZOOM_STEP;
 
 export default function BrowserGeneralSettings() {
   const { colors } = useTheme();
@@ -135,7 +138,25 @@ export default function BrowserGeneralSettings() {
 
       <Section title={h.textSize}>
         <Card>
-          <ChipGroup label={textSizeCopy.settingsLabel} options={TEXT_SIZES} value={prefs.browserTextZoom} onChange={(browserTextZoom) => setPrefs({ browserTextZoom })} />
+          <View style={s.sizeBlock}>
+            <View style={s.sizeHead}>
+              <Text style={s.sizeLabel}>{textSizeCopy.settingsLabel}</Text>
+              <Text style={s.sizeValue} accessibilityLiveRegion="polite">{textSizeCopy.value(prefs.browserTextZoom)}</Text>
+              <Button
+                label={textSizeCopy.reset}
+                variant="ghost"
+                disabled={prefs.browserTextZoom === TEXT_ZOOM_DEFAULT}
+                onPress={() => setPrefs({ browserTextZoom: TEXT_ZOOM_DEFAULT })}
+              />
+            </View>
+            <StepSlider
+              steps={TEXT_STOPS}
+              index={textStop(prefs.browserTextZoom)}
+              onChange={(stop) => setPrefs({ browserTextZoom: stopPercent(stop) })}
+              label={textSizeCopy.settingsLabel}
+              valueText={(stop) => textSizeCopy.value(stopPercent(stop))}
+            />
+          </View>
           <View style={s.preview}>
             <Text style={[s.previewText, { fontSize: Math.round((type.size.base * prefs.browserTextZoom) / 100) }]}>{browserSettingsCopy.textPreview}</Text>
           </View>
@@ -177,6 +198,10 @@ const makeStyles = (c: ThemeColors) =>
     customRow: { flexDirection: 'row', alignItems: 'center' },
     customMain: { flex: 1 },
     // Fixed height so the card does not jump while the size changes; long lines wrap inside it.
+    sizeBlock: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: spacing.xs },
+    sizeHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    sizeLabel: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, flex: 1 },
+    sizeValue: { ...type.monoBold, fontSize: type.size.base, color: c.text, fontVariant: ['tabular-nums'] },
     preview: { paddingHorizontal: spacing.lg, paddingBottom: spacing.lg, minHeight: 64 },
     previewText: { ...type.body, color: c.textMuted },
   });
