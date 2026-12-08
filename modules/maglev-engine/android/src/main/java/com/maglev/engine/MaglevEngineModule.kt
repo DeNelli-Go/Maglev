@@ -853,6 +853,7 @@ class MaglevEngineModule : Module() {
             Prop("globalPrivacyControl") { view: MaglevBrowserView, value: Boolean -> view.setGlobalPrivacyControl(value) }
             Prop("refreshColor") { view: MaglevBrowserView, value: String -> view.setRefreshColor(value) }
             Prop("refreshBackground") { view: MaglevBrowserView, value: String -> view.setRefreshBackground(value) }
+            Prop("appDark") { view: MaglevBrowserView, value: Boolean -> view.setAppDark(value) }
             Prop("darkPages") { view: MaglevBrowserView, value: Boolean -> view.setDarkPages(value) }
             Prop("mediaHitScript") { view: MaglevBrowserView, value: String -> view.setMediaHitScript(value) }
 

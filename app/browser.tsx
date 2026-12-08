@@ -915,6 +915,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const d = getData(id);
       // The navigation became a download: the page is not loading any more.
       patch(id, (x) => void (x.page = x.page && x.page.loading ? { ...x.page, loading: false } : x.page));
+      // A tab that never showed a page (the address was the file itself) has only a bare view to look at: show the start page.
+      if (!d.page?.url && !e.referer) tabs.update(id, { url: '', title: '' });
       // A download the page started without a tap only joins the Files list (the view already added it).
       if (!opensSaveSheet(e.tapped)) {
         // A held download is never silent; the notice opens the Files tray where it was listed.
@@ -1498,6 +1500,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     pullToRefresh
                     refreshColor={colors.accent}
                     refreshBackground={dark ? colors.surfaceRaised : colors.surface}
+                    appDark={dark}
                     darkPages={prefs.darkPages && dark}
                     handlers={handlers}
                     register={registerView}
