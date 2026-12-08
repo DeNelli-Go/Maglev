@@ -8,6 +8,7 @@ import {
   setOpenLinks,
   settingsStore,
 } from 'maglev-engine';
+import { setHapticsEnabled } from '../constants/haptics';
 import { kvGet, kvSet } from '../utils/prefs/kv';
 import { getBrowserPrefs, subscribeBrowserPrefs } from '../utils/prefs/browser';
 import { getLinkDownloadPrefs, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
@@ -40,6 +41,12 @@ function readSettingsWithFreshDefaults(): MaglevSettings {
 
 export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<MaglevSettings>(readSettingsWithFreshDefaults);
+
+  // Haptics fire from handlers outside React, so they read a plain flag that follows the Vibration setting.
+  const vibration = settings.appearance.vibration;
+  useEffect(() => {
+    setHapticsEnabled(vibration);
+  }, [vibration]);
 
   useEffect(() => {
     // Subscribe to store updates (< 1ms dispatch)

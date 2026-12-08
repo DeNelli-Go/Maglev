@@ -175,6 +175,17 @@ export default function InterfaceSettings() {
           }
         />
         <ListRow
+          title="Vibration"
+          subtitle="Short buzzes when you tap, add or finish something."
+          accessory={
+            <Toggle
+              value={a.vibration}
+              onValueChange={(vibration) => set({ vibration })}
+              accessibilityLabel="Vibration"
+            />
+          }
+        />
+        <ListRow
           title="Show file type icons in Transfers"
           subtitle="Show an icon for the kind of file on each download."
           accessory={
