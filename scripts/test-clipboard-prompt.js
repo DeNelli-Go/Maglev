@@ -51,9 +51,9 @@ function check(name, cond) {
   check('Not now saves the text', /dismissClip\(clipboardMagnet\)/.test(idx));
   check('dismissed clip is not new', /isDismissedClip\(clipboardMagnet\)/.test(idx));
 
-  const chip = read('components/transfers/ClipboardChip.tsx');
-  check('chip uses prompt copy and label', /clipboardCopy\.title/.test(chip) && /clipboardLabel\(/.test(chip));
-  check('chip has both buttons', /clipboardCopy\.download/.test(chip) && /clipboardCopy\.notNow/.test(chip));
+  const chip = read('components/transfers/useMessageBar.ts');
+  check('the message bar item uses prompt copy and label', /clipboardCopy\.title/.test(chip) && /clipboardLabel\(/.test(chip));
+  check('the message bar item has both buttons', /clipboardCopy\.download/.test(chip) && /clipboardCopy\.notNow/.test(chip));
 
   const set = read('components/settings/ClipboardSetting.tsx');
   check('ClipboardSetting exported, no props', /export function ClipboardSetting\(\)/.test(set));

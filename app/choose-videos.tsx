@@ -18,7 +18,7 @@ import {
   PLAYLIST_QUALITIES, addedCount, buildVideoPlaylistInfo, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
   rangeIndexes, retryableEntries, type PlaylistQuality, type VideoPlaylistEntry,
 } from '../utils/videoPlaylist';
-import { batchDone, listStoppedLine } from '../components/transfers/VideoWorkBanners';
+import { batchDone, listStoppedLine } from '../components/transfers/useVideoWork';
 
 /** The playlist's own page size: Kotlin reads 100 entries from `start`. */
 const PAGE = 100;

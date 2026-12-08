@@ -629,7 +629,6 @@ export const linkBatchCopy = {
     later: 'Link · checked when added',
   },
   notices: {
-    adding: (n: number) => `Queued ${n} ${n === 1 ? 'link' : 'links'}.`,
     added: (ok: number, total: number) => `Added ${ok} of ${total} links.`,
     someFailed: (n: number) => `${n} couldn't be added.`,
   },
@@ -2220,3 +2219,41 @@ export const existingFile = {
   percent: (n: number) => `${n}%`,
   height: (h: number) => `${h}p`,
 };
+
+/** The message bar above Transfers: one line for what is not one download (see handbook/designs/message-bar.md). */
+export const messageBarCopy = {
+  notices: {
+    hidden: 'Message bar hidden.',
+    /** A batch or playlist where everything went in: the one toast it gets. */
+    added: (n: number, batch: boolean) => {
+      const noun = batch ? 'link' : 'video';
+      return n === 1 ? `Added 1 ${noun}.` : `Added all ${n} ${noun}s.`;
+    },
+  },
+  undo: 'Undo',
+  /** The folded line while links or videos are being added. */
+  adding: (done: number, total: number, noun: 'links' | 'videos' | null) => `Adding ${done} of ${total}${noun ? ` ${noun}` : ''}`,
+  addingTitle: 'Adding links and videos',
+  addingBody: 'Each one has its row in the list, with Stop adding.',
+  /** The bar's line while the train docks. */
+  arrived: (n: number, batch: boolean) => {
+    const noun = batch ? 'link' : 'video';
+    return n === 1 ? `1 ${noun} added` : `All ${n} ${noun}s added`;
+  },
+  lowSpace: 'Low space',
+  copiedLink: 'Copied link',
+  label: (n: number, line: string) => `Message bar, ${n} ${n === 1 ? 'item' : 'items'}. ${line}`,
+  openHint: 'Shows the details.',
+  foldHint: 'Hides the details.',
+  hide: 'Hide the message bar',
+} as const;
+
+/** Rows in the Transfers list for links and videos that aren't transfers yet. */
+export const workRowCopy = {
+  links: 'Links',
+  progress: (done: number, total: number) => `${done} of ${total}`,
+  remove: 'Remove',
+  freeSpace: 'Free up space',
+  update: 'Update',
+  openHint: 'Opens the details.',
+} as const;

@@ -387,7 +387,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /rememberQueue\(id, queue\)/.test(jobs) && /addedQueue\?\.let[\s\S]{0,120}PlaylistQueue\.takeBack\(c, q\)/.test(jobs) &&
         /if \(cancelled && queue != null\) PlaylistQueue\.takeBack\(c, queue\)/.test(jobs) &&
         /fun takeBack\(c: Context, id: String\)[\s\S]{0,400}VideoWork\.delete\(c, id\)[\s\S]{0,600}removeDownload\(d, BatchRules\.downloadFilesOurs/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt')));
-    check('a live job banner offers Cancel', /actionLabel=\{C\.cancelJob\}[\s\S]{0,60}cancel\(j\.id\)/.test(read('components/transfers/VideoWorkBanners.tsx')));
+    check('a live job row offers Cancel', /label: C\.cancelJob[\s\S]{0,80}work\.cancel\(j\.id\)/.test(read('components/transfers/WorkRows.tsx')));
   }
   check('kotlin runs yt-dlp with --dump-single-json and --no-playlist', kt.includes('--dump-single-json') && kt.includes('--no-playlist'));
   check('kotlin validates URL before running yt-dlp', /Regex\("\^https\?:\/\/"/.test(kt) && kt.includes('isWhitespace()') && kt.includes('host.isNullOrBlank()') && !kt.includes('addOption("--")'));

@@ -37,9 +37,9 @@ Nothing is announced twice: a notice skipped because Transfers showed the event 
 | Filter | Rows shown |
 |---|---|
 | All | every row |
-| Active | rows still working (adding, reading, removing) |
-| Problems | rows that ended with something to fix |
-| Done | none (a finished batch is a toast, not a row) |
+| Downloading | rows still working (adding, reading, removing) |
+| Errors | rows that ended with something to fix |
+| Seeding, Paused, Done | none (a finished batch is a toast, not a row) |
 
 The name filter matches a row's title. A row has the transfer card's shape (surface, hairline, `radius.lg`), a name, one status line, a bar and at most three buttons.
 
@@ -54,7 +54,7 @@ The name filter matches a row's title. A row has the transfer card's shape (surf
 
 Remove is `videoWorkDismiss`, which also clears the queue's or job's notification. A tap on a queue row opens its details (Choose videos).
 
-A queue that ended with everything in never becomes a row: it gives one toast, then its record is forgotten after the Undo window, the same wait as before. The toast is raised once per queue per app run (a module-level set of ids), so tab switches and polls never repeat it. An undone batch is forgotten with no toast: Undo already says "Removed …".
+A queue that ended with everything in never becomes a row: it gives one toast, then its record is forgotten after the Undo window, the same wait as before. The toast is raised once per queue per app run (a module-level set of ids), so tab switches and polls never repeat it, and only when Transfers saw it adding or its Undo is still open: one that ended out of sight with nothing to undo was already told by its notification. An undone batch is forgotten with no toast: Undo already says "Removed …".
 
 The "Queued 8 links." toast on Add multiple is gone: the row appears instead.
 

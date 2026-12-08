@@ -1553,6 +1553,11 @@ export interface MaglevEngineApi {
   /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
   videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
   /**
+   * Whether Transfers is what the person sees (Maglev in front, Transfers focused). While it is, Kotlin posts no
+   * notification for what the screen already shows, and opening Transfers clears the reminders that only said "open Maglev".
+   */
+  setTransfersOnScreen(onScreen: boolean): Promise<void>;
+  /**
    * Stops a background video job at any state (Cancel on its banner): a read is killed, and a video the job added in
    * the last 30 s is removed with its partial files. `{}` once the job is gone, or was already.
    */

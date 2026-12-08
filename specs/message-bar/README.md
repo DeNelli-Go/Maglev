@@ -53,7 +53,7 @@ TLC was not run when this model was written (no TLC jar on that machine); the ex
 
 | Action | Code |
 |---|---|
-| `ThingAppears`, `ThingLeaves` | `components/transfers/messageBar.ts` `messageItems` on each render (queue poll, free space read, block change, Boost poll, clipboard), and `nextDismissed`, which forgets keys that left |
-| `BatchArrives`, `TrainDocks` | `app/(tabs)/index.tsx` `useArrival`: a live queue ending with everything in starts it; `MessageBar` ends it when the train's clock runs out |
-| `YouSwipe` | `components/transfers/MessageBar.tsx` the pan's end past a third of the width calls `onDismiss` |
-| `YouUndo`, `UndoTimesOut` | The "Message bar hidden." notice's Undo, and its 4 s timeout in `showNotice` |
+| `ThingAppears`, `ThingLeaves` | `components/transfers/useMessageBar.ts` builds the items on each render (queue poll, free space read, block change, Boost poll, clipboard); its effect calls `nextDismissed` (`messageBarModel.ts`), which forgets keys that left |
+| `BatchArrives`, `TrainDocks` | `app/(tabs)/index.tsx` `onAllAdded`: a queue this screen saw adding, while the adding item was on screen, ends with everything in; the arrival ends after `ARRIVAL_HOLD_MS` |
+| `YouSwipe` | `components/transfers/MessageBar.tsx` the pan's end past a third of the width calls `onDismiss`, which is `useMessageBar`'s `dismiss` (`dismissAll`). The train stops because the bar is no longer drawn |
+| `YouUndo`, `UndoTimesOut` | `useMessageBar`'s `dismiss`: the "Message bar hidden." notice's Undo puts back the set from before the swipe (less what left meanwhile), and its 4 s timeout in `showNotice` |

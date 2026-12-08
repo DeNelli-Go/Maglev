@@ -900,6 +900,15 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       return none;
     }
   }
+  public async setTransfersOnScreen(onScreen: boolean): Promise<void> {
+    // An older native build has no such function: notifications then behave as before, which is safe.
+    if (!NativeModule || typeof NativeModule.setTransfersOnScreen !== 'function') return;
+    try {
+      await NativeModule.setTransfersOnScreen(onScreen);
+    } catch {
+      // Only a hint for notifications; nothing on screen depends on it.
+    }
+  }
   public async videoSitesConfigure(enabled: boolean, mobileData: boolean): Promise<void> {
     if (!NativeModule || typeof NativeModule.videoSitesConfigure !== 'function') return;
     try {

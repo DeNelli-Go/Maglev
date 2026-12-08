@@ -1,0 +1,213 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { maglevEngine, type VideoJob, type VideoQueue } from 'maglev-engine';
+import { signInCopy } from '../../constants/copy';
+import { addedCount, retryableEntries } from '../../utils/videoPlaylist';
+import { batchUndoWindowMs } from '../../utils/undoWindow';
+import { refreshBatchUndoTimeout } from '../../utils/batchUndoNative';
+
+const POLL_MS = 4000;
+
+/** Entries of a batch that have a final result. The line counts these, never the position in the list. */
+export function batchDone(q: VideoQueue): number {
+  return q.counts ? Math.max(0, q.total - q.counts.waiting) : q.done;
+}
+
+/** Still adding: a batch or playlist that runs or waits for Wi-Fi. */
+export function queueLive(q: VideoQueue): boolean {
+  return q.state === 'running' || q.state === 'waitingNetwork';
+}
+
+/**
+ * A finished queue with nothing left to act on: every entry went in (or the batch was undone). Failed, stopped and
+ * storage-full results keep their row, because the person has something to do about them.
+ */
+export function queueAllAdded(q: VideoQueue): boolean {
+  if (q.batch) {
+    const c = q.counts;
+    return q.state === 'undone' || (q.state === 'done' && (c?.failed ?? 0) + (c?.timeout ?? 0) === 0 && Object.keys(q.stoppedSites ?? {}).length === 0);
+  }
+  return q.state === 'done' && q.total > 0 && addedCount(q.entries) === q.total && retryableEntries(q.entries, q.state).length === 0;
+}
+
+/** True while the batch's Undo is still offered: its window has not ended and it is not already being undone. */
+export function batchCanUndo(q: VideoQueue, now: number): boolean {
+  return !!q.batch && q.state !== 'undoing' && q.state !== 'undone' && typeof q.createdAt === 'number' && now < q.createdAt + batchUndoWindowMs();
+}
+
+/**
+ * The reason line when the list stopped itself, built from the code that stopped it. Null when it didn't, and the bare
+ * "The list stopped" when the code has no reason of its own (or the site that asked is unknown).
+ */
+export function listStoppedLine(q: VideoQueue): string | null {
+  if (!q.listStoppedBy) return null;
+  const by = q.listStoppedBy;
+  const reason =
+    by === 'SIGN_IN_MISSING'
+      ? q.listStoppedSite
+        ? signInCopy.listStoppedNotSignedIn(q.listStoppedSite)
+        : null
+      : (signInCopy.listStoppedReasons as Record<string, string | undefined>)[by] ?? null;
+  return reason ? signInCopy.queueListStoppedLine(reason) : signInCopy.queueListStopped;
+}
+
+/**
+ * Queues whose "everything went in" moment was already told in this app run. Module state, so a tab switch or a
+ * remount never tells it twice; the record itself is forgotten after the Undo window.
+ */
+const told = new Set<string>();
+
+export interface VideoWork {
+  queues: VideoQueue[];
+  jobs: VideoJob[];
+  /** Queue ids with a call in flight: their buttons are off until it returns. */
+  busy: Readonly<Record<string, boolean>>;
+  /** Queue ids whose "Try with my account" the engine refused. */
+  retryRefused: Readonly<Record<string, boolean>>;
+  dismiss: (id: string) => Promise<void>;
+  cancel: (id: string) => Promise<void>;
+  stop: (id: string) => Promise<void>;
+  undo: (id: string) => Promise<void>;
+  tryWithAccount: (id: string) => Promise<void>;
+  stopAccount: (id: string) => Promise<void>;
+}
+
+/**
+ * Playlist queues, link batches and shared-video jobs, read every few seconds while Transfers is in front. The lists
+ * come from the native side, so on a build without it (an error from the bridge) there is nothing.
+ *
+ * [onAllAdded] runs once per queue that ended with everything in, with whether this screen saw it adding: that is
+ * the toast and, when it was seen, the train. Such a queue never becomes a row.
+ */
+export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) => void): VideoWork {
+  const [queues, setQueues] = useState<VideoQueue[]>([]);
+  const [jobs, setJobs] = useState<VideoJob[]>([]);
+  const [retryRefused, setRetryRefused] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const [rerender, setRerender] = useState(0);
+  const live = useRef<Set<string>>(new Set());
+  const onAllAddedRef = useRef(onAllAdded);
+  onAllAddedRef.current = onAllAdded;
+
+  useEffect(() => {
+    void refreshBatchUndoTimeout();
+  }, []);
+
+  const load = useCallback(async () => {
+    const res = await maglevEngine.videoWorkList();
+    if (!res.ok) {
+      setQueues([]);
+      setJobs([]);
+      return;
+    }
+    const wasLive = live.current;
+    live.current = new Set(res.queues.filter(queueLive).map((q) => q.id));
+    for (const q of res.queues) {
+      if (told.has(q.id) || !queueAllAdded(q)) continue;
+      told.add(q.id);
+      // An Undo says "Removed …" itself; only a real "everything went in" is told.
+      if (q.state !== 'undone') onAllAddedRef.current(q, wasLive.has(q.id));
+    }
+    setQueues(res.queues);
+    setJobs(res.jobs);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const tick = async () => {
+        await load();
+        if (alive) timer = setTimeout(() => void tick(), POLL_MS);
+      };
+      void tick();
+      return () => {
+        alive = false;
+        if (timer) clearTimeout(timer);
+      };
+    }, [load]),
+  );
+
+  const dismiss = useCallback(
+    async (id: string) => {
+      await maglevEngine.videoWorkDismiss(id);
+      await load();
+    },
+    [load],
+  );
+
+  // A queue that went in whole is forgotten after the same wait Undo gets, counted from the first poll that sees it
+  // with no Undo left, so the toast's Undo always finds the saved batch and the record never stays for good.
+  const settledAt = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const now = Date.now();
+    const seen = settledAt.current;
+    const wait = batchUndoWindowMs();
+    let next: number | null = null;
+    for (const q of queues) {
+      if (!queueAllAdded(q) || batchCanUndo(q, now)) {
+        delete seen[q.id];
+        continue;
+      }
+      const since = (seen[q.id] ??= now);
+      if (now - since >= wait) {
+        delete seen[q.id];
+        void dismiss(q.id);
+      } else {
+        const left = since + wait - now;
+        next = next === null ? left : Math.min(next, left);
+      }
+    }
+    // The earliest Undo window ending re-renders too, so a row's Undo goes on time without waiting for a poll.
+    for (const q of queues) {
+      if (batchCanUndo(q, now)) {
+        const left = (q.createdAt as number) + batchUndoWindowMs() - now;
+        next = next === null ? left : Math.min(next, left);
+      }
+    }
+    if (next === null) return;
+    const timer = setTimeout(() => setRerender((n) => n + 1), Math.max(0, next) + 50);
+    return () => clearTimeout(timer);
+  }, [queues, rerender, dismiss]);
+
+  const withBusy = useCallback(async (id: string, run: () => Promise<void>) => {
+    setBusy((b) => ({ ...b, [id]: true }));
+    try {
+      await run();
+    } finally {
+      setBusy((b) => ({ ...b, [id]: false }));
+    }
+  }, []);
+
+  const cancel = useCallback((id: string) => withBusy(id, async () => {
+        await maglevEngine.videoWorkCancel(id);
+        await load();
+      }), [load, withBusy]);
+  const stop = useCallback((id: string) => withBusy(id, async () => {
+        await maglevEngine.videoQueueStop(id);
+        await load();
+      }), [load, withBusy]);
+  const undo = useCallback((id: string) => withBusy(id, async () => {
+        await maglevEngine.linkQueueUndo(id);
+        await load();
+      }), [load, withBusy]);
+  // The list stays as it is; the entries left read without your account unless the site is listed.
+  const stopAccount = useCallback(
+    (id: string) => withBusy(id, async () => {
+        await maglevEngine.videoQueueStopAccount(id);
+        await load();
+      }),
+    [load, withBusy],
+  );
+  const tryWithAccount = useCallback(
+    (id: string) =>
+      withBusy(id, async () => {
+        const res = await maglevEngine.videoQueueRetryWithAccount(id);
+        setRetryRefused((r) => ({ ...r, [id]: !res.ok }));
+        await load();
+      }),
+    [load, withBusy],
+  );
+
+  return { queues, jobs, busy, retryRefused, dismiss, cancel, stop, undo, tryWithAccount, stopAccount };
+}

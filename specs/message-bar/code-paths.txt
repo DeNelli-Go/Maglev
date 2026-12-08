@@ -2,4 +2,5 @@
 # A pull request that changes one of these gets a warning naming this model: check the action table still holds.
 app/(tabs)/index.tsx
 components/transfers/MessageBar.tsx
-components/transfers/messageBar.ts
+components/transfers/messageBarModel.ts
+components/transfers/useMessageBar.ts

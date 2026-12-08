@@ -21,7 +21,6 @@ import { useSubtitleStateVersion } from '../../components/subtitles/useSubtitleS
 import { cardIconModel, type SubtitleTarget } from '../../components/subtitles/flow';
 import { recallTarget, stateFor } from '../../components/subtitles/stateStore';
 import { RefreshTrain } from '../../components/transfers/RefreshTrain';
-import { ClipboardChip } from '../../components/transfers/ClipboardChip';
 import { AddMenuSheet } from '../../components/add/AddMenuSheet';
 import { ClearFinishedSheet } from '../../components/transfers/ClearFinishedSheet';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
@@ -30,16 +29,20 @@ import { StopMaglevDialog, StopMaglevRow } from '../../components/settings/StopM
 import { SortSheet } from '../../components/transfers/SortSheet';
 import { TeachingEmptyState } from '../../components/transfers/TeachingEmptyState';
 import { FILTERS, TransferFilter, countByFilter, debridMatchesFilter, downloadMatchesFilter, finishedTransfers, isHeldByFiles, magnetHash, matchesFilter, mergeTransfers, sortTorrents, splitDebridChildren, type DebridRow, type TransferItem } from '../../components/transfers/model';
-import { Banner, Button, EmptyBlock, IconButton, Sheet, TextField } from '../../components/ui/index';
+import { Button, EmptyBlock, IconButton, Sheet, TextField } from '../../components/ui/index';
 import { ProgressMotionContext, type ProgressMotion } from '../../components/ui/ProgressBar';
 import { steadyResolvingSecs } from '../../components/transfers/snapshots';
 import { lowSpaceWarning, usableFreeOf, type LowSpaceWarning } from '../../components/transfers/lowSpace';
-import { BlockBanner } from '../../components/transfers/BlockBanner';
-import { BoostStrip } from '../../components/transfers/BoostStrip';
-import { VideoWorkBanners } from '../../components/transfers/VideoWorkBanners';
+import { MessageBar, type Arrival } from '../../components/transfers/MessageBar';
+import { useMessageBar } from '../../components/transfers/useMessageBar';
+import { batchCanUndo, useVideoWork } from '../../components/transfers/useVideoWork';
+import { WorkRows, filterRows, useWorkRows } from '../../components/transfers/WorkRows';
+import { TRAIN_MS } from '../../components/brand/BarTrain';
+import { useReduceMotion } from '../../components/motion/useReduceMotion';
+import { batchUndoWindowMs } from '../../utils/undoWindow';
 import { BlockContextProvider, queueLimitOf, useActiveBlocks } from '../../utils/blocks/useActiveBlocks';
 import * as DocumentPicker from 'expo-document-picker';
-import { maglevEngine, openQuickShare, type DownloadSnapshot } from 'maglev-engine';
+import { maglevEngine, openQuickShare, type DownloadSnapshot, type VideoQueue } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
 import { useEngineActions, useEngineState, useEngineTelemetry, type TransferTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
@@ -51,7 +54,7 @@ import type { DownloadAction } from '../../utils/downloadCopy';
 import { BulkVerb, bulkSummary, selectionKey, splitSelection } from '../../utils/bulkSummary';
 import { useSearchPrefs } from '../../utils/prefs/search';
 import { TransferSort, loadTransferSort, saveTransferSort, useTransferNameLines } from '../../utils/prefs/transfers';
-import { empty, notices, playCopy } from '../../constants/copy';
+import { empty, messageBarCopy, notices, playCopy } from '../../constants/copy';
 import { clipboardRoute, clipboardUsesCard } from '../../constants/clipboardCopy';
 import { dismissClip, isDismissedClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
@@ -70,6 +73,28 @@ const LIST_END = 96;
 
 /** How often free space is read while Transfers is on screen. */
 const FREE_SPACE_EVERY_MS = 30_000;
+
+/** The train glides and docks, then the line holds a moment before the bar folds. */
+const ARRIVAL_HOLD_MS = TRAIN_MS + 900;
+
+/** The shortest a "went in" toast stays; one with Undo stays for what is left of the batch's Undo window. */
+const ADDED_TOAST_MS = 4000;
+
+/**
+ * Tells Kotlin whether Transfers is what the person sees, so a notification never repeats what the screen already
+ * shows (handbook/designs/message-bar.md). Kotlin also checks its process is in front, so a missed "false" never hides one.
+ */
+function useTransfersOnScreen(focused: boolean) {
+  useEffect(() => {
+    const say = (state: string | null | undefined) => void maglevEngine.setTransfersOnScreen(focused && state === 'active').catch(() => {});
+    say(AppState.currentState);
+    const sub = AppState.addEventListener('change', say);
+    return () => {
+      sub.remove();
+      void maglevEngine.setTransfersOnScreen(false).catch(() => {});
+    };
+  }, [focused]);
+}
 
 /**
  * The value as it was when the screen lost focus. Tabs stay mounted, so without this every
@@ -173,7 +198,6 @@ export default function TransfersScreen() {
   const [stopOpen, setStopOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [fileError, setFileError] = useState<string | null>(null);
   const [clearOpen, setClearOpen] = useState(false);
 
   const all = telemetry.torrents;
@@ -210,7 +234,40 @@ export default function TransfersScreen() {
     () => all.some((t) => t.state === 'PAUSED') || downloads.some((d) => d.state === 'paused'),
     [all, downloads],
   );
-  const nothingHere = all.length === 0 && downloads.length === 0 && debridRows.length === 0;
+  const reduce = useReduceMotion();
+  useTransfersOnScreen(focused);
+
+  // A batch or playlist where everything went in gets one toast, never a box; seen adding on the bar, it gets the train.
+  const [arrival, setArrival] = useState<Arrival | null>(null);
+  const addingVisibleRef = useRef(false);
+  const onAllAdded = useCallback(
+    (q: VideoQueue, sawItAdding: boolean) => {
+      const canUndo = batchCanUndo(q, Date.now());
+      // One that ended out of sight with nothing left to undo was told by its notification (or by nobody asking):
+      // a late toast for it would be news twice.
+      if (!sawItAdding && !canUndo) return;
+      const undoLeft = canUndo ? (q.createdAt as number) + batchUndoWindowMs() - Date.now() : 0;
+      showNotice(
+        canUndo
+          ? { message: messageBarCopy.notices.added(q.total, !!q.batch), actionLabel: messageBarCopy.undo, onAction: () => void maglevEngine.linkQueueUndo(q.id) }
+          : { message: messageBarCopy.notices.added(q.total, !!q.batch) },
+        Math.max(ADDED_TOAST_MS, undoLeft),
+      );
+      if (sawItAdding && addingVisibleRef.current && !reduce) setArrival({ id: Date.now(), label: messageBarCopy.arrived(q.total, !!q.batch) });
+    },
+    [showNotice, reduce],
+  );
+  useEffect(() => {
+    if (!arrival) return;
+    const timer = setTimeout(() => setArrival(null), ARRIVAL_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [arrival]);
+  const work = useVideoWork(onAllAdded);
+  const allWorkRows = useWorkRows(work);
+  const workRows = useMemo(() => filterRows(allWorkRows, filter, query), [allWorkRows, filter, query]);
+
+  const nothingHere = all.length === 0 && downloads.length === 0 && debridRows.length === 0 && allWorkRows.length === 0;
+  const noTransfers = all.length === 0 && downloads.length === 0 && debridRows.length === 0;
 
   // Why transfers are held: one list for the banner and every card's line.
   const activeBlocks = useActiveBlocks();
@@ -500,9 +557,27 @@ export default function TransfersScreen() {
     if (clipboardMagnet) dismissClip(clipboardMagnet);
     clearClipboardMagnet();
   }, [clipboardMagnet, clearClipboardMagnet]);
+  const onFreeSpace = useCallback(() => void openStorageSettings(), []);
+
+  // Everything that holds and is not one download, folded into the one bar above the list.
+  const bar = useMessageBar({
+    queues: work.queues,
+    blocks: activeBlocks,
+    hasTransfers: !noTransfers,
+    hasUnfinished,
+    hasSeedEligible,
+    lowSpace,
+    onFreeSpace,
+    oneConnection: downloads.some((d) => d.state === 'downloading' && d.boostOff === true),
+    clip: clipboardMagnet && clipboardIsNew && !selectionMode ? clipboardMagnet : null,
+    onAddClip: addClipboard,
+    onDismissClip: dismissClipboard,
+    arriving: !!arrival,
+  });
+  addingVisibleRef.current = focused && bar.shown && bar.addingVisible;
+  const listHeader = useMemo(() => (workRows.length ? <WorkRows rows={workRows} /> : null), [workRows]);
 
   const openFile = useCallback(async () => {
-    setFileError(null);
     try {
       const res = await DocumentPicker.getDocumentAsync({
         type: ['application/x-bittorrent', 'application/octet-stream', '*/*'],
@@ -511,14 +586,14 @@ export default function TransfersScreen() {
       if (res.canceled || !res.assets?.length) return;
       const asset = res.assets[0];
       if (!/\.torrent$/i.test(asset.name)) {
-        setFileError(notices.inline.notTorrentFile);
+        showNotice({ message: notices.inline.notTorrentFile });
         return;
       }
       router.push({ pathname: '/add-torrent', params: { source: asset.uri } });
     } catch {
-      setFileError(notices.inline.openFileFailed);
+      showNotice({ message: notices.inline.openFileFailed });
     }
-  }, [router]);
+  }, [router, showNotice]);
 
   const toggleSearch = useCallback(() => {
     setSearchOpen((open) => {
@@ -643,22 +718,10 @@ export default function TransfersScreen() {
         </View>
       ) : null}
 
-      <VideoWorkBanners />
-
-      {!nothingHere ? (
-        <BlockBanner
-          blocks={activeBlocks}
-          hasUnfinished={hasUnfinished}
-          hasSeedEligible={hasSeedEligible}
-          lowSpace={lowSpace}
-          onFreeSpace={() => void openStorageSettings()}
-        />
-      ) : null}
-
-      {!nothingHere ? <BoostStrip oneConnection={downloads.some((d) => d.state === 'downloading' && d.boostOff === true)} /> : null}
+      <MessageBar shown={bar.shown} items={bar.items} rail={bar.rail} arrival={arrival} onDismiss={bar.dismiss} />
 
       {/* Off by default (Settings → Appearance → Speed totals); Pause all / Resume all also live in the notification. */}
-      {settings.appearance.showSpeedTotals && !nothingHere ? (
+      {settings.appearance.showSpeedTotals && !noTransfers ? (
         <SpeedTelemetryHeader
           downloadBytes={telemetry.totalDownloadSpeedBytes}
           uploadBytes={telemetry.totalUploadSpeedBytes}
@@ -667,16 +730,6 @@ export default function TransfersScreen() {
           onPauseAll={() => void pauseAll()}
           onResumeAll={() => void resumeAll()}
         />
-      ) : null}
-
-      {clipboardMagnet && clipboardIsNew && !selectionMode ? (
-        <ClipboardChip link={clipboardMagnet} onAdd={addClipboard} onDismiss={dismissClipboard} />
-      ) : null}
-
-      {fileError && all.length === 0 ? (
-        <View style={styles.fileError}>
-          <Banner tone="warning" title={fileError} onDismiss={() => setFileError(null)} />
-        </View>
       ) : null}
 
       {nothingHere ? (
@@ -689,7 +742,7 @@ export default function TransfersScreen() {
               <Button label="Clear finished" icon="trash" variant="secondary" fullWidth onPress={() => setClearOpen(true)} />
             </View>
           ) : null}
-          {visible.length === 0 && shownDownloads.length === 0 && shownDebrid.length === 0 ? (
+          {visible.length === 0 && shownDownloads.length === 0 && shownDebrid.length === 0 && workRows.length === 0 ? (
             <View style={styles.noMatch}>
               <EmptyBlock
                 icon="filter"
@@ -723,6 +776,7 @@ export default function TransfersScreen() {
                 <RefreshControl refreshing={refreshing} onRefresh={pullRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" />
               }
               ItemSeparatorComponent={Separator}
+              ListHeaderComponent={listHeader}
               contentContainerStyle={listContentStyle}
               maintainVisibleContentPosition={NO_ANCHOR}
               showsVerticalScrollIndicator={false}
@@ -819,7 +873,6 @@ const makeStyles = (c: ThemeColors) =>
     root: { flex: 1, backgroundColor: c.bg },
     clearRow: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
     searchWrap: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
-    fileError: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
     noMatch: { flex: 1, justifyContent: 'center' },
     listContent: { paddingTop: spacing.xs, paddingBottom: LIST_END },
   });
