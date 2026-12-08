@@ -62,7 +62,7 @@ check('the helper goes to the Browse tab when shown, else the stack route', /vis
 
 check('a route url opens a new active tab, and a deep link is a link (not typed)', /params\.url/.test(scr) && /openTabChecked\(\{ url: t\.url \}\)/.test(scr) && /params\.source === 'link'/.test(scr) && /urlSource=\{linkTabs\.current\.has\(t\.id\) \? 'link' : 'typed'\}/.test(scr) && !/prefill/i.test(scr));
 check('the cap shows the notice and opens nothing', /r\.result === 'cap'/.test(scr) && /browserTabs\.capNotice/.test(scr));
-check('a window request opens a tab with this tab as opener', /onNewWindow: \(id, e\) => \{[\s\S]*?void openTabChecked\(\{ url: e\.url, opener: id \}\)/.test(scr));
+check('a window request opens a tab with this tab as opener', /onNewWindow: \(id, e\) => \{[\s\S]*?void openTabChecked\(\{ url: e\.url, opener: id(, group: linkGroup\(id\))? \}\)/.test(scr));
 
 console.log('tab button');
 check('beside the menu: count in a box, :D above 99', /tabCount > 99 \? browserTabs\.tabButtonMany : tabCount/.test(scr) && /browserTabs\.tabButtonLabel\(tabCount\)/.test(scr));
@@ -70,7 +70,7 @@ check('tap opens the switcher, long press opens a new tab', /setSwitcherOpen\(tr
 check('the tab button is a 44 px target', /tabButton: \{ width: (44|touch\.min), height: (44|touch\.min)/.test(scr));
 
 console.log('switcher');
-check('newest first through switcherOrder', /tabs=\{switcherOrder\(tabsState\)\}/.test(scr));
+check('newest first, a group as one card, through switcherEntries', /entries=\{switcherEntries\(tabsState\)\}/.test(scr));
 check('rows show title (host or New tab fallback), host and a close X', /browserTabs\.switcher\.blankTitle/.test(sw) && /hostOf\(t\.url\)/.test(sw) && /icon="close"/.test(sw));
 check('the X says Close {title}', /browserTabs\.switcher\.closeTabLabel\(title\)/.test(sw));
 check('the active row is highlighted', /rowActive/.test(sw) && /item\.id === activeId/.test(sw));

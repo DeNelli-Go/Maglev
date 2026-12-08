@@ -31,6 +31,9 @@ import { FoundTray } from '../components/browser/FoundTray';
 import { PageSlot, TabWebView, type PageSlotName, type TabHandlers } from '../components/browser/TabWebView';
 import { TabPlaceholder } from '../components/browser/TabPlaceholder';
 import { TabSwitcher } from '../components/browser/TabSwitcher';
+import { GroupStrip } from '../components/browser/GroupStrip';
+import { GroupSheet } from '../components/browser/GroupSheet';
+import { useGroupActions } from '../components/browser/useGroupActions';
 import { AddressSwipe } from '../components/browser/AddressSwipe';
 import { FindBar, type FindResult } from '../components/browser/FindBar';
 import { SiteSettingsSheet } from '../components/browser/SiteSettingsSheet';
@@ -61,12 +64,13 @@ import { fillPageTitle, isInstaller, isNewDocument, mergeFound, pruneToPage } fr
 import { activeLabel, activeSummary, matchTransfers } from '../components/browser/foundTransfers';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
+import { tabStore } from '../utils/browser/tabStore';
 import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } from '../utils/browser/privateSession';
 import { hostsToWipe } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
 import { isVideoPageUrl, isVideoSiteUrl, videoSiteName } from '../utils/videoSites';
-import { activeTab, backTarget, getTab, isBlank, liveTabs, switcherOrder } from '../utils/browser/tabs';
+import { activeGroup, activeTab, backTarget, getGroup, getTab, groupTabs, isBlank, liveTabs, nextGroupColor, swipeStrip, switcherEntries, type GroupMeta } from '../utils/browser/tabs';
 import * as popupsApi from '../utils/browser/popups';
 import { redirectSiteKey, setRedirectBlock } from '../utils/browser/siteRules';
 import { appendBlockedRedirect, type BlockedRedirect } from '../utils/browser/blockedRedirects';
@@ -119,6 +123,16 @@ const pageNoteMessage = (note: string): string => PAGE_NOTE[note] ?? notices.bro
 
 /** How long the Undo row stays after Remove, Clear or closing tabs. */
 const UNDO_MS = 5000;
+
+/**
+ * The group a new tab opened from tab `openerId` joins: the opener's group while "Open links in this group" is on,
+ * else none. A sign-in tab is never in a group, so its windows never join one.
+ */
+function linkGroup(openerId: string): string | null {
+  if (!getBrowserPrefs().openLinksInGroup) return null;
+  const s = tabStore.getState();
+  return (s && getTab(s, openerId)?.group) || null;
+}
 
 /** Browser screens currently mounted (the Browse tab and the /browser route can both be). */
 let mountedScreens = 0;
@@ -200,7 +214,11 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   useLayoutEffect(() => {
     swipeX.value = 0;
   }, [activeId, swipeX]);
-  const strip = useMemo(() => (tabsState ? switcherOrder(tabsState) : []), [tabsState]);
+  // Inside a group, swipes move among its tabs only; outside, among the tabs in no group (specs/tab-groups).
+  const strip = useMemo(() => (tabsState ? swipeStrip(tabsState) : []), [tabsState]);
+  // The bottom strip is worked out from the tab on screen on every render, never set by one handler and cleared by
+  // another, so it can't outlive the group (StripMatchesTab).
+  const group = tabsState ? activeGroup(tabsState) : null;
   const stripIndex = strip.findIndex((t) => t.id === activeId);
   const prevTab = stripIndex > 0 ? strip[stripIndex - 1] : null;
   const nextTab = stripIndex >= 0 && stripIndex + 1 < strip.length ? strip[stripIndex + 1] : null;
@@ -304,6 +322,11 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const bookmarks = useBookmarks();
   const [bookmarkEditOpen, setBookmarkEditOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  /** The group page to open the switcher on (the strip's group button), or null for the Tabs list. */
+  const [switcherGroup, setSwitcherGroup] = useState<string | null>(null);
+  useEffect(() => {
+    if (!switcherOpen) setSwitcherGroup(null);
+  }, [switcherOpen]);
   // Find in page acts on one tab's view: findTab is the tab it was opened on.
   const [findOpen, setFindOpen] = useState(false);
   const [findResult, setFindResult] = useState<FindResult | null>(null);
@@ -434,7 +457,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   }, []);
 
   const openTabChecked = useCallback(
-    (opts: { url?: string; opener?: string | null; background?: boolean }) => {
+    (opts: { url?: string; opener?: string | null; background?: boolean; group?: string | null }) => {
       const r = tabs.open(opts);
       if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
       return r;
@@ -588,15 +611,19 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     [tabs, showNotice],
   );
 
-  const newTab = useCallback(() => {
-    const r = openTabChecked({});
+  const groupActions = useGroupActions(tabs, showNotice, UNDO_MS);
+  /** A blank tab with the address field ready, in `groupId` when given ("+" on a group page or the strip). */
+  const newTabIn = useCallback((groupId: string | null) => {
+    const r = openTabChecked({ group: groupId });
     if (r.result !== 'ok') return;
     setSwitcherOpen(false);
     haptic('select');
     keepEditingOnSwitch.current = true;
     startEditing('');
   }, [openTabChecked, startEditing]);
+  const newTab = useCallback(() => newTabIn(null), [newTabIn]);
 
+  const closeSwitcher = useCallback(() => setSwitcherOpen(false), []);
   const selectTab = useCallback(
     (id: string) => {
       setSwitcherOpen(false);
@@ -620,7 +647,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const runRequest = useCallback(
     (id: string, req: PopupRequest) => {
       if (req.kind === 'window') {
-        openTabChecked({ url: req.url, opener: id });
+        openTabChecked({ url: req.url, opener: id, group: linkGroup(id) });
       } else if (req.kind === 'redirect') {
         view(id)?.followRedirect(req.url).catch(() => {});
       } else {
@@ -981,7 +1008,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
         return;
       }
-      void openTabChecked({ url: e.url, opener: id });
+      void openTabChecked({ url: e.url, opener: id, group: linkGroup(id) });
     },
     onPopupRequest: (id, e) => {
       // A tapped pop-up from a sign-in tab opens as a child tab with the bar, with no prompt, whatever the pop-up policy.
@@ -1037,13 +1064,39 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // ---- link menu actions ----
   const openLinkInTab = useCallback(
     (url: string, background: boolean) => {
-      const r = openTabChecked({ url, opener: activeIdRef.current, background });
+      const r = openTabChecked({ url, opener: activeIdRef.current, background, group: linkGroup(activeIdRef.current) });
       const id = r.id;
       if (background && id) {
         afterSheetCloses(() => showNotice({ message: browserTabs.openedInNewTab, actionLabel: browserTabs.switchTo, onAction: () => tabs.select(id) }, 5000));
       }
     },
     [openTabChecked, showNotice, tabs],
+  );
+  /** "Open in new tab in group": a background tab in this tab's group, then "Opened in <name>." with Switch. */
+  const openInGroup = useCallback(
+    (url: string, meta?: GroupMeta) => {
+      const r = tabs.openInGroup(activeIdRef.current, url, meta);
+      if (r.result === 'cap') {
+        showNotice({ message: browserTabs.capNotice }, 4000);
+        return;
+      }
+      const id = r.id;
+      if (!id) return;
+      const cur = tabs.ref.current;
+      const name = (cur && getGroup(cur, r.groupId)?.name) || '';
+      afterSheetCloses(() => showNotice({ message: browserTabs.groups.openedInGroup(name), actionLabel: browserTabs.switchTo, onAction: () => tabs.select(id) }, 5000));
+    },
+    [showNotice, tabs],
+  );
+  /** The URL waiting for the create sheet: the tab on screen has no group yet, so one is made of it and the new tab. */
+  const [linkGroupUrl, setLinkGroupUrl] = useState<string | null>(null);
+  const openLinkInGroup = useCallback(
+    (url: string) => {
+      const cur = tabs.ref.current;
+      if (cur && getGroup(cur, getTab(cur, activeIdRef.current)?.group)) openInGroup(url);
+      else afterSheetCloses(() => setLinkGroupUrl(url));
+    },
+    [openInGroup, tabs],
   );
   const downloadLink = useCallback(
     (url: string) => {
@@ -1646,6 +1699,19 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         ) : null}
       </View>
 
+      {isOwner && group && tabsState ? (
+        <GroupStrip
+          group={group}
+          tabs={groupTabs(tabsState, group.id)}
+          activeId={activeId}
+          onSelect={selectTab}
+          onOpenGroup={() => {
+            setSwitcherGroup(group.id);
+            setSwitcherOpen(true);
+          }}
+          onNewTab={() => newTabIn(group.id)}
+        />
+      ) : null}
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
 
       <FoundTray visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} transfers={transfers} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); setStreamItem(item); }} />
@@ -1661,7 +1727,16 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         onCopyLink={copyQuiet}
       />
 
-      <LinkMenu target={linkTarget} onClose={() => setLinkTarget(null)} openInTab={openLinkInTab} download={downloadLink} addTorrent={toAddTorrent} notify={notify} />
+      <LinkMenu
+        target={linkTarget}
+        onClose={() => setLinkTarget(null)}
+        openInTab={openLinkInTab}
+        // Hidden on a sign-in tab, and on a normal tab while private browsing is on: its tabs could never share a group.
+        openInGroup={tab && !signInForTab(tab.id) && (tab.private === true) === prefs.privateBrowsing ? openLinkInGroup : undefined}
+        download={downloadLink}
+        addTorrent={toAddTorrent}
+        notify={notify}
+      />
       <MediaMenu
         hit={mediaHit}
         onClose={() => setMediaHit(null)}
@@ -1854,18 +1929,33 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       {switcherOpen && tabsState ? (
         <TabSwitcher
-          tabs={switcherOrder(tabsState)}
+          state={tabsState}
+          entries={switcherEntries(tabsState)}
           activeId={activeId}
           onSelect={selectTab}
           onClose={(id) => closeWithUndo([id])}
-          onNewTab={newTab}
+          onNewTab={(groupId) => newTabIn(groupId ?? null)}
           onCloseAll={() => {
             setSwitcherOpen(false);
             closeWithUndo('all');
           }}
-          onDismiss={() => setSwitcherOpen(false)}
+          onDismiss={closeSwitcher}
+          initialGroup={switcherGroup}
+          groups={groupActions}
+          canGroup={(id) => !signInForTab(id)}
         />
       ) : null}
+      <GroupSheet
+        visible={linkGroupUrl !== null}
+        mode="create"
+        initial={{ name: '', color: tabsState ? nextGroupColor(tabsState) : 'blue' }}
+        onSubmit={(meta) => {
+          const url = linkGroupUrl;
+          setLinkGroupUrl(null);
+          if (url) openInGroup(url, meta);
+        }}
+        onClose={() => setLinkGroupUrl(null)}
+      />
       <BookmarkSheet visible={bookmarkEditOpen} onClose={() => setBookmarkEditOpen(false)} url={page?.url ?? ''} title={page?.title ?? ''} />
     </SafeAreaView>
   );
