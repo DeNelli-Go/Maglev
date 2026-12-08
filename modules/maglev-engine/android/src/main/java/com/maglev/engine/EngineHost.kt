@@ -183,6 +183,8 @@ object EngineHost {
     @Volatile private var lastEmitAt = 0L
     @Volatile private var lastPollAt = 0L
     private val prevFinished = HashMap<String, Boolean>()
+    /** Rows that last poll had failed writing to the folder; see [noteFolderErrors]. Touched only under the poll lock. */
+    private val folderErrorIds = HashSet<String>()
     private val prevState = HashMap<String, String?>()
     /** Info-hashes already handed to the media scanner for their current completion. */
     private val mediaScanned = ConcurrentHashMap.newKeySet<String>()
@@ -942,6 +944,7 @@ object EngineHost {
         // Joining video and audio parts comes first: the copy into the user's folder only sees `finished`.
         runPendingMuxes(downloads)
         copyStagedDownloads(downloads)
+        noteFolderErrors(downloads, torrents)
         placeVideoSubtitles(downloads)
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
@@ -950,6 +953,23 @@ object EngineHost {
             pollsSinceDownloadCheck = 0
             checkDownloadFiles(downloads)
         }
+    }
+
+    /**
+     * A download that fails while writing straight into the folder (the folder was deleted or replaced mid-download)
+     * never reaches the copy step, which is what usually re-reads the folder and tells the screens. Re-reading it when
+     * such an error first shows up keeps an open Storage screen's "Folder access lost" banner true.
+     */
+    private fun noteFolderErrors(downloads: List<Map<String, Any?>>, torrents: List<Map<String, Any?>>) {
+        val now = HashSet<String>()
+        for (row in downloads + torrents) {
+            val code = (row["error"] as? Map<*, *>)?.get("code") as? String ?: continue
+            if (code == "PERMISSION" || code == "STORAGE_UNAVAILABLE") (row["id"] as? String)?.let { now.add(it) }
+        }
+        val fresh = now.any { it !in folderErrorIds }
+        folderErrorIds.clear()
+        folderErrorIds.addAll(now)
+        if (fresh) ioScope.launch { emitStorageStatus() }
     }
 
     /** `listTorrents` for JS: the native list with `file_missing` on the rows Kotlin found without their file. */
@@ -1484,7 +1504,10 @@ object EngineHost {
                 }
             }
         }
-        ctx?.let { Notifications.cancel(it, Notifications.noteId(id)) }
+        ctx?.let {
+            Notifications.cancel(it, Notifications.noteId(id))
+            Notifications.cancel(it, Notifications.copyFailedId(id))
+        }
     }
 
     private fun ensureServiceStarted(c: Context) {
@@ -3354,7 +3377,7 @@ object EngineHost {
                 StorageManager.markSortFallback(c, id)
                 forceEmit = true
             }
-            copyFailedAt.remove(id)
+            if (copyFailedAt.remove(id) != null) Notifications.cancel(c, Notifications.copyFailedId(id))
             lastCopyError = null
             // Only when the tree resolves to a real path. Otherwise the document provider indexes it itself.
             val treePath = SafStorageManager.treeToPosixPath(tree)
@@ -3362,9 +3385,10 @@ object EngineHost {
                 try { scanPaths(c, treePath, copiedRels) } catch (t: Throwable) { Log.w(TAG, "media scan failed", t) }
             }
         } else {
-            copyFailedAt[id] = SystemClock.elapsedRealtime()
+            val firstFailure = copyFailedAt.put(id, SystemClock.elapsedRealtime()) == null
             lastCopyError = error
             forceEmit = true
+            if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfTorrent(id), id, (detail["snapshot"] as? Map<*, *>)?.get("name") as? String ?: id)
         }
         emitStorageStatus()
     }
@@ -3438,7 +3462,7 @@ object EngineHost {
                 StorageManager.markSortFallback(c, key)
                 forceEmit = true
             }
-            copyFailedAt.remove(key)
+            if (copyFailedAt.remove(key) != null) Notifications.cancel(c, Notifications.copyFailedId(key.removePrefix(DL_PREFIX)))
             lastCopyError = null
             val treePath = SafStorageManager.treeToPosixPath(tree)
             if (treePath != null && mediaScanned.add(key)) {
@@ -3446,11 +3470,22 @@ object EngineHost {
             }
             try { StorageManager.freeStagedDownload(c, folder, name, copiedRel) } catch (t: Throwable) { Log.w(TAG, "staged cleanup failed", t) }
         } else {
-            copyFailedAt[key] = SystemClock.elapsedRealtime()
+            val firstFailure = copyFailedAt.put(key, SystemClock.elapsedRealtime()) == null
             lastCopyError = error ?: "Copy failed"
             forceEmit = true
+            if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfDownload(key.removePrefix(DL_PREFIX)), key.removePrefix(DL_PREFIX), name)
         }
         emitStorageStatus()
+    }
+
+    /**
+     * The file finished but could not be moved into the person's folder. A "Saved" notice with an Open for it would be
+     * wrong, so it goes (or is never announced) and a notice that says what happened takes its place. Told once per
+     * run of failures; the retries stay quiet.
+     */
+    private fun announceCopyFailed(c: Context, key: String, id: String, name: String) {
+        dropFinishedNotice(key, id)
+        Notifications.notifyCopyFailed(c, id, name)
     }
 
     /** Resolves (outputFolder, relPath, sortedInto) for a torrent file, or null. Blocking. */

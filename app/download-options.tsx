@@ -173,6 +173,8 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
   // callbacks below are created once.
   const nameTouchedRef = useRef(nameTouched);
   nameTouchedRef.current = nameTouched;
+  const modeRef = useRef({ mode, touched: modeTouched });
+  modeRef.current = { mode, touched: modeTouched };
   const subtitleSettingsRef = useRef(settings.subtitles);
   subtitleSettingsRef.current = settings.subtitles;
 
@@ -324,7 +326,10 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
       setPickKey((k) => (k && built.options.some((o) => !o.audioOnly && optionKey(o) === k) ? k : start ? optionKey(start) : null));
       // A post of photos only opens on Photo and one with photos and videos on All, so its name is the post's (no height in it).
       const itemsFirst = !start || (built.photos.length > 0 && built.videoItems.length > 0);
-      setBaseName((n) => (n && nameTouchedRef.current ? n : itemsFirst ? photoBaseName(built) : suggestedBaseName(built, start)));
+      // A screen that opens on Audio (the Save as setting) names the file from the sound, which carries no height.
+      const opensOnAudio = activeModeOf(modeRef.current.mode, modeChoices(built.options, built.photos.length, built.videoItems.length), modeRef.current.touched) === 'audio';
+      const nameRow = opensOnAudio ? built.options.find((o) => o.audioOnly) ?? start : start;
+      setBaseName((n) => (n && nameTouchedRef.current ? n : itemsFirst || !nameRow ? photoBaseName(built) : suggestedBaseName(built, nameRow)));
       setSubLangs((l) => (l.length > 0 ? l.filter((x) => built.subtitles.some((s) => s.language === x)) : defaultSubtitlePicks(built, effectiveLanguages(subtitleSettingsRef.current))));
       // The person already tapped Download for this check, so it starts now instead of asking for a second tap.
       const startNow = startAfterReadRef.current || (quiet && fromDownload && !mode);
