@@ -97,6 +97,44 @@ async function main() {
       /new PerformanceObserver\(/.test(sniffJs) && /buffered: true/.test(sniffJs) && /contentType/.test(sniffJs)
         && !/window\.fetch\s*=|XMLHttpRequest\.prototype/.test(sniffJs));
     check('the sniff caps what one frame sends', /n >= \$MAX_PER_FRAME/.test(sniffJs));
+    {
+      // Runs the real script against a fake page whose WebView leaves contentType off resource timing, so every
+      // fetched address is probed with a header-only fetch.
+      const run = async (typeFor, hang) => {
+        const sent = [];
+        let observer = null, started = 0, live = 0, peak = 0;
+        const timers = [];
+        class Observer { constructor(cb) { observer = cb; } observe() {} }
+        function Timing() {}
+        const fetchFake = (u, init) => new Promise((resolve, reject) => {
+          started++; live++; peak = Math.max(peak, live);
+          const end = () => { live--; };
+          if (hang) { init.signal.addEventListener('abort', () => { end(); reject(new Error('aborted')); }); return; }
+          end();
+          resolve({ headers: { get: () => typeFor(u) } });
+        });
+        class Abort { constructor() { const l = []; this.signal = { addEventListener: (_, f) => l.push(f) }; this.abort = () => l.splice(0).forEach((f) => f()); } }
+        const win = { maglevSniff: { postMessage: (m) => sent.push(JSON.parse(m)) } };
+        const doc = { addEventListener() {} };
+        const fakeTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+        const body = sniffJs.replace(/\$WORLD_OBJECT/g, 'maglevSniff').replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
+          .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+        new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', body)(
+          win, doc, Observer, Timing, fetchFake, Abort, fakeTimeout, () => {});
+        return { sent, timers, started: () => started, peak: () => peak, feed: (names) => observer(({ getEntries: () => names.map((name) => ({ name, initiatorType: 'fetch' })) })) };
+      };
+      const one = await run((u) => (u.endsWith('.txt') ? 'application/vnd.apple.mpegurl; charset=utf-8' : 'text/plain'), false);
+      one.feed(['https://cdnx.test/s/deeznuts.txt', 'https://cdnx.test/s/other.bin']);
+      await new Promise((r) => setTimeout(r, 0));
+      check('without resource-timing types, a .txt answering as a playlist is reported once',
+        one.sent.length === 1 && one.sent[0].u === 'https://cdnx.test/s/deeznuts.txt' && one.sent[0].m === 'application/vnd.apple.mpegurl');
+      const slow = await run(() => '', true);
+      slow.feed(Array.from({ length: 10 }, (_, i) => 'https://cdnx.test/s/' + i));
+      check('at most 3 probes are in flight at once', slow.started() === 3 && slow.peak() === 3);
+      slow.timers.splice(0, 3).forEach((t) => t.fn());
+      await new Promise((r) => setTimeout(r, 0));
+      check('a probe that never answers is aborted after its timeout and the next one starts', slow.started() === 6 && slow.timers.every((t) => t.ms === 4000));
+    }
     check('the sniff runs in every frame of the isolated world, only where the WebView supports it',
       /JS_INJECTION_IN_FRAME_AND_WORLD/.test(viewKt) && /addJavaScriptOnEvent\(w, StreamSniff\.SCRIPT, WebViewCompat\.INJECTION_EVENT_DOCUMENT_START, rules, world\)/.test(viewKt)
         && /addWebMessageListener\(w, StreamSniff\.WORLD_OBJECT, rules, world\)/.test(viewKt));
