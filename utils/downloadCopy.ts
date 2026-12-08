@@ -49,6 +49,8 @@ const LAN_ADDRESS_TEXT = 'This address points to a device on your network.';
 const LAN_ADDRESS_BODY = "If it's your own server, allow this device. Only do this for devices you trust.";
 const POLICY_BLOCKED_TEXT = 'Blocked by your Wi-Fi-only or VPN setting.';
 const PERMISSION_TEXT = "Maglev can't write to that folder.";
+/** The card line for it: the full sentence is wider than the row once the amount sits beside it. */
+const PERMISSION_CARD = "Can't write to folder";
 export const WIFI_ANYWAY_NOTE = 'Just this one. Wi-Fi only stays on.';
 const NOT_A_FILE_BODY =
   'This is a web page, not a file. On the page, long-press the download button, tap Copy link address, then paste it here.';
@@ -349,8 +351,9 @@ export function downloadStatus(
         'danger',
       );
     case 'error':
-      // The folder message is long; the card says it short and the full text stays for screen readers and the sheet.
+      // The folder and write messages are long; the card says them short and the full text stays for screen readers and the sheet.
       if (errorKind(d.error?.code, d.error?.httpStatus) === 'folderGone') return held(FOLDER_GONE_CARD, 'danger', FOLDER_GONE_TEXT);
+      if (errorKind(d.error?.code, d.error?.httpStatus) === 'permission') return held(PERMISSION_CARD, 'danger', PERMISSION_TEXT);
       return held(errorLine(d), 'danger');
     default:
       return mk('Getting info', 'muted', null, '—', 'size');
