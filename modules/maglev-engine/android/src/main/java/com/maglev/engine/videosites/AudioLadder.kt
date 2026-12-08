@@ -242,7 +242,8 @@ object AudioLadder {
     /**
      * The tags a sound file carries: `audioTitle` (the video's title), `audioArtist` ([VideoSiteInfo.Info.tagArtist]),
      * `audioAlbum` and `audioTrack` (an M4A writes them; MP3 and Opus leave them out) and `audioCoverPath` when
-     * [coverPath] is given. Empty values are left out.
+     * [coverPath] is given, and `lyricsCaptions`, the subtitle track the lyrics lookup tries first. Empty values are
+     * left out.
      */
     fun tagOptions(info: VideoSiteInfo.Info, coverPath: String?): Map<String, Any?> = buildMap {
         if (info.title.isNotBlank()) put("audioTitle", info.title)
@@ -250,5 +251,6 @@ object AudioLadder {
         info.album?.takeIf { it.isNotBlank() }?.let { put("audioAlbum", it) }
         info.trackNumber?.let { put("audioTrack", it) }
         if (coverPath != null) put("audioCoverPath", coverPath)
+        info.lyricsCaptions?.let { put("lyricsCaptions", it) }
     }
 }

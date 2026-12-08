@@ -947,6 +947,7 @@ object EngineHost {
         copyStagedDownloads(downloads)
         noteFolderErrors(downloads, torrents)
         placeVideoSubtitles(downloads)
+        ctx?.let { c -> com.maglev.engine.videosites.LyricsStaging.place(c, downloads) { StorageManager.copiedUri(c, DL_PREFIX + it) } }
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
@@ -2916,10 +2917,12 @@ object EngineHost {
                             val cover = Mp3Converter.prepareCover(
                                 spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
                             )
+                            // Lyrics found by now go in; a lookup still running is not waited for.
+                            val lyrics = com.maglev.engine.videosites.LyricsStaging.forEmbed(c, job.id)
                             if (opus) {
                                 val r = OpusRoute.convert(
                                     c, job.id, src, o,
-                                    OpusRoute.Spec(spec.title, spec.artist, cover),
+                                    OpusRoute.Spec(spec.title, spec.artist, cover, lyrics),
                                     isCancelled = { !stillWanted() },
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
@@ -2927,7 +2930,7 @@ object EngineHost {
                             } else {
                                 val r = Mp3Route.convert(
                                     c, job.id, src, o,
-                                    Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover),
+                                    Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover, lyrics),
                                     isCancelled = { !stillWanted() },
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
@@ -2962,7 +2965,7 @@ object EngineHost {
         )
         val r = M4aRoute.convert(
             c, id, src, o,
-            M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover),
+            M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover, com.maglev.engine.videosites.LyricsStaging.forEmbed(c, id)),
             spec.asIs,
             isCancelled = { !muxTracker.isWaiting(id) },
             onProgress = { p -> NativeCore.nativeMuxProgress(id, p) },
@@ -3001,8 +3004,13 @@ object EngineHost {
             ownCover = Mp3Converter.adoptCover(c, opts["audio_cover_path"] as? String)
             if (ownCover != null) opts["audio_cover_path"] = ownCover else opts.remove("audio_cover_path")
         }
+        // Which subtitle track to try as lyrics is Kotlin's alone; Rust has no use for it.
+        val lyricsOpts = HashMap(opts)
+        opts.remove("lyrics_captions")
         val res = call { NativeCore.nativeAddDownload(url, Json.toJson(opts)) }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
+        // A song's words are looked up while it downloads; the conversion takes them only if they are in by then.
+        if (c != null && isOk(res)) (res["id"] as? String)?.let { com.maglev.engine.videosites.LyricsStaging.start(c, it, lyricsOpts) }
         pollNow()
         return res
     }
@@ -3138,6 +3146,9 @@ object EngineHost {
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.discard(it, id) }
             // The ones already saved next to the video go too when its files are deleted.
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.removePlaced(it, id, deleteFiles) }
+            // Its lyrics, found or still being looked up, and the .lrc written next to it when its files go.
+            ctx?.let { com.maglev.engine.videosites.LyricsStaging.discard(it, id) }
+            ctx?.let { com.maglev.engine.videosites.LyricsStaging.removePlaced(it, id, deleteFiles) }
             forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
             dropFinishedNotice(DownloadNoticeModel.keyOfDownload(id), id)
         }

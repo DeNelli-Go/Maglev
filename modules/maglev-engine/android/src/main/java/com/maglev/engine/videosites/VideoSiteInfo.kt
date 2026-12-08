@@ -46,6 +46,8 @@ object VideoSiteInfo {
         val album: String? = null,
         /** The song's place on its album (yt-dlp's `track_number`), written into an M4A. Null when unknown. */
         val trackNumber: Int? = null,
+        /** The site's own subtitle track to try as the song's lyrics (see [lyricsCaptionsOf]). Null when there is none. */
+        val lyricsCaptions: String? = null,
     ) {
         /** A post with both photos and videos: the switch then also offers All, and starts on it. */
         val mixed: Boolean get() = photos.isNotEmpty() && videoItems.isNotEmpty()
@@ -528,7 +530,20 @@ object VideoSiteInfo {
             artistOf(r),
             str(r, "album")?.trim()?.ifEmpty { null },
             r.optInt("track_number", 0).takeIf { it in 1..65535 },
+            lyricsCaptionsOf(r),
         )
+    }
+
+    /**
+     * The site's own subtitle track in the video's own language (yt-dlp's `language`): the words as they are sung, so
+     * worth trying as lyrics. Never an automatic track, and never one in another language, which would be a
+     * translation. As `lyricsCaptionsOf` in utils/videoSites.ts.
+     */
+    internal fun lyricsCaptionsOf(r: JSONObject): String? {
+        val lang = str(r, "language")?.trim()?.lowercase()?.ifEmpty { null } ?: return null
+        val subs = r.optJSONObject("subtitles") ?: return null
+        val keys = subs.keys().asSequence().toList()
+        return keys.firstOrNull { it.lowercase() == lang } ?: keys.firstOrNull { it.lowercase().substringBefore('-') == lang.substringBefore('-') }
     }
 
     /** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in utils/videoSites.ts. */

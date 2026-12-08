@@ -1213,6 +1213,8 @@ object VideoSites {
         "playlist_count",
         // A song's own tags for an M4A, MP3 or Opus save (JioSaavn and music sites list them).
         "album", "artist", "artists", "track_number",
+        // The video's own language: a subtitle track in it is tried as the song's lyrics.
+        "language",
     )
     private val FORMAT_KEYS = listOf(
         "format_id", "url", "ext", "vcodec", "acodec", "height", "width", "filesize", "filesize_approx",
