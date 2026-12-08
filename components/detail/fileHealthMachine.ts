@@ -373,11 +373,12 @@ export function formatElapsed(secs: number): string {
 
 /** The line while a magnet looks for its metadata. */
 export function resolvingLine(peersSeen: number | null, secs: number): string {
-  // No count when none was measured: "0 found" would claim a search that came up empty.
-  const found = peersSeen == null ? '' : ` · ${peersSeen} found`;
+  // These are addresses the network handed back, not peers known to have the torrent: a hash nobody shares
+  // can still return a few hundred. So they are called addresses, and no count shows until there is one.
+  const found = peersSeen ? ` · trying ${peersSeen} ${peersSeen === 1 ? 'address' : 'addresses'}` : '';
   // After this long the usual wait is over: say so plainly instead of promising peers.
   if (secs >= STUCK_MAGNET_SECS) return `No one has sent the file list${found} · ${formatElapsed(secs)}`;
-  return `Looking for peers${found} · ${formatElapsed(secs)}`;
+  return `Looking for people sharing it${found} · ${formatElapsed(secs)}`;
 }
 
 /** A magnet with no file list after this many seconds is called stuck. */

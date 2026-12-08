@@ -167,11 +167,18 @@ a live one has in-flight pieces and open writers, and closing a handle under the
       not an error), then empty parent folders (never the torrent's own folder), then `flush(false)` of the bitfield.
       A disk error is kept and returned after the tracker is already consistent.
     - `src/torrent_state/mod.rs:690` `ManagedTorrent::remove_files_data(&HashSet<usize>) -> Result<u64>`: validates indices
-      (in range, not padding), computes the new include set, refuses if it is empty, requires `Paused`, runs the above under
+      (in range, not padding), computes the new include set (it may be empty: nothing selected, stored as `Some(vec![])`,
+      never `None`, which would mean every file), requires `Paused`, runs the above under
       `locked.write()`, then stores `only_files`.
     - `src/session.rs:1645` `Session::remove_files_data(handle, indices)`: the call above plus
       `try_update_persistence_metadata` (the include set lives in the session JSON, `session_persistence/json.rs:148`).
-    A live torrent is paused first and started again by the caller (`engine.rs`), exactly as reannounce does.
+    A live torrent is paused first and started again by the caller (`engine.rs`), exactly as reannounce does, except
+    when no file is left selected: such a torrent has nothing to download and stays paused.
+    An empty include set survives a restart: the session JSON stores `only_files` as `[]`, `into_add_torrent` hands it
+    back as `Some(vec![])`, `compute_only_files` keeps it, and `compute_selected_pieces` then selects no piece. Only the
+    magnet form (`so=`) reads an empty list as "none given", and it is used only when no `.torrent` bytes are stored, which
+    cannot be the case for a torrent that had files to remove. Test:
+    `session_persistence::tests::test_empty_only_files_round_trip`.
 
 Boundary pieces: every piece that overlaps a removed file, wholly inside or shared with a kept file, loses its have bit.
 A shared piece cannot be verified without the deleted bytes, so it is downloaded again and rewrites the kept file's bytes
@@ -433,3 +440,16 @@ the web seed workers use the embedder's HTTP client when one is set, and the ses
 that is https only, resolves names to public addresses only and refuses local redirect targets, because a seed URL is
 chosen by whoever made the .torrent or the magnet link. `SessionOptions::web_seed_url_ok` is asked in
 `run_worker` before a seed is used (an IP literal never reaches the resolver, and restored seeds skip the add path).
+
+## Save the bitfield when a torrent pauses (hunk 31)
+
+Why: the have-pieces bitfield is written to `<sessionDir>/<hash>.bitv` only after every `FLUSH_BITV_EVERY_BYTES` of completed pieces and when a
+torrent finishes. `Session::stop` pauses each torrent but did not write it, so the pieces completed since the last write were forgotten when the
+session was stopped. The VPN rule stops and rebuilds the session (network-off), and the torrent then came back up to 16 MiB behind: those
+pieces were checked as missing and downloaded again. A pause inside a running session kept its state in memory, which hid the loss.
+
+- `src/torrent_state/live/mod.rs` `LiveTorrent::pause`: calls `try_flush_bitv` before the piece tracker is taken. It only queues the snapshot to the
+  flusher task, so it never waits on the disk; `Session::stop` already waits a second for that task before cancelling.
+- The unflushed counter is raised to at least 1 first, so the save is forced. `process_received_chunk` sets the have bit under one lock and
+  `on_piece_completed` adds to the counter under a later one; a pause between the two saw a zero counter, skipped the save, and took the tracker, so
+  that piece was lost too.

@@ -87,6 +87,8 @@ export const notices = {
     removedMany: (count: string | number) => `Removed ${toName(count)} transfers.`,
     removeFailed: (name: string | number) => `Couldn't remove ${toName(name)}. Try again.`,
     removeFailedMany: (count: string | number) => `Couldn't remove ${toName(count)} transfers. Try again.`,
+    /** A finished file couldn't be moved into the chosen folder (deleted, say). It stays in app storage. */
+    copyFailed: "Can't save to your download folder. Pick it again in storage settings.",
     pauseFailed: (label: string | number) => `Couldn't pause ${toName(label)}. Try again.`,
     resumeFailed: (label: string | number) => `Couldn't resume ${toName(label)}. Try again.`,
     pauseAllFailed: "Couldn't pause all. Try again.",
@@ -257,6 +259,8 @@ export const empty = {
   search: {
     unavailable: { title: 'Search is unavailable right now', body: 'Check your connection and try again.' },
     noSource: { title: 'No source covers this category', body: 'Turn on a source that searches it.' },
+    /** Every source is off, so no category (including All) can be searched. */
+    noneOn: { title: 'No sources are on', body: 'Turn on a source in Settings → Search sources.' },
     idle: (sources: number | string) => ({
       title: `Search ${toName(sources)} ${Number(sources) === 1 ? 'source' : 'sources'} at once`,
       body: 'Tap the box to see your recent searches.',
@@ -876,8 +880,12 @@ export const backupCopy = {
   never: 'No backup yet',
   secrets: 'Passwords, API keys and tokens are never saved in a backup.',
   notIncluded: 'Downloaded files, browsing history, chat history and the crash log are not included.',
-  exportDone: (name: string) => `Saved ${name}`,
+  exportDone: 'Backup saved',
+  /** The file name goes in the body with break points after each dash and dot, so a narrow screen wraps it between words, not inside one. */
+  exportDoneName: (name: string) => name.replace(/([-.])/g, '$1\u{200b}'),
   exportFailed: "Couldn't save the backup",
+  exportFailedFolder: "That folder isn't there any more. Pick another one.",
+  exportFailedOther: 'Try again, or pick another folder.',
   readFailed: "Couldn't read that file",
   previewTitle: 'Restore this backup',
   partsHeader: 'What to restore',
@@ -955,7 +963,7 @@ export const statsCopy = {
   saved: {
     title: 'What you saved',
     video: 'Video', videoSub: 'of watching saved', videoOnly: 'Video sites only',
-    songs: 'Songs', albums: (n: string) => `in ${n} albums or playlists`,
+    songs: 'Songs', albums: (n: string, count: number) => `in ${n} ${count === 1 ? 'album or playlist' : 'albums or playlists'}`,
     photos: 'Photos', photosSub: 'pictures and posts',
     files: 'Other files', filesSub: 'apps, archives, documents',
     records: 'Records', noNames: 'No names shown',
@@ -965,7 +973,7 @@ export const statsCopy = {
     title: 'Quality and format',
     mostly: (q: string) => `Mostly ${q}.`, picked4k: (n: string) => ` You picked 4K ${n} times.`,
     video: 'Video', audio: 'Audio only', photo: 'Photos',
-    videos: 'videos', tracks: 'tracks', photosUnit: 'photos',
+    videos: (n: number) => (n === 1 ? 'video' : 'videos'), tracks: (n: number) => (n === 1 ? 'track' : 'tracks'), photosUnit: (n: number) => (n === 1 ? 'photo' : 'photos'),
     lowest: '480p or less', original: 'Original',
     favouriteNote: 'Lime squares are your favourite in each group.',
   },
@@ -974,7 +982,7 @@ export const statsCopy = {
     fastest: 'Fastest download', bySource: 'Average speed by where it came from',
     debridFaster: (x: string) => `Debrid ran ${x}× faster than your torrents.`,
     boostFaster: (x: string) => `Boosted downloads ran ${x}× faster than your others from the same site.`,
-    boost: 'Boost', boosted: 'downloads boosted', boostOf: 'Of the bytes in boosted downloads.',
+    boost: 'Boost mode', boosted: 'downloads boosted', boostOf: 'Of the bytes in boosted downloads.',
     wifi: 'Wi-Fi', mobile: 'Mobile',
     busiest: 'Busiest day and hour', usually: (h: string) => `Downloads usually finish around ${h}`,
     heatHint: 'Tap or drag across the squares to read them.', heatLabel: 'Downloads finished by weekday and hour',
@@ -1026,7 +1034,7 @@ export const statsCopy = {
     head: { platform: 'Platform', number: 'Number' },
     p1: 'Platform 1 · Torrents', p2: 'Platform 2 · Network', p3: 'Platform 3 · Reliability', p4: 'Platform 4 · Time',
     downloaded: 'Downloaded', uploaded: 'Uploaded', ratio: 'Share ratio',
-    wifi: 'Over Wi-Fi', mobile: 'Over mobile data', boost: 'Boost mobile bytes', debrid: 'Through debrid',
+    wifi: 'Over Wi-Fi', mobile: 'Over mobile data', boost: 'Boost mode mobile bytes', debrid: 'Through debrid',
     firstTry: 'Finished first try', retried: 'Retried', failed: 'Failed', cancelled: 'Cancelled',
     downloading: 'Downloading', avgWait: 'Average wait to finish', kept: 'Records kept',
   },
@@ -1107,7 +1115,7 @@ export const snapchatCopy = {
 export const quickShareCopy = {
   setting: {
     title: 'Add without asking',
-    subtitle: 'Shared magnets, torrent files and file links start at once. Web pages still show the card.',
+    subtitle: 'Shared magnets, torrent files and file links start at once with all their files. A torrent file opened from a file manager still asks which files, and web pages still show the card.',
   },
   gettingDetails: 'Getting details…',
   magnetName: 'Magnet link',
@@ -1396,6 +1404,8 @@ export const listsCopy = {
   sources: {
     title: 'Search sources and trackers',
     updated: (when: string) => `Updated ${when}`,
+    /** After a check that found the list current or applied a new one. */
+    checked: (when: string) => `Checked ${when}`,
     builtIn: 'Built in',
   },
   /** Short results shown in the row value. */
@@ -1591,8 +1601,8 @@ export const networkAdvancedCopy = {
 /** components/settings/BoostCard.tsx, components/transfers/BoostStrip.tsx, components/transfers/DownloadStats.tsx. The notification's words live in Kotlin. */
 export const networkCopy = {
   boost: {
-    header: 'Boost',
-    title: 'Boost',
+    header: 'Boost mode',
+    title: 'Boost mode',
     subtitle: 'Use Wi-Fi and mobile data together for faster downloads.',
     caption: 'Some parts of each download come over mobile data. It uses more battery, and stops at your limit if you set one, while roaming and while a VPN is on.',
     limitLabel: 'Mobile data limit',
@@ -1600,7 +1610,7 @@ export const networkCopy = {
     limitRange: 'Pick between 50 MB and 1 TB.',
     limitAmountLabel: 'Mobile data limit amount',
     limitUnitLabel: (unit: string) => `Unit: ${unit}. Tap to change.`,
-    periodLabel: 'Count it',
+    periodLabel: 'Count data used',
     perDay: 'Per day',
     perMonth: 'Per month',
     monthStartTitle: 'Month starts on',
@@ -1608,33 +1618,33 @@ export const networkCopy = {
     monthStartSheetBody: 'Enter the day of the month your plan renews, from 1 to 31. A day past the end of a short month means its last day.',
     monthStartInvalid: 'Enter a whole number from 1 to 31.',
     chargingTitle: 'Only while charging',
-    chargingSubtitle: 'Boost pauses when the phone is not charging.',
+    chargingSubtitle: 'Boost mode pauses when the phone is not charging.',
     usedDay: 'Used today',
     usedMonth: 'Used this month',
     reset: 'Reset count',
-    disabledVpnOnly: "Boost can't run while Only download over a VPN is on.",
-    disabledProxy: "Boost can't run while a proxy is set.",
-    disabledWifiOnly: "Boost can't run while Wi-Fi only is on.",
-    sheetTitle: 'Turn on Boost?',
-    sheetBody: 'Boost uses your mobile data and more battery while it runs. It stops at your limit if you set one, while roaming, and while a VPN is on.',
+    disabledVpnOnly: "Boost mode can't run while Only download over a VPN is on.",
+    disabledProxy: "Boost mode can't run while a proxy is set.",
+    disabledWifiOnly: "Boost mode can't run while Wi-Fi only is on.",
+    sheetTitle: 'Turn on Boost mode?',
+    sheetBody: 'Boost mode uses your mobile data and more battery while it runs. It stops at your limit if you set one, while roaming, and while a VPN is on.',
     sheetNote: 'Some sites only work on one connection. Those stay on Wi-Fi.',
     sheetConfirm: 'Turn on',
     sheetCancel: 'Cancel',
-    stripOn: 'Boost on',
-    stripStarting: 'Boost is starting',
+    stripOn: 'Boost mode on',
+    stripStarting: 'Boost mode is starting',
     stripWaiting: 'Waiting for mobile data',
     stripUnavailable: "Mobile data isn't available",
-    stripUnavailableLine: 'Turn on mobile data to boost.',
-    stripPaused: 'Boost paused',
+    stripUnavailableLine: 'Turn on mobile data for Boost mode.',
+    stripPaused: 'Boost mode paused',
     stripLimitDay: (size: string) => `You've used today's ${size}. Wi-Fi carries on.`,
     stripLimitMonth: (size: string) => `You've used this month's ${size}. Wi-Fi carries on.`,
-    stripVpn: 'Boost is off while a VPN is on',
+    stripVpn: 'Boost mode is off while a VPN is on',
     stripVpnLine: 'Your VPN keeps your address hidden.',
-    stripRoaming: 'Boost is off while roaming',
-    stripHot: 'Your phone is warm. Boost comes back when it cools.',
+    stripRoaming: 'Boost mode is off while roaming',
+    stripHot: 'Your phone is warm. Boost mode comes back when it cools.',
     stripBatterySaver: 'Battery saver is on.',
-    stripCharging: 'Boost runs only while charging.',
-    stripDataSaver: 'Boost is off',
+    stripCharging: 'Boost mode runs only while charging.',
+    stripDataSaver: 'Boost mode is off',
     stripDataSaverLine: 'Data Saver is on for Maglev.',
     stop: 'Stop',
     changeLimit: 'Change limit',
@@ -1946,7 +1956,7 @@ export const signInCopy = {
  * The title of the error card when reading a video's options fails, by what went wrong: a slow site is not an
  * unusable link, and a missing video is not an outdated reader. Other codes get the general title.
  */
-export function videoReadErrorTitle(code: string | null | undefined): string {
+export function videoReadErrorTitle(code: string | null | undefined, post = false): string {
   switch (code) {
     case 'READ_TIMEOUT':
       return 'The site took too long';
@@ -1987,7 +1997,8 @@ export function videoReadErrorTitle(code: string | null | undefined): string {
     case 'LAN_ADDRESS':
       return empty.addDownload.badLink.title;
     default:
-      return "Couldn't read this video";
+      // A photo post is not a video: the general title names the post instead.
+      return post ? "Couldn't read this post" : "Couldn't read this video";
   }
 }
 

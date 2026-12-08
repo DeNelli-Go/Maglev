@@ -48,6 +48,7 @@ export function snapshotToTelemetry(s: Snapshot): TorrentTelemetry {
     totalSizeBytes: s.totalBytes,
     etaSeconds: s.etaSecs < 0 ? 0 : s.etaSecs,
     peersConnected: s.peersLive,
+    peersMobile: s.peersMobile ?? 0,
     peersTotal: s.peersSeen,
     seedsConnected: s.seedsLive ?? null,
     ratio: s.ratio,
@@ -62,6 +63,7 @@ export function snapshotToTelemetry(s: Snapshot): TorrentTelemetry {
     moveProgress: s.state === 'MOVING' ? (s.moveProgress ?? 0) : null,
     health: s.health ?? null,
     includedBytes: s.includedBytes ?? 0,
+    allSkipped: s.allSkipped === true,
     mainFile: s.mainFile ?? null,
     readyFiles: s.readyFiles ?? null,
     takingOver: s.takingOver ?? false,
@@ -76,6 +78,7 @@ export function snapshotToTelemetry(s: Snapshot): TorrentTelemetry {
     stalledSecs: s.stalledSecs ?? null,
     sortedInto: s.sortedInto ?? null,
     sortFallback: s.sortFallback === true,
+    copyFailed: s.copyFailed === true,
     stats: s.stats ?? null,
   };
 }

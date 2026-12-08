@@ -493,7 +493,6 @@ class QuickShareActivity : Activity() {
         // Ask each time is a promise to ask, for pictures only: with Save as on Audio there is nothing to ask.
         if (!audio && quality == "ask") {
             startVideo(url, viaPage = false, fromPage = false)
-            video?.askHint = true
             render()
             return
         }

@@ -148,14 +148,10 @@ pub fn include_set_changed(
 /// Validates a "remove these files' data" request and returns the
 /// set of file indices to remove.
 ///
-/// `valid` holds the indices of the real (non-padding) files; `current` is `ManagedTorrent::only_files()`
-/// (`None` = every file). Errors, all `INVALID_SOURCE`: an empty list, an index that is not a file,
-/// or a request that would leave no included file. Repeated indices are merged.
-pub fn plan_removal(
-    indices: &[u32],
-    valid: &[usize],
-    current: Option<&[usize]>,
-) -> Result<HashSet<usize>, EngineError> {
+/// `valid` holds the indices of the real (non-padding) files. Errors, all `INVALID_SOURCE`: an empty list or an
+/// index that is not a file. Repeated indices are merged. Removing every included file is allowed: the torrent
+/// stays with nothing selected and the user can tick a file again later.
+pub fn plan_removal(indices: &[u32], valid: &[usize]) -> Result<HashSet<usize>, EngineError> {
     if indices.is_empty() {
         return Err(invalid("Pick at least one file to remove"));
     }
@@ -167,16 +163,6 @@ pub fn plan_removal(
             return Err(invalid("One of those files isn't in the torrent"));
         }
         remove.insert(idx);
-    }
-    let left = match current {
-        None => valid_set.iter().filter(|i| !remove.contains(*i)).count(),
-        Some(c) => c
-            .iter()
-            .filter(|i| valid_set.contains(*i) && !remove.contains(*i))
-            .count(),
-    };
-    if left == 0 {
-        return Err(invalid("Keep at least one file in the torrent"));
     }
     Ok(remove)
 }
@@ -318,30 +304,17 @@ mod tests {
     }
 
     #[test]
-    fn removal_checks_indices_and_keeps_one_included_file() {
+    fn removal_checks_indices_and_may_leave_nothing_included() {
         let valid = [0usize, 2, 3];
         // repeated indices merge
-        assert_eq!(plan_removal(&[2, 2], &valid, None).unwrap(), HashSet::from([2]));
-        // everything but one included file
-        assert_eq!(
-            plan_removal(&[0, 2], &valid, None).unwrap(),
-            HashSet::from([0, 2])
-        );
-        // skipped files do not count as "left"
-        let only: &[usize] = &[0, 2];
-        assert_eq!(plan_removal(&[0], &valid, Some(only)).unwrap(), HashSet::from([0]));
-        assert_eq!(
-            plan_removal(&[0, 2], &valid, Some(only)).unwrap_err().code,
-            ErrorCode::InvalidSource
-        );
-        assert_eq!(
-            plan_removal(&[0, 2, 3], &valid, None).unwrap_err().code,
-            ErrorCode::InvalidSource
-        );
+        assert_eq!(plan_removal(&[2, 2], &valid).unwrap(), HashSet::from([2]));
+        assert_eq!(plan_removal(&[0, 2], &valid).unwrap(), HashSet::from([0, 2]));
+        // every real file at once: allowed, the torrent is left with nothing selected
+        assert_eq!(plan_removal(&[0, 2, 3], &valid).unwrap(), HashSet::from([0, 2, 3]));
         // empty list, padding or unknown index
-        assert!(plan_removal(&[], &valid, None).is_err());
-        assert!(plan_removal(&[1], &valid, None).is_err());
-        assert!(plan_removal(&[9], &valid, None).is_err());
+        assert!(plan_removal(&[], &valid).is_err());
+        assert_eq!(plan_removal(&[1], &valid).unwrap_err().code, ErrorCode::InvalidSource);
+        assert!(plan_removal(&[9], &valid).is_err());
     }
 
     #[test]

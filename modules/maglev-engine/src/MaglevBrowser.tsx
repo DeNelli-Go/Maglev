@@ -169,6 +169,8 @@ export type MaglevBrowserProps = {
   /** Spinner colours for pull to reload (hex). */
   refreshColor?: string;
   refreshBackground?: string;
+  /** Maglev's resolved look (light, dark, OLED, or the phone's when on System). The page view takes its light or dark from this, not from the phone. */
+  appDark?: boolean;
   /** Allow algorithmic darkening of light-only pages. The app passes true when Maglev is dark and "Dark pages" is on. */
   darkPages?: boolean;
   /** The script that finds media under a long press (`mediaHitScript()` in utils/browser/mediaHitScript.ts). */
@@ -247,6 +249,7 @@ type NativeProps = {
   globalPrivacyControl?: boolean;
   refreshColor?: string;
   refreshBackground?: string;
+  appDark?: boolean;
   darkPages?: boolean;
   mediaHitScript?: string;
   style?: StyleProp<ViewStyle>;

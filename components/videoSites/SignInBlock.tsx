@@ -10,6 +10,7 @@ import { Button, Dialog } from '../ui';
 import { PixelIcon } from '../PixelIcon';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { openSignInTab, signInBlock, type SignInButtonId } from '../../utils/signIn';
+import { isPostLink } from '../../utils/videoSites';
 import type { VideoSiteErrorDetails } from '../../utils/videoSites';
 
 /** Where Use a cookies file and Open cookies file go: the Sites that use your account page, with that section open. */
@@ -86,7 +87,7 @@ export function SignInErrorBlock({ code, details, pageUrl, onTryWithAccount, onR
   const status = useSignInStatus(details?.site);
   const privateOnFallback = usePrivateOnFallback();
   const [privateAsk, setPrivateAsk] = useState(false);
-  const model = useMemo(() => signInBlock({ code, details, status, privateOnFallback }), [code, details, status, privateOnFallback]);
+  const model = useMemo(() => signInBlock({ code, details, status, privateOnFallback, post: isPostLink(pageUrl ?? '') }), [code, details, status, privateOnFallback, pageUrl]);
   const site = details?.site?.trim() || '';
 
   const press = (id: SignInButtonId) => {

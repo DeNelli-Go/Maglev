@@ -36,7 +36,7 @@ import { videoSitesCopy } from '../constants/selfUpdateCopy';
 import { joinTrayIfShowing } from '../components/search/AddedTray';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser,
-  isNoVideoError, videoSiteErrorAction, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
+  isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -214,6 +214,20 @@ export default function AddDownloadScreen() {
       } catch {
         info = null;
       }
+      // A post with photos (Instagram, X, Pinterest, Flickr...) is chosen on Download options: this screen only lists a
+      // video's qualities, so it would end such a post on "no video". The read is cached, so that screen doesn't read again.
+      // The person may have left while the read ran (a background job reading the same link still answers this call),
+      // so a finished read must not open a screen over where they are now.
+      if (info && info.photos.length > 0) {
+        if (leftRef.current) return true;
+        // `from=add-link` vouches for the link (the user already tapped Get info), `account` keeps a sign-in choice this
+        // read succeeded with, and `private` keeps the host out of Stats.
+        router.replace({
+          pathname: '/download-options',
+          params: { url: input, from: 'add-link', ...(signIn === 'on' ? { account: 'on' } : {}), ...(privateOpen ? { private: '1' } : {}) },
+        });
+        return true;
+      }
       if (info && info.options.length > 0) {
         setSignInUse(res.signIn ?? null);
         setSite(info);
@@ -233,7 +247,7 @@ export default function AddDownloadScreen() {
       // Both answers offer Maglev's browser, so both take the generic error view with that button.
       setNoVideo(false);
       setNotAFile(true);
-      setErrorView({ body: videoSiteErrorMessage(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT'), primary: 'retry' });
+      setErrorView({ body: videoSiteErrorMessage(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT', null, isPostLink(input)), primary: 'retry' });
       setPhase('error');
       return true;
     }
@@ -246,10 +260,10 @@ export default function AddDownloadScreen() {
     setNoVideo((isNoVideoError(res.code) || errorEndsHere(res.code)) && !errorOffersBrowser(res.code));
     setNotAFile(errorOffersBrowser(res.code));
     setReaderOld(offersReaderUpdate(res.code));
-    setErrorView({ body: videoSiteErrorMessage(res.code, res.details), primary: 'retry' });
+    setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input)), primary: 'retry' });
     setPhase('error');
     return true;
-  }, []);
+  }, [router]);
 
   const submit = useCallback(
     async (raw: string, allowLan = false, fresh = false, signIn?: SignInMode) => {
@@ -611,7 +625,12 @@ export default function AddDownloadScreen() {
       void submit(clean);
     },
     setParts: (n: DownloadParts) => setPartsOverride(n),
-    pickOption: (id: string) => setOptionId(id),
+    // Same as a tap on the row: the name follows the row, so an audio pick never keeps the video's height.
+    pickOption: (id: string) => {
+      setOptionId(id);
+      const row = displayedOptions.find((o) => o.id === id);
+      if (row && site) setBaseName(suggestedBaseName(site, row));
+    },
     setFolder: (path: string) => {
       setFolderPath(path);
       setFolderLabel(friendlyPath(path));

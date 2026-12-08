@@ -37,7 +37,7 @@ export interface SortFilterSheetProps {
   /** Results left after the filters, and results before them. */
   shownCount: number;
   totalCount: number;
-  /** Clears source, size and the no-one-sharing switch. Sort is a preference and stays. */
+  /** Puts every control in this sheet back to its default: sort, source, size and the no-one-sharing switch. */
   onReset: () => void;
 }
 
@@ -63,8 +63,8 @@ export function SortFilterSheet({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [customOpen, setCustomOpen] = useState(false);
   const customBtnRef = useRef<any>(null);
-  // Reset shows only when something differs from the defaults: all sources, any size, no-one-sharing hidden.
-  const dirty = sourceFilter !== null || hasSizeFilter(sizeFilter) || !hideNoShare;
+  // Reset shows only when something differs from the defaults: best match, all sources, any size, no-one-sharing hidden.
+  const dirty = sort !== 'best' || sourceFilter !== null || hasSizeFilter(sizeFilter) || !hideNoShare;
   const thumbs = useMemo(() => stopsFor(sizeFilter), [sizeFilter]);
 
   return (

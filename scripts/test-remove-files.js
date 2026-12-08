@@ -23,7 +23,7 @@ async function main() {
   const removing = { kind: 'removing', indices: [1, 2], bytes: 1024 };
   const failedState = { kind: 'failed', indices: [1, 2], bytes: 1024, error: 'x' };
   const done = { kind: 'done', indices: [], bytes: 0, freed: 1 };
-  const req = (indices, allIncludedCount = 5) => ({ type: 'REQUEST', indices, bytes: 1024, allIncludedCount });
+  const req = (indices) => ({ type: 'REQUEST', indices, bytes: 1024 });
   // Compare only {kind, effects}, as the spec's tests require.
   const snap = (state, event) => {
     const r = m.removeFilesStep(state, event);
@@ -33,10 +33,8 @@ async function main() {
     check(name, snap(state, event) === JSON.stringify({ kind, effects }), snap(state, event));
 
   expectStep('idle + REQUEST with no indices stays idle', idle, req([]), 'idle', []);
-  expectStep('idle + REQUEST of all included files is refused', idle, req([1, 2, 3], 3), 'idle', [
-    { type: 'notice', text: 'Keep at least one file.', tone: 'danger' },
-    { type: 'haptic', style: 'warning' },
-  ]);
+  // Every included file may be removed: the torrent stays with all files skipped, so the sheet opens as usual.
+  expectStep('idle + REQUEST covering every included file opens the confirm sheet', idle, req([1, 2, 3]), 'confirming', [{ type: 'openSheet' }]);
   expectStep('idle + REQUEST opens the confirm sheet', idle, req([1, 2]), 'confirming', [{ type: 'openSheet' }]);
 
   // A skipped file that still holds bytes on disk is removable; one with nothing on disk gets a notice.
@@ -55,10 +53,9 @@ async function main() {
     { type: 'notice', text: m.NOTHING_TO_REMOVE, tone: 'info' },
   ]);
   const mixed = m.buildRemoveRequest(files, [0, 2, 3]);
-  check('mixed pick keeps the included file and the skipped one with data', mixed.indices.join() === '0,2' && mixed.includedCount === 1);
-  expectStep('skipped files do not count toward keeping one file', idle, m.buildRemoveRequest(files, [0, 1, 2]), 'idle', [
-    { type: 'notice', text: 'Keep at least one file.', tone: 'danger' },
-    { type: 'haptic', style: 'warning' },
+  check('mixed pick keeps the included file and the skipped one with data', mixed.indices.join() === '0,2');
+  expectStep('removing both included files and a skipped one opens the sheet', idle, m.buildRemoveRequest(files, [0, 1, 2]), 'confirming', [
+    { type: 'openSheet' },
   ]);
   expectStep('removing a skipped file plus one of two included files is fine', idle, m.buildRemoveRequest(files, [0, 2]), 'confirming', [
     { type: 'openSheet' },

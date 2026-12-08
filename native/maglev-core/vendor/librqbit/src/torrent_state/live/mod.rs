@@ -1022,6 +1022,16 @@ impl TorrentStateLive {
 
         let mut g = self.lock_write("pause");
 
+        // MAGLEV PATCH (hunk 31): save the have-pieces bitfield now. It is otherwise written only every
+        // FLUSH_BITV_EVERY_BYTES, so anything after the last write is lost when the session is stopped
+        // (the VPN rule rebuilds it network-off) and the torrent restarts from that older bitfield.
+        //
+        // The counter is raised to at least 1 first: process_received_chunk sets the have bit under one lock
+        // and on_piece_completed adds to the counter under a later one, so a pause between the two would see
+        // a zero counter, skip the save, and take the tracker so the later step could never save it either.
+        g.unflushed_bitv_bytes = g.unflushed_bitv_bytes.max(1);
+        g.try_flush_bitv(&self.shared, true);
+
         // It should be impossible to make a fatal error after pausing.
         g.fatal_errors_tx.take();
 

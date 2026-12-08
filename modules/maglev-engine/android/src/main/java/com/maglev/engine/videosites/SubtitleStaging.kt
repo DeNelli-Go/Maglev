@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.maglev.engine.EngineHost
+import com.maglev.engine.storage.SafStorageManager
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.subtitles.SubtitleFiles
 import kotlinx.coroutines.launch
@@ -92,6 +93,31 @@ object SubtitleStaging {
         }
     }
 
+    private fun placedPrefs(context: Context) = context.getSharedPreferences("subtitle-placed", Context.MODE_PRIVATE)
+
+    /**
+     * Delete files on a video also removes the subtitle files Maglev wrote next to it, and only those: the paths or
+     * document URIs [placeOne] recorded. A subtitle the user added by hand, or another video's, is never touched.
+     * The record is dropped either way, since the download is gone.
+     */
+    fun removePlaced(context: Context, downloadId: String, deleteFiles: Boolean) {
+        val prefs = placedPrefs(context)
+        val saved = synchronized(lock) {
+            val set = prefs.getStringSet(downloadId, null)?.toList() ?: emptyList()
+            prefs.edit().remove(downloadId).apply()
+            set
+        }
+        if (!deleteFiles) return
+        for (where in saved) {
+            try {
+                if (where.startsWith("content://")) SafStorageManager.deleteDocument(context, Uri.parse(where))
+                else File(where).delete()
+            } catch (t: Throwable) {
+                Log.w(TAG, "could not delete a subtitle: ${t.javaClass.simpleName}")
+            }
+        }
+    }
+
     /** The download was removed: stop its fetch and delete what it fetched. */
     fun discard(context: Context, downloadId: String) {
         synchronized(lock) {
@@ -162,17 +188,20 @@ object SubtitleStaging {
             // Under the lock, so a download removed meanwhile ([discard]) can't leave a subtitle beside a video it deleted.
             synchronized(lock) {
                 val files = File(dir(context, id), FILES).listFiles()?.filter { it.isFile } ?: emptyList()
+                val written = HashSet<String>()
                 for (f in files) {
                     // yt-dlp wrote "sub.<language>.<ext>".
                     val tail = f.name.removePrefix("sub.")
                     try {
-                        SubtitleFiles.save(context, video, "$base.$tail", f.readBytes(), replace = true)
+                        written += SubtitleFiles.save(context, video, "$base.$tail", f.readBytes(), replace = true)
                     } catch (t: Throwable) {
                         Log.w(TAG, "could not write a subtitle: ${t.javaClass.simpleName}")
                         wrote = false
                     }
                 }
                 if (files.isEmpty()) wrote = false
+                // Remembered so removing the download with its files can take these away too.
+                if (written.isNotEmpty()) placedPrefs(context).edit().putStringSet(id, written).apply()
             }
         }
         synchronized(lock) { dir(context, id).deleteRecursively() }
