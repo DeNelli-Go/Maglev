@@ -5,7 +5,7 @@
     },
     "name": "Maglev",
     "slug": "maglev",
-    "version": "1.4",
+    "version": "1.5",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "maglev",
@@ -30,6 +30,7 @@
       "permissions": [
         "INTERNET",
         "ACCESS_NETWORK_STATE",
+        "CHANGE_NETWORK_STATE",
         "ACCESS_WIFI_STATE",
         "WAKE_LOCK",
         "FOREGROUND_SERVICE",
@@ -111,7 +112,7 @@
           ]
         }
       ],
-      "versionCode": 10400
+      "versionCode": 10500
     },
     "web": {
       "favicon": "./assets/favicon.png",

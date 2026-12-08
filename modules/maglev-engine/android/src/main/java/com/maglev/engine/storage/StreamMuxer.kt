@@ -7,6 +7,7 @@ import android.media.MediaFormat
 import android.os.StatFs
 import android.os.SystemClock
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.util.MediaFormatUtil
 import androidx.media3.container.Mp4OrientationData
@@ -87,12 +88,36 @@ object StreamMuxer {
 
     /**
      * Whether Maglev can put a video track and an audio track, given as Android MIME types, into one mp4. This is
-     * what `Mp4Muxer` accepts (H.264, H.265, VP9 and AV1 video; AAC audio), narrowed to what Maglev ships: no HDR
+     * what `Mp4Muxer` accepts (H.264, H.265, VP9 and AV1 video; AAC audio), narrowed to what Maglev ships: no
      * Dolby Vision, no VP8/H.263/MPEG-4 video and no Vorbis/AMR audio, which no site offers and nobody tested. A
      * pair this refuses fails fast with [CANT_JOIN], so a picker should not offer it.
      */
     fun canJoin(videoMime: String?, audioMime: String?): Boolean =
         videoMime?.lowercase() in JOINABLE_VIDEO && audioMime?.lowercase() in joinableAudio()
+
+    /**
+     * Whether a single MPEG-TS stream can be rewrapped into an mp4: H.264 or H.265 picture, and AAC sound or none. That
+     * is what every gallery, chat app and TV plays from an mp4. Anything else keeps the `.ts` it downloaded as, which
+     * the players that can decode it already open.
+     */
+    fun canRewrap(videoMime: String?, audioMime: String?): Boolean =
+        videoMime?.lowercase() in REWRAP_VIDEO && (audioMime == null || audioMime.lowercase() == MIME_AAC)
+
+    private val REWRAP_VIDEO = setOf(MIME_H264, MIME_H265)
+
+    /** A frame reordered for decoding steps back by a fraction of a second; a clock restart at an ad break does more. */
+    private const val MAX_STEP_BACK_US = 1_000_000L
+
+    /** No stream has this long a gap between two frames of one track; an ad break cut out of the stream can. */
+    private const val MAX_STEP_AHEAD_US = 10_000_000L
+
+    /**
+     * True when a track's next sample time [t] breaks from the latest time seen so far, [maxUs] (`Long.MIN_VALUE`
+     * before the first sample): the clock went backwards or leapt ahead, as at an `#EXT-X-DISCONTINUITY` where an ad
+     * is spliced in. An mp4 track has one clock, so such a stream would play out of order or freeze; it stays a `.ts`.
+     */
+    internal fun timeJumps(maxUs: Long, t: Long): Boolean =
+        maxUs != Long.MIN_VALUE && (t < maxUs - MAX_STEP_BACK_US || t > maxUs + MAX_STEP_AHEAD_US)
 
     /** Whether a track's sound can be copied out into an `.m4a`. */
     fun canExtractAudio(audioMime: String?): Boolean = audioMime?.lowercase() in joinableAudio()
@@ -120,8 +145,9 @@ object StreamMuxer {
         canJoin(mimeForCodec(vcodec), mimeForCodec(acodec)) && vp9ProfileIsPlain(vcodec)
 
     /**
-     * False for a VP9 codec name whose profile isn't 0 (`vp09.01` 4:4:4, `vp09.02` 10-bit HDR, `vp09.03`). Those need
-     * setup data Maglev can't derive from the codec name yet, and a wrong box makes players pick the wrong decoder.
+     * False for a VP9 codec name whose profile isn't 0 (`vp09.01` 4:4:4, `vp09.02` 10-bit HDR, `vp09.03`). This is the
+     * rule for the SDR list the Quick card uses; the Download options screen lists HDR VP9 (profile 2) as its own
+     * rows and the join takes it ([vp9Joinable]), so a wrong box can't slip in for any other profile.
      */
     internal fun vp9ProfileIsPlain(codec: String?): Boolean {
         val c = codec?.trim()?.lowercase() ?: return true
@@ -291,6 +317,22 @@ object StreamMuxer {
         runWithRoute(context, id, video.length() + audio.length(), output) { dest, durable ->
             writeJoin(video, audio, dest, durable)
         }
+
+    /**
+     * Rewraps a downloaded single MPEG-TS stream [source] into the mp4 [output] by the fastest safe route, without
+     * re-encoding: the join above with the one file as both inputs, its picture from one read and its sound from the
+     * other. Throws [MuxException] when it can't be done ([canRewrap], [timeJumps], the muxer refusing); the caller
+     * then keeps the `.ts`.
+     */
+    fun remux(context: Context, id: String, source: File, output: File): JoinReport =
+        runWithRoute(context, id, source.length(), output) { dest, durable ->
+            writeJoin(source, source, dest, durable, rewrap = true)
+        }
+
+    /** [remux] straight into the save folder, through `<output>.mux.tmp`. */
+    fun remux(source: File, output: File) = writeDirect(output) { dest, durable ->
+        writeJoin(source, source, dest, durable, rewrap = true)
+    }
 
     /**
      * Copies the audio track of [source] into [output] (`.m4a`, no re-encoding) by the fastest safe route.
@@ -465,18 +507,62 @@ object StreamMuxer {
         val f = MediaFormatUtil.createFormatFromMediaFormat(media)
         if (f.sampleMimeType == MIME_VP9 && (f.initializationData.isEmpty() || f.initializationData[0].size <= 3)) {
             // YouTube's WebM files carry no VP9 setup data; the mp4 box needs profile, level, bit depth and chroma.
-            val depth = f.colorInfo?.lumaBitdepth?.takeIf { it > 0 } ?: 8
+            val depth = vp9BitDepth(f.colorInfo?.lumaBitdepth, f.colorInfo?.colorTransfer)
             return f.buildUpon().setInitializationData(listOf(vp9Setup(f.width, f.height, f.frameRate, depth))).build()
         }
         return f
     }
 
-    /** True for a VP9 track that isn't plain 8-bit 4:2:0, which the setup data above can't describe correctly. */
+    /**
+     * True for a VP9 track the setup data can't describe correctly: anything but plain 8-bit (profile 0) or 10-bit
+     * (profile 2, the kind HDR10 and HLG video uses), both 4:2:0. A wrong box makes players pick the wrong decoder.
+     */
     private fun isUnsupportedVp9(f: Format): Boolean {
         if (f.sampleMimeType != MIME_VP9) return false
-        val depth = f.colorInfo?.lumaBitdepth ?: 8
-        val profile = f.initializationData.firstOrNull()?.takeIf { it.size > 3 }?.get(2)?.toInt() ?: 0
-        return depth > 8 || profile != 0
+        val stated = vp9ProfileAndDepth(f.initializationData.firstOrNull())
+        val (profile, depth) = stated ?: (0 to vp9BitDepth(f.colorInfo?.lumaBitdepth, f.colorInfo?.colorTransfer))
+        return !vp9Joinable(profile, depth)
+    }
+
+    /** The VP9 profile and bit depth the joiner writes into an mp4: 8-bit profile 0, or 10-bit profile 2 (HDR). */
+    internal fun vp9Joinable(profile: Int, bitDepth: Int): Boolean =
+        (profile == 0 && bitDepth == 8) || (profile == 2 && bitDepth == 10)
+
+    /**
+     * The bit depth of a VP9 picture: what the container or the stream states, else 10 when the picture is HDR (PQ or
+     * HLG transfer, which no 8-bit VP9 uses), else 8. The extractor defaults an unstated depth to 8, so the transfer
+     * is the second witness for a WebM that says nothing.
+     */
+    internal fun vp9BitDepth(stated: Int?, colorTransfer: Int?): Int = when {
+        stated != null && stated > 8 -> stated
+        colorTransfer == C.COLOR_TRANSFER_ST2084 || colorTransfer == C.COLOR_TRANSFER_HLG -> 10
+        else -> 8
+    }
+
+    /**
+     * The profile and bit depth stated by VP9 setup data, in either form: the WebM `CodecPrivate` one ([vp9Setup]:
+     * id, length 1, value; id 1 profile, id 3 bit depth) or the mp4 `vpcC` one (version 1, three flag bytes, profile,
+     * level, then bit depth in the top four bits of the next byte). Null when it is neither, or states no depth.
+     */
+    internal fun vp9ProfileAndDepth(csd: ByteArray?): Pair<Int, Int>? {
+        if (csd == null || csd.size < 4) return null
+        if (csd[0] == 1.toByte() && csd[1] == 0.toByte() && csd[2] == 0.toByte() && csd[3] == 0.toByte()) {
+            if (csd.size < 7) return null
+            return csd[4].toInt() to ((csd[6].toInt() and 0xFF) shr 4)
+        }
+        var profile: Int? = null
+        var depth: Int? = null
+        var i = 0
+        while (i + 2 < csd.size) {
+            val id = csd[i].toInt()
+            val len = csd[i + 1].toInt()
+            if (len < 1 || i + 2 + len > csd.size) break
+            val value = csd[i + 2].toInt() and 0xFF
+            if (id == 1) profile = value
+            if (id == 3) depth = value
+            i += 2 + len
+        }
+        return if (profile != null && depth != null) profile to depth else null
     }
 
     /** Reads the sample the extractor is on into [buf], growing the buffer when the sample is larger than it. */
@@ -524,7 +610,7 @@ object StreamMuxer {
      * on every Android version, which the platform muxer can't do. The file is opened as a plain descriptor, not a
      * path, so the platform doesn't sync it on every write.
      */
-    private fun writeJoin(video: File, audio: File, dest: File, durable: Boolean) {
+    private fun writeJoin(video: File, audio: File, dest: File, durable: Boolean, rewrap: Boolean = false) {
         Part(video).use { vp ->
             Part(audio).use { ap ->
                 val vx = vp.ex
@@ -532,14 +618,17 @@ object StreamMuxer {
                 val vIdx = firstTrack(vx, "video/")
                 val aIdx = firstTrack(ax, "audio/")
                 if (vIdx < 0) throw MuxException("The video part has no video track")
-                if (aIdx < 0) throw MuxException("The audio part has no audio track")
-                if (!canJoin(mimeOf(vx, vIdx), mimeOf(ax, aIdx))) throw MuxException(CANT_JOIN)
+                // A rewrapped stream with no sound track becomes a picture-only mp4.
+                if (aIdx < 0 && !rewrap) throw MuxException("The audio part has no audio track")
+                val aMime = if (aIdx >= 0) mimeOf(ax, aIdx) else null
+                val fits = if (rewrap) canRewrap(mimeOf(vx, vIdx), aMime) else canJoin(mimeOf(vx, vIdx), aMime)
+                if (!fits) throw MuxException(CANT_JOIN)
                 vx.selectTrack(vIdx)
-                ax.selectTrack(aIdx)
+                if (aIdx >= 0) ax.selectTrack(aIdx)
                 val vMedia = vx.getTrackFormat(vIdx)
-                val aMedia = ax.getTrackFormat(aIdx)
+                val aMedia = if (aIdx >= 0) ax.getTrackFormat(aIdx) else null
                 val vFormat = toFormat(vMedia)
-                val aFormat = toFormat(aMedia)
+                val aFormat = aMedia?.let { toFormat(it) }
                 if (isUnsupportedVp9(vFormat)) throw MuxException(CANT_JOIN)
 
                 val out = FileOutputStream(dest)
@@ -550,16 +639,21 @@ object StreamMuxer {
                     val rotation = validRotation(if (vMedia.containsKey("rotation-degrees")) vMedia.getInteger("rotation-degrees") else null)
                     if (rotation != null && rotation != 0) muxer.addMetadataEntry(Mp4OrientationData(rotation))
                     val vTrack = muxer.addTrack(vFormat)
-                    val aTrack = muxer.addTrack(aFormat)
+                    // Without a sound track the audio side never feeds the muxer (see audioTime), so its track id is
+                    // never used; the video one only stands in to keep the type.
+                    val aTrack = if (aFormat != null) muxer.addTrack(aFormat) else vTrack
+                    val audioTime = { if (aFormat != null) nextTime(ax) else null }
 
-                    val base = timeBase(nextTime(vx), nextTime(ax))
-                    var buf = ByteBuffer.allocate(sampleBufferSize(vMedia, aMedia))
+                    val base = timeBase(nextTime(vx), audioTime())
+                    var buf = ByteBuffer.allocate(sampleBufferSize(*listOfNotNull(vMedia, aMedia).toTypedArray()))
                     var videoSamples = 0L
                     var audioSamples = 0L
                     var lastVideoUs = Long.MIN_VALUE
                     var lastAudioUs = Long.MIN_VALUE
+                    var maxVideoUs = Long.MIN_VALUE
+                    var maxAudioUs = Long.MIN_VALUE
                     while (true) {
-                        val source = nextSource(nextTime(vx), nextTime(ax))
+                        val source = nextSource(nextTime(vx), audioTime())
                         if (source == Source.NONE) break
                         val ex = if (source == Source.VIDEO) vx else ax
                         val track = if (source == Source.VIDEO) vTrack else aTrack
@@ -572,13 +666,23 @@ object StreamMuxer {
                         }
                         val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                         val t = ex.sampleTime
+                        if (rewrap && timeJumps(if (source == Source.VIDEO) maxVideoUs else maxAudioUs, t)) throw MuxException(CANT_JOIN)
                         muxer.writeSampleData(track, buf, BufferInfo(maxOf(0L, t - base), size, flags))
-                        if (source == Source.VIDEO) { videoSamples++; lastVideoUs = t } else { audioSamples++; lastAudioUs = t }
+                        if (source == Source.VIDEO) {
+                            videoSamples++
+                            lastVideoUs = t
+                            maxVideoUs = maxOf(maxVideoUs, t)
+                        } else {
+                            audioSamples++
+                            lastAudioUs = t
+                            maxAudioUs = maxOf(maxAudioUs, t)
+                        }
                         ex.advance()
                     }
                     // A track with no samples would still be written as an empty track and counted as a success.
-                    if (videoSamples == 0L || audioSamples == 0L) throw MuxException(JOIN_FAILED)
-                    if (endsTooEarly(lastVideoUs, durationOf(vMedia)) || endsTooEarly(lastAudioUs, durationOf(aMedia))) {
+                    if (videoSamples == 0L || (aFormat != null && audioSamples == 0L)) throw MuxException(JOIN_FAILED)
+                    val audioShort = aMedia != null && endsTooEarly(lastAudioUs, durationOf(aMedia))
+                    if (endsTooEarly(lastVideoUs, durationOf(vMedia)) || audioShort) {
                         throw MuxException(JOIN_FAILED)
                     }
                     val done = muxer

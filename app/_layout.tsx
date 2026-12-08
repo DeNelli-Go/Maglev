@@ -20,6 +20,9 @@ import { endPrivateSiteChoices, privateSession } from '../utils/browser/privateS
 import { startUpdates } from '../utils/update';
 import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests';
 import { installGlobalHandler, setCurrentRoute } from '../utils/crashLog';
+import { watchRollup } from '../utils/stats';
+import { UiTraceHost } from '../components/debug/UiTraceHost';
+import { DebugActionHost } from '../components/debug/DebugActionHost';
 
 // Record uncaught JS errors on this phone, then let React Native handle them as before.
 installGlobalHandler();
@@ -46,7 +49,7 @@ const ENGINE_RESOLVE_TIMEOUT_MS = 15000;
  * once the engine can answer rather than failing with "Engine not started" (the bridge does not
  * queue calls made before start).
  */
-const ENGINE_FIRST_ROUTE = /^\/(add-torrent|add-download|download-options|choose-videos|torrent\/|download\/)/;
+const ENGINE_FIRST_ROUTE = /^\/(add-torrent|add-links|add-download|download-options|choose-videos|torrent\/|download\/)/;
 
 /** Runs the subtitle requests. Renders nothing; does no work while there are none. */
 function SubtitleRequestRunner() {
@@ -107,6 +110,9 @@ function AppNavigation() {
     endPrivateSiteChoices();
   }, []);
 
+  // Stats rollup: once when the app comes back and the local month has changed since the last one.
+  useEffect(() => watchRollup(), []);
+
   // Push the saved schedule and feed rules to Kotlin once the engine is up.
   const engineReady = engineStatus.kind === 'ready';
   useEffect(() => {
@@ -132,6 +138,8 @@ function AppNavigation() {
     <>
       <StatusBar style={dark ? 'light' : 'dark'} />
       <NavigationBarSync />
+      <UiTraceHost />
+      <DebugActionHost />
       {main ? <VideoSiteRefresher /> : null}
       <Stack screenOptions={screenOptions}>
         <Stack.Protected guard={unavailable}>
@@ -183,6 +191,7 @@ function AppNavigation() {
             onboarding (0.12). scripts/test-route-guards.js keeps every route inside a guard.
           */}
           <Stack.Screen name="add-download" />
+          <Stack.Screen name="add-links" />
           <Stack.Screen name="choose-videos" />
           <Stack.Screen name="download-options" />
           <Stack.Screen name="browser" />
@@ -202,6 +211,8 @@ function AppNavigation() {
           <Stack.Screen name="settings/browser-more" />
           <Stack.Screen name="settings/browser-popup-sites" />
           <Stack.Screen name="settings/browser-privacy" />
+          <Stack.Screen name="settings/browser-site-list" />
+          <Stack.Screen name="settings/browser-site-rules" />
           <Stack.Screen name="settings/browser-start" />
           <Stack.Screen name="settings/debrid" />
           <Stack.Screen name="settings/downloads" />

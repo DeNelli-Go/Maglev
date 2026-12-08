@@ -118,12 +118,21 @@ object QuickShareAdd {
      * What the server says a link is, with the request Add a link makes. A file gives its name and size where the
      * server says them. The engine calls an answer a page when its content type is HTML, whatever the
      * Content-Disposition says, and its download refuses the same answers, so the card never offers Download for a
-     * link the download would turn down. Only that HTML answer is [Answer.Page]. HTTP 429 and 503 are [Answer.Busy];
+     * link the download would turn down. That HTML answer and a video playlist (IS_STREAM, a bare .m3u8 or .mpd) are
+     * [Answer.Page]: both go on to the quiet read for video, which can take a playlist. HTTP 429 and 503 are [Answer.Busy];
      * every other failure is [Answer.Failed], so a card never calls a link a page that the server did not call a page.
+     * It never carries the browser's sign-in: the card opens from a share any app can send, and a request with the
+     * user's cookies must only follow the user's own tap.
      */
     fun askServer(url: String, timeoutMs: Long): Answer {
         if (url.isEmpty() || timeoutMs <= 0) return Answer.Failed
         return answerOf(EngineHost.probeUrl(url, emptyMap(), timeoutMs))
+    }
+
+    /** Download options holding the browser's sign-in for [url], or none. */
+    private fun signInOptions(c: Context, url: String): Map<String, Any?> {
+        val headers = LinkSignIn.headersFor(c, url)
+        return if (headers.isEmpty()) emptyMap() else mapOf("headers" to headers)
     }
 
     /** Sorts a `probeUrl` result by its `ok`, `code` and `http_status` keys (the failure map is built in error.rs). */
@@ -132,7 +141,8 @@ object QuickShareAdd {
             return Answer.File(Info((probe["name"] as? String)?.ifEmpty { null }, (probe["size"] as? Number)?.toLong()?.takeIf { it > 0 }, null, null))
         }
         return when (probe["code"] as? String) {
-            "NOT_A_FILE" -> Answer.Page
+            // A bare playlist is not a file either, and the read for video is what can save it.
+            "NOT_A_FILE", "IS_STREAM" -> Answer.Page
             // A 403 with no sign-in details is reported as LINK_REFUSED, never as HTTP_STATUS.
             "LINK_REFUSED" -> Answer.Forbidden
             "HTTP_STATUS" -> when ((probe["http_status"] as? Number)?.toInt() ?: -1) {
@@ -198,13 +208,13 @@ object QuickShareAdd {
      * Adds the source. Starts the engine and the foreground service first (the card is on screen, so Android allows it).
      * A refused service start is reported, not hidden: the add still happens.
      */
-    fun add(c: Context, cls: ShareClass, localTorrent: String?): Outcome {
+    fun add(c: Context, cls: ShareClass, localTorrent: String?, signedIn: Boolean = false): Outcome {
         if (!startEngine(c)) return Outcome(false, "ENGINE_UNAVAILABLE", false, false)
         val serviceStarted = BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
         val res = if (cls.kind == ShareKind.FILE_LINK) {
-            EngineHost.addDownload(cls.source ?: "", emptyMap())
+            EngineHost.addDownload(cls.source ?: "", (if (signedIn) signInOptions(c, cls.source ?: "") else emptyMap()) + mapOf("stats" to mapOf("via" to "share")))
         } else {
-            EngineHost.addTorrent(localTorrent ?: cls.source ?: "", emptyMap())
+            EngineHost.addTorrent(localTorrent ?: cls.source ?: "", mapOf("stats" to mapOf("via" to "share")))
         }
         val ok = res["ok"] == true
         val code = res["code"] as? String

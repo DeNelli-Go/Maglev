@@ -22,6 +22,79 @@ class BrowserHardeningTest {
         assertTrue(DownloadRules.tapped(100L, 1, true))
     }
 
+    @Test fun redirectSwitchBlocksServerHopsAndUntappedCrossSiteJumps() {
+        val blocked = setOf("example.com")
+        assertTrue(NavRules.blocksRedirect("m.example.com", "elsewhere.test", blocked, true) {
+            error("A server hop must not spend the tap")
+        })
+        assertTrue(NavRules.blocksRedirect("www.example.com", "elsewhere.test", blocked, false) { false })
+        assertTrue(NavRules.blocksRedirect("www.m.example.com", "elsewhere.test", blocked, false) { false })
+        assertFalse(NavRules.blocksRedirect("example.com", "elsewhere.test", blocked, false) { true })
+    }
+
+    @Test fun redirectSwitchAppliesOnlyToTheSendingHostAndAnotherSite() {
+        val blocked = setOf("example.com")
+        val unexpectedTapCheck: () -> Boolean = { error("No redirect check for this navigation") }
+        assertFalse(NavRules.blocksRedirect("example.com", "m.example.com", blocked, false, unexpectedTapCheck))
+        assertTrue(NavRules.blocksRedirect("go.example.com", "elsewhere.test", blocked, true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect("example.com", "go.example.com", blocked, true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect("elsewhere.test", "example.com", blocked, true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect("example.com", "elsewhere.test", emptySet(), true, unexpectedTapCheck))
+        assertFalse(NavRules.blocksRedirect(null, "elsewhere.test", blocked, true, unexpectedTapCheck))
+        assertTrue(NavRules.blocksRedirect(HttpsFirst.hostOf("http://[::1]/"), "elsewhere.test", setOf("::1"), true, unexpectedTapCheck))
+    }
+
+    @Test fun redirectSwitchKeepsHostingServiceTenantsSeparate() {
+        val blocked = setOf("alice.github.io")
+        val noTap: () -> Boolean = { error("No tap check for a server hop") }
+        assertTrue(NavRules.blocksRedirect("go.alice.github.io", "bob.github.io", blocked, true, noTap))
+        assertFalse(NavRules.blocksRedirect("alice.github.io", "go.alice.github.io", blocked, true, noTap))
+        assertFalse(NavRules.blocksRedirect("bob.github.io", "elsewhere.test", blocked, true, noTap))
+    }
+
+    @Test fun automaticAppHandoffUsesTheSameSiteRule() {
+        val optedIn = setOf("example.com")
+        val unasked = { false }
+        val directTap = { true }
+        assertTrue(NavRules.blocksAppRedirect("go.example.com", optedIn, true) { error("Server hop used a tap") })
+        assertTrue(NavRules.blocksAppRedirect("example.com", optedIn, false, unasked))
+        assertFalse(NavRules.blocksAppRedirect("example.com", optedIn, false, directTap))
+        assertFalse(NavRules.blocksAppRedirect("example.com", emptySet(), true) { error("Unlisted site used a tap") })
+    }
+
+    @Test fun webFallbackReceivesAnIndependentSiteDecision() {
+        val optedIn = setOf("example.com")
+        val noTap = { error("An app fallback must not reuse the app tap") }
+        assertTrue(NavRules.blocksRedirect("example.com", "another.test", optedIn, true, noTap))
+        assertFalse(NavRules.blocksRedirect("example.com", "go.example.com", optedIn, true, noTap))
+        assertFalse(NavRules.blocksRedirect("example.com", "another.test", emptySet(), true, noTap))
+    }
+
+    @Test fun savedRedirectOnlyMatchesItsSendingAndReceivingHost() {
+        val blocked = setOf("example.com", "idp.test", "www.github.io")
+        val pairs = setOf("go.example.com" to "idp.test", "www.github.io" to "idp.test", "www.example.com" to "m.idp.test")
+        assertTrue(NavRules.allowsRedirect("go.example.com", "idp.test", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("example.com", "idp.test", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("go.example.com", "sibling.idp.test", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("idp.test", "example.com", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("go.example.com", "idp.test", emptySet(), pairs))
+        assertTrue(NavRules.allowsRedirect("www.github.io", "idp.test", blocked, pairs))
+        assertTrue(NavRules.allowsRedirect("www.example.com", "m.idp.test", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("www.example.com", "idp.test", blocked, pairs))
+        assertFalse(NavRules.allowsRedirect("m.example.com", "m.idp.test", blocked, pairs))
+    }
+
+    @Test fun wwwIsTheSamePlaceOnBothSidesOfASavedRedirect() {
+        val blocked = setOf("example.com")
+        val bare = setOf("example.com" to "idp.test")
+        assertTrue(NavRules.allowsRedirect("www.example.com", "www.idp.test", blocked, bare))
+        assertTrue(NavRules.allowsRedirect("example.com", "idp.test", blocked, bare))
+        val withWww = setOf("www.example.com" to "www.idp.test")
+        assertTrue(NavRules.allowsRedirect("example.com", "idp.test", blocked, withWww))
+        assertFalse(NavRules.allowsRedirect("example.com", "m.idp.test", blocked, withWww))
+        assertFalse(NavRules.allowsRedirect("go.example.com", "idp.test", blocked, bare))
+    }
+
     // ---- back ----
     @Test fun backLandsOnTheNearestUserEntry() {
         assertEquals(2, BackRules.steps(listOf(true, true, false, false), 3))
@@ -125,6 +198,14 @@ class BrowserHardeningTest {
         assertFalse(HttpsFirst.isLoop("example.com", "http://other.test/"))
     }
 
+    @Test fun aMissingHostIsNotASecurityProblem() {
+        assertEquals("redirectNotFound", HttpsFirst.notFoundReason(true))
+        assertEquals("notFound", HttpsFirst.notFoundReason(false))
+        // A redirect hop with no such name is not the typed host, so it never counts as the https try failing.
+        assertFalse(HttpsFirst.isUpgradeFailure("jwplayer.com", "https://www.https/"))
+        assertTrue(HttpsFirst.isUpgradeFailure("jwplayer.com", "https://www.jwplayer.com/"))
+    }
+
     @Test fun hostOfStripsPortAndUser() {
         assertEquals("example.com", HttpsFirst.hostOf("http://u:p@Example.com:8080/x"))
         assertEquals("2001:db8::1", HttpsFirst.hostOf("http://[2001:db8::1]:80/"))
@@ -150,7 +231,27 @@ class BrowserHardeningTest {
 
     @Test fun secFetchDestDecidesWhenItIsThere() {
         assertEquals("subdocument", RequestType.guess(false, mapOf("Accept" to "text/html", "Sec-Fetch-Dest" to "iframe"), "https://a.example/f"))
-        assertEquals("other", RequestType.guess(false, frameNav + ("Sec-Fetch-Dest" to "empty"), "https://a.example/f"))
+        assertEquals(listOf("xmlhttprequest", "other"), RequestType.candidates(false, frameNav + ("Sec-Fetch-Dest" to "empty"), "https://a.example/f"))
+        assertEquals(listOf("media"), RequestType.candidates(false, mapOf("Accept" to "*/*", "Sec-Fetch-Dest" to "video"), "https://a.example/v"))
+    }
+
+    // ---- request type of a video player's requests ----
+    @Test fun aPlayersRequestsAreMediaOrXhrNeverOnlyOther() {
+        val star = mapOf("Accept" to "*/*")
+        // hls.js / video.js fetch playlists and segments with XHR; a <video> can load them too: both are tried.
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star, "https://cdn.example/hls/master.m3u8?t=1"))
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star, "https://cdn.example/hls/seg-1-v1-a1.ts"))
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star, "https://cdn.example/dash/manifest.mpd"))
+        // A <video> reading an address with no extension sends a byte range.
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star + ("Range" to "bytes=0-"), "https://cdn.example/video?id=123"))
+        assertEquals(listOf("media"), RequestType.candidates(false, mapOf("Accept" to "video/webm,video/ogg,video/*;q=0.9,*/*;q=0.5"), "https://cdn.example/v"))
+        assertEquals(listOf("media", "xmlhttprequest"), RequestType.candidates(false, star, "https://cdn.example/clip.mp4"))
+        assertEquals(listOf("xmlhttprequest"), RequestType.candidates(false, star + ("X-Requested-With" to "XMLHttpRequest"), "https://a.example/api"))
+        assertEquals(listOf("xmlhttprequest"), RequestType.candidates(false, mapOf("Accept" to "application/json, text/plain, */*"), "https://a.example/api"))
+        assertEquals(listOf("xmlhttprequest", "other"), RequestType.candidates(false, star + ("Sec-Fetch-Mode" to "cors"), "https://a.example/api"))
+        // WebView's own X-Requested-With (the app id) says nothing about XHR.
+        assertEquals(listOf("other", "xmlhttprequest"), RequestType.candidates(false, star + ("X-Requested-With" to "com.maglev"), "https://a.example/api"))
+        assertEquals("script", RequestType.guess(false, star + ("Range" to "bytes=0-"), "https://cdn.example/player.js"))
     }
 
     @Test fun aFetchForHtmlIsNotAFrame() {
@@ -168,5 +269,53 @@ class BrowserHardeningTest {
         assertEquals("https://example.com", HttpsFirst.upgrade("http://example.com", emptySet()))
         assertEquals("https://example.com/a?b=1", HttpsFirst.upgrade("http://example.com/a?b=1", emptySet()))
         assertNull(HttpsFirst.upgrade("https://example.com", emptySet()))
+    }
+
+    // ---- files a page builds itself (data: and blob: downloads) ----
+    private fun decodeData(url: String): String {
+        val p = DataUrl.parse(url)!!
+        val out = java.io.ByteArrayOutputStream()
+        DataUrl.writeTo(url, p, out)
+        return String(out.toByteArray(), Charsets.UTF_8)
+    }
+
+    @Test fun dataUrlBase64AndPercentText() {
+        assertEquals("hello", decodeData("data:text/plain;base64,aGVsbG8="))
+        // Padding is optional, and the escaped form of the signs still decodes.
+        assertEquals("hello", decodeData("data:text/plain;base64,aGVsbG8"))
+        assertEquals("a?>", decodeData("data:text/plain;base64,YT8%2B"))
+        assertEquals("a b,c", decodeData("data:text/plain,a%20b%2Cc"))
+        assertEquals("café", decodeData("data:text/plain;charset=utf-8,café"))
+        assertEquals("text/csv", DataUrl.parse("data:text/csv;charset=utf-8,a,b")!!.mime)
+        assertEquals("text/plain", DataUrl.parse("data:,x")!!.mime)
+        assertNull(DataUrl.parse("data:no-comma"))
+        // Binary data with no stated type is not named like a text file.
+        assertEquals("application/octet-stream", DataUrl.parse("data:;base64,AAEC")!!.mime)
+        // A type goes into a header only when it is a plain type/subtype.
+        assertEquals("text/csv", HandOver.safeMime("text/csv; charset=utf-8"))
+        assertEquals("application/octet-stream", HandOver.safeMime("text/html\r\nSet-Cookie: x=1"))
+        assertEquals("application/octet-stream", HandOver.safeMime(null))
+        assertNull(DataUrl.parse("https://example.com/"))
+    }
+
+    @Test fun base64DecoderRejectsGarbageAndCountsBytes() {
+        val out = java.io.ByteArrayOutputStream()
+        val d = B64Decoder(out)
+        d.feed("aGVs bG8=")
+        d.finish()
+        assertEquals(5L, d.count)
+        assertEquals("hello", out.toString("UTF-8"))
+        assertTrue(runCatching { B64Decoder(java.io.ByteArrayOutputStream()).feed("a!b") }.isFailure)
+        assertTrue(runCatching { B64Decoder(java.io.ByteArrayOutputStream()).also { it.feed("a"); it.finish() } }.isFailure)
+    }
+
+    @Test fun pageFileNameFollowsTheLinkThenTheHeader() {
+        assertEquals("report.csv", PageFileName.pick("report.csv", null, "text/csv"))
+        assertEquals("report.csv", PageFileName.pick("report", null, "text/csv"))
+        assertEquals("a.txt", PageFileName.pick("../../a.txt", null, null))
+        assertEquals("x.pdf", PageFileName.pick(null, "attachment; filename=\"x.pdf\"", null))
+        assertEquals("naïve.txt", PageFileName.pick(null, "attachment; filename*=UTF-8''na%C3%AFve.txt", "text/plain"))
+        assertEquals("download.json", PageFileName.pick("", null, "application/json"))
+        assertEquals("download", PageFileName.pick(null, null, null))
     }
 }

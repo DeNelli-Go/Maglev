@@ -50,6 +50,28 @@ export interface ProxyConfig {
   remoteDns: boolean; // RFC 1928 address type 0x03 domain name resolution
 }
 
+/** Any whole number of MB from here to the top is a valid Boost mobile data limit (decimal: 1000 MB = 1 GB); 0 is "No limit". */
+export const BOOST_LIMIT_MIN_MB = 50;
+export const BOOST_LIMIT_MAX_MB = 1_000_000;
+/** A valid saved limit: 0 (No limit) or a whole number of MB from 50 to 1,000,000 (1 TB). */
+export function isValidBoostLimitMb(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && (v === 0 || (v >= BOOST_LIMIT_MIN_MB && v <= BOOST_LIMIT_MAX_MB));
+}
+export type BoostPeriod = 'day' | 'month';
+
+/** Boost: use Wi-Fi and mobile data together for link downloads. Off by default. `limitMb` 0 means no limit. */
+export interface BoostSettings {
+  enabled: boolean;
+  limitMb: number;
+  period: BoostPeriod;
+  /** Day of the month the count restarts, 1-31. A day past the month's end means its last day. */
+  monthStartDay: number;
+  /** Boost pauses while the phone is not charging. */
+  chargingOnly: boolean;
+}
+
+export const DEFAULT_BOOST: BoostSettings = { enabled: false, limitMb: 1000, period: 'day', monthStartDay: 1, chargingOnly: false };
+
 export interface NetworkSettings {
   wifiOnly: boolean;
   /** Pause while the active network is not a VPN. */
@@ -72,6 +94,7 @@ export interface NetworkSettings {
   ipFilterEnabled: boolean;
   ipFilterRulesCount: number;
   ipFilterPath?: string;
+  boost: BoostSettings;
 }
 
 export interface BandwidthSettings {
@@ -182,6 +205,16 @@ export interface DownloadFolder {
   mode: DownloadFolderMode;
 }
 
+/** Downloads in notifications: one calm summary (default) or one notification per download, up to 5. */
+export type DownloadNoticeMode = 'summary' | 'each';
+
+/** Settings › Notifications. Kotlin reads both (through `setGovernance`); the app reads `downloads` to hide the follow switch. */
+export interface NotificationSettings {
+  downloads: DownloadNoticeMode;
+  /** One summary only: downloads over 1 GB get their own notification. */
+  bigOwn: boolean;
+}
+
 /** Bump when the persisted shape changes; the store migrates older payloads with defaults. */
 export const SETTINGS_SCHEMA_VERSION = 4;
 
@@ -198,6 +231,7 @@ export interface MaglevSettings {
   /** UI only. */
   subtitles: SubtitleSettings;
   debrid: DebridSettings;
+  notifications: NotificationSettings;
 }
 
 export const SPEED_PRESET_MAP: Record<SpeedPreset, number> = {
@@ -275,6 +309,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     ipFilterEnabled: false,
     ipFilterRulesCount: 0,
     ipFilterPath: '',
+    boost: { ...DEFAULT_BOOST },
   },
   power: {
     downloadOnlyWhileCharging: false,
@@ -298,6 +333,10 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     notCached: 'ask',
     removeDone: true,
   },
+  notifications: {
+    downloads: 'summary',
+    bigOwn: false,
+  },
 };
 
 /** Settings that only Kotlin reads. They ride in the `setGovernance` payload and are saved in SharedPreferences. */
@@ -306,4 +345,6 @@ export interface KotlinOnlySettings {
   autoRetry: AutoRetryMode;
   autoRetryDelayMin: AutoRetryDelayMin;
   autoRetryAlways: boolean;
+  downloadNotices: DownloadNoticeMode;
+  bigDownloadOwnNotice: boolean;
 }

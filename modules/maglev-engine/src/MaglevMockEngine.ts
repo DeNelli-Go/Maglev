@@ -1,5 +1,7 @@
 import type {
   ActiveBlock,
+  ExistingAnswer,
+  TakeOverStart,
   SubtitleHashResult,
   SubtitleSaveResult,
   SubtitleZipEntry,
@@ -23,6 +25,8 @@ import type {
   FreeSpace,
   NetworkChangeEvent,
   NetworkState,
+  BoostState,
+  BoostStatus,
   GovernanceConfig,
   HealthTag,
   MaglevEngineApi,
@@ -62,6 +66,9 @@ import type {
   UpdateResultEvent,
   UrlProbe,
   VideoQueueRequest,
+  LinkQueueRequest,
+  LinkQueueCounts,
+  VideoQueueEntry,
   SignInMode,
   SignInUse,
   SignInStatus,
@@ -70,7 +77,7 @@ import type {
   VideoQueue,
   VideoJob,
 } from './MaglevEngine.types.ts';
-import { HEALTH_TAGS, subtitleError } from './MaglevEngine.types.ts';
+import { HEALTH_TAGS, LINK_QUEUE_MAX_ENTRIES, subtitleError } from './MaglevEngine.types.ts';
 import { blocksChanged } from './blocksDiff.ts';
 import {
   AUTO_RETRY_DELAYS,
@@ -330,6 +337,16 @@ function mockUnzipSubtitles(base64: string): SubtitleZipEntry[] {
   return out;
 }
 
+function countResults(entries: VideoQueueEntry[]): LinkQueueCounts {
+  const c: LinkQueueCounts = { added: 0, duplicate: 0, failed: 0, timeout: 0, noSpace: 0, stopped: 0, listStopped: 0, removed: 0, waiting: 0 };
+  for (const e of entries) {
+    if (e.result === 'reading' || e.result === 'adding' || e.result === 'waiting') c.waiting++;
+    else if (e.result === 'no_space') c.noSpace++;
+    else c[e.result]++;
+  }
+  return c;
+}
+
 export class MaglevMockEngine implements MaglevEngineApi {
   private meta: Map<string, TorrentMeta> = new Map();
   private snapshotListeners: Set<(e: TelemetryEvent) => void> = new Set();
@@ -351,6 +368,8 @@ export class MaglevMockEngine implements MaglevEngineApi {
   private defaultStoragePath = '/storage/emulated/0/Android/data/com.maglev/files/Download';
 
   /** URL downloads. They follow the same governance as torrents. */
+  private batches = new Map<string, { queue: VideoQueue; entries: VideoQueueEntry[]; added: { kind: 'torrent' | 'download'; id: string }[] }>();
+  private batchSeq = 0;
   private downloads: MockDownloads = new MockDownloads({
     blockedReason: () => {
       if (this.socketsClamped) return 'wifi_only';
@@ -364,7 +383,14 @@ export class MaglevMockEngine implements MaglevEngineApi {
     folder: () => this.getDefaultStoragePath(),
     changed: () => this.broadcast(),
     metered: () => this.settings.network.networkType === 'CELLULAR',
+    boosting: () => this.boostState() === 'boosting',
+    boostBytes: (n) => {
+      this.boostUsed += n;
+    },
   });
+  /** Boost simulation: bytes used this period, and whether the user tapped Stop for the downloads running now. */
+  private boostUsed = 0;
+  private boostStopped = false;
 
   /** Debrid services: pretend accounts and jobs whose files arrive as link downloads. */
   private debrid: MockDebrid = new MockDebrid(
@@ -823,6 +849,8 @@ export class MaglevMockEngine implements MaglevEngineApi {
       downBps: t.downloadSpeedBytes,
       upBps: t.uploadSpeedBytes,
       peersLive: t.peersConnected,
+      // Boost pulls a share of the peers over mobile data while it is on and a torrent is downloading.
+      peersMobile: t.state === 'DOWNLOADING' && t.downloadSpeedBytes > 0 && this.boostState() === 'boosting' ? Math.min(2, t.peersConnected) : 0,
       peersSeen: t.peersTotal,
       webSeeds: 0,
       etaSecs: t.state === 'DOWNLOADING' && t.downloadSpeedBytes > 0 ? t.etaSeconds : -1,
@@ -924,6 +952,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
     this.timer = null;
     this.initialized = false;
     return ok();
+  }
+
+  public async stopMaglev(): Promise<EngineResult> {
+    return this.shutdown();
   }
 
   /** Dev only: magnet resolves that are still pending, so activity and cancel can be simulated. */
@@ -1068,8 +1100,82 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public videoQueueStart(_queue: VideoQueueRequest): Promise<EngineResult<{ id: string }>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
-  public videoQueueStop(_id: string): Promise<EngineResult<{}>> {
+  public videoQueueStop(id: string): Promise<EngineResult<{}>> {
+    const b = this.batches.get(id);
+    if (b && b.queue.state === 'running') b.queue.state = 'stopped';
     return Promise.resolve({ ok: true });
+  }
+
+  /** Dev and web only. A batch is worked through at once; video pages can't be read here, so they fail. */
+  public async linkQueueStart(req: LinkQueueRequest): Promise<EngineResult<{ id: string }>> {
+    if (req.entries.length === 0 || req.entries.length > LINK_QUEUE_MAX_ENTRIES) return { ok: false, code: 'INVALID_ARGUMENT', debugMessage: `A batch holds 1 to ${LINK_QUEUE_MAX_ENTRIES} links.` };
+    const id = `lq_${(++this.batchSeq).toString(16).padStart(6, '0')}`;
+    const entries: VideoQueueEntry[] = req.entries.map((e, i) => ({ id: `e${i}`, title: e.title ?? e.url, url: e.url, kind: e.kind, result: 'waiting' }));
+    const added: { kind: 'torrent' | 'download'; id: string }[] = [];
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (e.kind === 'video') {
+        e.result = 'failed';
+        e.code = 'VIDEO_SITES_UNAVAILABLE';
+        continue;
+      }
+      const res =
+        e.kind === 'torrent'
+          ? await this.addTorrent(e.url, { paused: req.paused, ...(req.folder ? { outputFolder: req.folder } : {}) })
+          : await this.addDownload(e.url, { paused: req.paused, origin: `${id}:${e.id}`, ...(req.folder ? { folder: req.folder } : {}) });
+      if (res.ok) {
+        e.result = 'added';
+        added.push({ kind: e.kind === 'torrent' ? 'torrent' : 'download', id: res.id });
+      } else {
+        e.result = res.code === 'DUPLICATE' ? 'duplicate' : 'failed';
+        if (e.result === 'duplicate') e.preexisting = true;
+        else e.code = res.code;
+      }
+    }
+    const queue: VideoQueue = {
+      id,
+      title: req.title,
+      pageUrl: '',
+      state: 'done',
+      batch: true,
+      createdAt: Date.now(),
+      total: entries.length,
+      done: entries.length,
+      entries: [],
+      counts: countResults(entries),
+      stoppedSites: {},
+    };
+    this.batches.set(id, { queue, entries, added });
+    return { ok: true, id };
+  }
+  public async linkQueueUndo(id: string): Promise<EngineResult<{}>> {
+    const b = this.batches.get(id);
+    if (!b) return { ok: false, code: 'NOT_FOUND', debugMessage: 'No such batch.' };
+    if (b.queue.state === 'undone' || b.queue.state === 'undoing') return { ok: true };
+    for (const a of b.added) {
+      if (a.kind === 'torrent') this.deleteTorrent(a.id, true);
+      else await this.downloads.remove(a.id, true);
+    }
+    for (const e of b.entries) {
+      if (e.result === 'added') e.result = 'removed';
+      else if (e.result === 'waiting') e.result = 'stopped';
+    }
+    b.added = [];
+    b.queue.state = 'undone';
+    b.queue.counts = countResults(b.entries);
+    return { ok: true };
+  }
+  public linkQueueGet(id: string): Promise<EngineResult<{ queue: VideoQueue }>> {
+    const b = this.batches.get(id);
+    if (!b) return Promise.resolve({ ok: false, code: 'NOT_FOUND', debugMessage: 'No such batch.' });
+    return Promise.resolve({ ok: true, queue: { ...b.queue, entries: b.entries.map((e) => ({ ...e })) } });
+  }
+  /** Dev and web only. Nothing shares text into the simulator. */
+  public linkShareTake(_id: string): Promise<EngineResult<{ text: string }>> {
+    return Promise.resolve({ ok: false, code: 'NOT_FOUND', debugMessage: 'No shared text.' });
+  }
+  public videoQueueStartAll(_id: string): Promise<EngineResult<{ started: number }>> {
+    return Promise.resolve({ ok: true, started: 0 });
   }
   public signInStatus(_siteOrUrl: string): Promise<EngineResult<SignInStatus>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
@@ -1111,9 +1217,15 @@ export class MaglevMockEngine implements MaglevEngineApi {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
   public videoWorkList(): Promise<EngineResult<{ queues: VideoQueue[]; jobs: VideoJob[] }>> {
-    return Promise.resolve({ ok: true, queues: [], jobs: [] });
+    return Promise.resolve({ ok: true, queues: [...this.batches.values()].map((b) => ({ ...b.queue })), jobs: [] });
   }
-  public videoWorkDismiss(_id: string): Promise<EngineResult<{}>> {
+  public videoWorkDismiss(id: string): Promise<EngineResult<{}>> {
+    const b = this.batches.get(id);
+    if (b?.queue.state === 'undoing') return Promise.resolve({ ok: false, code: 'INVALID_STATE', debugMessage: 'Still removing.' });
+    this.batches.delete(id);
+    return Promise.resolve({ ok: true });
+  }
+  public videoWorkCancel(_id: string): Promise<EngineResult<{}>> {
     return Promise.resolve({ ok: true });
   }
   public videoSitesVersion(): Promise<string | null> {
@@ -1133,6 +1245,20 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
   public async resumeDownload(id: string): Promise<EngineResult> {
     return this.downloads.resume(id);
+  }
+  public async takeOverFiles(id: string, _treeUri: string | null): Promise<EngineResult<TakeOverStart>> {
+    // The mock has no other app's files: there is nothing to take over.
+    return this.torrents.has(id) ? fail('INVALID_STATE', 'Nothing here is waiting for a choice.') : fail('NOT_FOUND', 'Torrent not found.');
+  }
+  public async takeOverDownload(_id: string, _folder: string, _treeUri: string | null): Promise<EngineResult<TakeOverStart>> {
+    return fail('INVALID_STATE', "This download isn't waiting on a file");
+  }
+  public async cancelTakeOver(_id: string): Promise<EngineResult> {
+    return fail('INVALID_STATE', 'Nothing here is being checked.');
+  }
+  public async resolveExistingDownload(_id: string, _action: ExistingAnswer): Promise<EngineResult> {
+    // The mock never finds a file already in a folder.
+    return { ok: true };
   }
   public async resumeDownloadAnyway(id: string): Promise<EngineResult> {
     return this.downloads.resumeAnyway(id);
@@ -1160,6 +1286,47 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
   public async getNetworkState(): Promise<EngineResult<NetworkState>> {
     return { ok: true, metered: false, connected: true };
+  }
+
+  /** Same precedence as Kotlin's BoostController, from the mock's own settings. */
+  private boostState(): BoostState {
+    const net = this.settings.network;
+    const b = net.boost;
+    if (!b.enabled) return 'off';
+    if (net.wifiOnly) return 'wifiOnly';
+    if (net.vpnOnly) return 'vpnOnly';
+    if (net.proxy.enabled) return 'proxy';
+    if (b.chargingOnly && !this.settings.power.isCharging) return 'charging';
+    if (b.limitMb > 0 && this.boostUsed >= b.limitMb * 1_000_000) return 'limit';
+    const torrentRunning = [...this.torrents.values()].some((t) => t.state === 'DOWNLOADING');
+    if (!this.downloads.anyRunning() && !torrentRunning) {
+      this.boostStopped = false; // Stop lasts only until the downloads running now are done
+      return 'idle';
+    }
+    return this.boostStopped ? 'stopped' : 'boosting';
+  }
+  public async getBoostStatus(): Promise<BoostStatus> {
+    const state = this.boostState();
+    const b = this.settings.network.boost;
+    const boosting = state === 'boosting';
+    const running = this.downloads.snapshots().filter((d) => d.state === 'downloading');
+    return {
+      state,
+      downloading: running.length > 0 && this.settings.network.networkType === 'WIFI',
+      mobileBps: boosting ? Math.floor(running.reduce((n, d) => n + d.downBps, 0) * 0.3) : 0,
+      usedBytes: this.boostUsed,
+      limitBytes: b.limitMb * 1_000_000,
+      period: b.period,
+      mobileConnections: boosting ? running.reduce((n, d) => n + (d.segmentsMobile ?? 0), 0) : 0,
+    };
+  }
+  public async boostStop(): Promise<EngineResult> {
+    this.boostStopped = true;
+    return ok();
+  }
+  public async resetBoostCount(): Promise<EngineResult> {
+    this.boostUsed = 0;
+    return ok();
   }
   public refreshDownloadUrl(id: string, url: string, options: DownloadOptions = {}): Promise<EngineResult> {
     return this.downloads.refreshUrl(id, url, options);
@@ -1445,6 +1612,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
       for (const [i, v] of [...states]) if (v === 'missing') states.delete(i);
     } else if (action === 'recheck') {
       for (const [i, v] of [...states]) if (v === 'changed') states.delete(i);
+    } else if (action === 'skip_mismatch' || action === 'replace_mismatch') {
+      // The mock never holds a torrent for files that match nothing; the answer just clears the tag.
+      if (m.health !== 'files_mismatch') return fail('INVALID_STATE', 'Nothing here is waiting for a choice.');
     } else {
       return fail('INVALID_ARGUMENT', "That isn't something Maglev can do with these files");
     }
@@ -1530,6 +1700,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
       : fail('NOT_FOUND', "The saved file isn't there any more. Save it again.");
   }
 
+  public async shareViewPng(_viewTag: number, _widthPx: number, fileName: string): Promise<EngineResult> {
+    return /^maglev-\d{4}-ticket\.png$/.test(fileName) ? ok() : fail('NOT_FOUND', "The ticket couldn't be drawn.");
+  }
+
   public async getFreeSpace(): Promise<EngineResult<FreeSpace>> {
     return {
       ok: true,
@@ -1543,7 +1717,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
 
   public async openLiveUpdateSettings(): Promise<void> {}
 
-  public async openNotificationSettings(_channel?: 'completed'): Promise<void> {}
+  public async openNotificationSettings(_channel?: 'completed' | 'problems'): Promise<void> {}
 
   public async setGlobalLimits(down: number, up: number): Promise<EngineResult> {
     const bw = this.settings.bandwidth;
@@ -1858,6 +2032,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     if (k.autoRetry === 'off' || k.autoRetry === 'after') this.settings.bandwidth.autoRetry = k.autoRetry;
     if (k.autoRetryDelayMin !== undefined && AUTO_RETRY_DELAYS.includes(k.autoRetryDelayMin)) this.settings.bandwidth.autoRetryDelayMin = k.autoRetryDelayMin;
     if (typeof k.autoRetryAlways === 'boolean') this.settings.bandwidth.autoRetryAlways = k.autoRetryAlways;
+    if (k.boost) this.settings.network.boost = { enabled: k.boost.enabled, limitMb: k.boost.limitMb, period: k.boost.period, monthStartDay: k.boost.monthStartDay, chargingOnly: k.boost.chargingOnly };
     this.recalculateGovernance();
     this.broadcast();
     return ok();
@@ -1893,6 +2068,17 @@ export class MaglevMockEngine implements MaglevEngineApi {
   /** Same rules as Kotlin's evaluateGovernance, from the mock's own settings. */
   public async getActiveBlocks(): Promise<ActiveBlock[]> {
     return this.activeBlocks.map((b) => ({ ...b }));
+  }
+
+  private followed = new Set<string>();
+
+  public async setFollowed(key: string, on: boolean): Promise<void> {
+    if (on) this.followed.add(key);
+    else this.followed.delete(key);
+  }
+
+  public async getFollowed(): Promise<string[]> {
+    return [...this.followed];
   }
 
   public addBlocksListener(listener: (blocks: ActiveBlock[]) => void): () => void {

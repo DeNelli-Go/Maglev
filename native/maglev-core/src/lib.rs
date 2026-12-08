@@ -5,9 +5,14 @@
 //!
 //! Pure, JVM-free and session-free modules (unit tested on any host):
 //! `activity`, `config`, `debrid` (the clients and parsers; only `http::send` touches the network), `error`, `file_health`, `filters` (all but its JNI exports), `http_dl` (all but its driver), `mp3`, `ogg_opus`, `sort`, `source`, `scheduler`, `meta`, `priority`, `readiness`, `relocate`, `storage_guard`, `torrent_limits`, `trackers`, `simd`, and the parsing half of `streaming`.
+// The downloads list builds one large `json!` object (one entry per field).
+#![recursion_limit = "256"]
+
 
 pub mod activity;
 pub mod android_log;
+pub mod boost;
+pub mod boost_torrent;
 pub mod config;
 pub mod debrid;
 pub mod engine;
@@ -28,6 +33,7 @@ pub mod sort;
 pub mod source;
 pub mod storage_guard;
 pub mod streaming;
+pub mod takeover;
 pub mod timing;
 pub mod torrent_limits;
 pub mod trackers;

@@ -41,6 +41,8 @@ pub enum ProbeVerdict {
     /// Any other failing status.
     Status(u16),
     Html,
+    /// An HLS or DASH playlist: a video to save as a stream, not a text file.
+    Stream,
 }
 
 /// A strong ETag wins; a weak one (`W/"..."`) is not a byte-exact validator, so Last-Modified is used instead.
@@ -106,14 +108,26 @@ fn is_html(content_type: Option<&str>) -> bool {
         .unwrap_or(false)
 }
 
+/// An HLS or DASH playlist, by its type or by the end of the link's path.
+fn is_playlist(content_type: Option<&str>, url: &str) -> bool {
+    let ct = content_type.map(|c| c.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).unwrap_or_default();
+    if matches!(ct.as_str(), "application/vnd.apple.mpegurl" | "application/x-mpegurl" | "audio/mpegurl" | "audio/x-mpegurl" | "application/dash+xml") {
+        return true;
+    }
+    let path = url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase();
+    path.ends_with(".m3u8") || path.ends_with(".mpd")
+}
+
 /// Reads the answer to the `Range: bytes=0-0` probe.
 pub fn classify_probe(status: u16, h: &Headers, url: &str) -> ProbeVerdict {
     match status {
         200 | 206 => {
             // A web page is never the file, whatever the URL looks like (an HTML file download is rare).
-            let _ = url;
             if is_html(h.content_type.as_deref()) {
                 return ProbeVerdict::Html;
+            }
+            if is_playlist(h.content_type.as_deref(), url) {
+                return ProbeVerdict::Stream;
             }
             let validator = pick_validator(h.etag.as_deref(), h.last_modified.as_deref());
             if status == 206 {
@@ -327,6 +341,26 @@ pub fn is_lan_host(host: &str) -> bool {
     }
 }
 
+/// A host a server nobody typed may not be: a literal address `is_non_public_ip` refuses, or a name that looks like a
+/// device at home. `host` may be a bracketed IPv6 literal.
+pub fn is_non_public_host(host: &str) -> bool {
+    let h = host.trim().trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
+    match h.parse::<IpAddr>() {
+        Ok(ip) => is_non_public_ip(ip),
+        // `127.1`, `0x7f.1` and `2130706433` are not addresses to Rust but the URL parser turns them into one, and an
+        // address never goes through the name resolver. A name whose last part is a number is never a real server.
+        Err(_) => looks_like_lan_name(h) || h.rsplit('.').next().is_some_and(is_numeric_label),
+    }
+}
+
+fn is_numeric_label(label: &str) -> bool {
+    let l = label.to_ascii_lowercase();
+    match l.strip_prefix("0x") {
+        Some(hex) => hex.is_empty() || hex.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit()),
+    }
+}
+
 /// Which local addresses a download's connections may use. Chosen from the download's own typed
 /// host, never from a list shared between downloads.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -400,13 +434,35 @@ pub fn backoff_delay(attempt: u32, retry_after: Option<Duration>, jitter: f64) -
     }
 }
 
-/// How long to wait so that `bytes` transferred since `elapsed` stay at or under `limit_bps`. Zero limit = no wait.
-pub fn pace_delay(bytes: u64, elapsed: Duration, limit_bps: u64) -> Duration {
-    if limit_bps == 0 {
-        return Duration::ZERO;
+/// How much idle time a download may bank, so a pause in the body does not turn into a catch-up burst.
+const PACE_BURST: Duration = Duration::from_millis(250);
+
+/// The per-download speed limit: a schedule of when each byte may have arrived. Every chunk (from any part, on any
+/// network) books the time its bytes take at the limit and sleeps until that slot ends, so parts queue behind each
+/// other instead of all waking together. The schedule starts over when the limit changes: bytes sent before the
+/// limit was set are not a debt to pay off, which used to freeze the transfer and then release it in bursts.
+#[derive(Default)]
+pub struct Pacer {
+    next: Option<Instant>,
+    limit_bps: u64,
+}
+
+impl Pacer {
+    /// Books `bytes` at `limit_bps` and returns how long the caller sleeps. Zero limit = no wait.
+    pub fn reserve(&mut self, now: Instant, bytes: u64, limit_bps: u64) -> Duration {
+        if limit_bps != self.limit_bps {
+            self.limit_bps = limit_bps;
+            self.next = None;
+        }
+        if limit_bps == 0 {
+            return Duration::ZERO;
+        }
+        let floor = now.checked_sub(PACE_BURST).unwrap_or(now);
+        let start = self.next.map_or(floor, |n| n.max(floor));
+        let done = start + Duration::from_secs_f64(bytes as f64 / limit_bps as f64);
+        self.next = Some(done);
+        done.saturating_duration_since(now)
     }
-    let needed = Duration::from_secs_f64(bytes as f64 / limit_bps as f64);
-    needed.saturating_sub(elapsed)
 }
 
 // ---- slots ----
@@ -613,6 +669,51 @@ pub fn is_local_ip(ip: IpAddr) -> bool {
             v6_is_local(a)
         }
     }
+}
+
+/// Everything `is_local_ip` refuses plus the reserved and documentation ranges that no public server answers
+/// from: 192.0.0.0/24, 192.0.2.0/24, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24 and 240.0.0.0/4, and for IPv6
+/// the documentation range, the discard prefix, the local-use NAT64 prefix, and 6to4 or NAT64 forms that carry one
+/// of those IPv4 addresses. Used where a server is picked from a name nobody typed (web seeds, `xs` links, the
+/// mobile-data relay), so a hostile answer can't steer a connection onto the phone or the home network.
+/// Not used for downloads the user typed: a VPN that hands out 198.18.x.x answers would break those.
+pub fn is_non_public_ip(ip: IpAddr) -> bool {
+    if is_local_ip(ip) {
+        return true;
+    }
+    match ip {
+        IpAddr::V4(a) => v4_is_reserved(a),
+        IpAddr::V6(a) => {
+            if let Some(v4) = a.to_ipv4_mapped() {
+                return v4_is_reserved(v4);
+            }
+            let s = a.segments();
+            // NAT64 well-known prefix: the IPv4 address in the last 32 bits is judged as an IPv4 address.
+            if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6].iter().all(|x| *x == 0) {
+                let v4 = Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
+                return is_non_public_ip(IpAddr::V4(v4));
+            }
+            // 6to4 (2002::/16) carries an IPv4 address in bits 16 to 47.
+            if s[0] == 0x2002 {
+                let v4 = Ipv4Addr::new((s[1] >> 8) as u8, s[1] as u8, (s[2] >> 8) as u8, s[2] as u8);
+                if is_non_public_ip(IpAddr::V4(v4)) {
+                    return true;
+                }
+            }
+            (s[0] == 0x2001 && s[1] == 0x0db8)
+                || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0)
+                || (s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 1)
+        }
+    }
+}
+
+fn v4_is_reserved(a: Ipv4Addr) -> bool {
+    let o = a.octets();
+    o[0] >= 240
+        || (o[0] == 192 && o[1] == 0 && (o[2] == 0 || o[2] == 2))
+        || (o[0] == 198 && (o[1] & 0xfe) == 18)
+        || (o[0] == 198 && o[1] == 51 && o[2] == 100)
+        || (o[0] == 203 && o[1] == 0 && o[2] == 113)
 }
 
 /// A name the user could type for a device at home: `localhost`, `*.local`, `*.localhost`, `*.lan`,
@@ -844,6 +945,18 @@ mod tests {
             ProbeVerdict::Ok(i) => assert!(!i.resumable),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn probe_playlist_is_a_stream() {
+        for ct in ["application/vnd.apple.mpegurl", "application/x-mpegURL; charset=utf-8", "audio/mpegurl", "application/dash+xml"] {
+            let hd = Headers { content_type: Some(ct.into()), ..h() };
+            assert_eq!(classify_probe(200, &hd, "https://x.test/a"), ProbeVerdict::Stream, "{ct}");
+        }
+        let plain = Headers { content_type: Some("text/plain".into()), ..h() };
+        assert_eq!(classify_probe(206, &plain, "https://x.test/hls/master.m3u8?t=1"), ProbeVerdict::Stream);
+        assert_eq!(classify_probe(200, &plain, "https://x.test/v/manifest.mpd"), ProbeVerdict::Stream);
+        assert!(matches!(classify_probe(200, &plain, "https://x.test/notes.txt"), ProbeVerdict::Ok(_)));
     }
 
     #[test]
@@ -1105,10 +1218,28 @@ mod tests {
     }
 
     #[test]
-    fn pacing_waits_only_when_ahead_of_the_limit() {
-        assert_eq!(pace_delay(1000, Duration::from_secs(5), 0), Duration::ZERO);
-        assert_eq!(pace_delay(1000, Duration::from_millis(500), 1000), Duration::from_millis(500));
-        assert_eq!(pace_delay(1000, Duration::from_secs(2), 1000), Duration::ZERO);
+    fn pacing_queues_chunks_behind_each_other_at_the_limit() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        assert_eq!(p.reserve(t0, 1000, 0), Duration::ZERO);
+        // Four parts book 1000 bytes each at the same instant: they leave one second apart, not together.
+        let waits: Vec<_> = (0..4).map(|_| p.reserve(t0, 1000, 1000)).collect();
+        assert_eq!(waits[0], Duration::from_millis(750));
+        for w in waits.windows(2) {
+            assert_eq!(w[1] - w[0], Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    fn pacing_does_not_bank_idle_time_or_pay_old_debt_after_a_limit_change() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        // A long quiet spell banks at most the burst allowance.
+        let later = t0 + Duration::from_secs(60);
+        assert_eq!(p.reserve(later, 1000, 1000), Duration::from_millis(750));
+        // A big backlog at one limit is forgotten when the limit changes.
+        p.reserve(later, 100_000, 1000);
+        assert_eq!(p.reserve(later, 1000, 2000), Duration::from_millis(250));
     }
 
     // ---- slots ----
@@ -1198,6 +1329,26 @@ mod tests {
             "::ffff:10.0.0.1", "::ffff:127.0.0.1", "64:ff9b::a00:1", "64:ff9b::7f00:1",
         ] {
             assert!(is_local_ip(ip(a)), "{a}");
+        }
+    }
+
+    #[test]
+    fn reserved_ranges_are_not_public_for_servers_nobody_typed() {
+        for a in [
+            "192.0.0.8", "192.0.2.1", "198.18.0.1", "198.19.255.255", "198.51.100.7", "203.0.113.9", "240.0.0.1",
+            "10.0.0.1", "::ffff:192.0.2.1", "::ffff:198.18.0.1", "2001:db8::1", "100::1", "64:ff9b:1::1",
+            "64:ff9b::c000:201", "2002:c000:201::1", "2002:7f00:1::1", "fd00::1", "fe80::1",
+        ] {
+            assert!(is_non_public_ip(ip(a)), "{a}");
+        }
+        for a in ["8.8.8.8", "198.20.0.1", "198.51.101.1", "192.0.3.1", "2606:4700::1111", "2002:808:808::1", "::ffff:8.8.8.8"] {
+            assert!(!is_non_public_ip(ip(a)), "{a}");
+        }
+        for h in ["127.1", "0x7f.0.0.1", "2130706433", "0177.0.0.1", "10.0.0.0x1", "[::1]", "192.168.1.1"] {
+            assert!(is_non_public_host(h), "{h}");
+        }
+        for h in ["example.org", "8.8.8.8", "mirror.example.org.", "a1.example.org"] {
+            assert!(!is_non_public_host(h), "{h}");
         }
     }
 

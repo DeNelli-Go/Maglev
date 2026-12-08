@@ -30,7 +30,26 @@ object VideoNotices {
     /** One notification per queue or job, so its progress, then its result, replace each other in place. */
     fun idFor(workId: String): Int = 8000 + (workId.hashCode() and 0x3FFF)
 
-    private fun ensureChannel(c: Context) {
+    /**
+     * True when a job's failure would reach the user: Maglev's notifications are on (POST_NOTIFICATIONS granted on
+     * Android 13 and later, and not turned off) and the Problems channel isn't blocked. A share with Download right away
+     * on checks this first; without it, a failure after the bar would only be a line in Transfers, so the card opens.
+     */
+    fun canPost(c: Context): Boolean = try {
+        if (!NotificationManagerCompat.from(c).areNotificationsEnabled()) {
+            false
+        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            true
+        } else {
+            ensureChannel(c)
+            val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            (nm.getNotificationChannel(CH_PROBLEMS)?.importance ?: NotificationManager.IMPORTANCE_NONE) != NotificationManager.IMPORTANCE_NONE
+        }
+    } catch (t: Throwable) {
+        false
+    }
+
+    fun ensureChannel(c: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (nm.getNotificationChannel(CH_PROBLEMS) != null) return
@@ -86,12 +105,14 @@ object VideoNotices {
     fun queueEnded(c: Context, q: JSONObject) {
         val id = q.optString("id")
         val counts = QueueText.counts(q)
+        // An Undo ends with the app's own notice; nothing is posted for it.
+        if (q.optString("state") == "undone") return
         val problem = counts.added < counts.total
         post(
             c, idFor(id),
             NotificationCompat.Builder(c, if (problem) CH_PROBLEMS else CH_COMPLETED)
                 .setSmallIcon(if (problem) android.R.drawable.stat_sys_warning else R.drawable.ic_tile_maglev)
-                .setContentTitle(QueueText.result(q.optString("state"), counts))
+                .setContentTitle(QueueText.result(q.optString("state"), counts, q.optBoolean("batch")))
                 .setAutoCancel(true)
                 .setCategory(if (problem) NotificationCompat.CATEGORY_ERROR else NotificationCompat.CATEGORY_STATUS)
                 .setContentIntent(open(c, queueRoute(id), idFor(id)))
@@ -168,9 +189,15 @@ object QueueText {
     }
 
     /** "Already in Maglev" counts as added: the video is there. */
-    fun result(state: String, n: Counts): String = when (state) {
-        "full" -> "Storage full. Added ${n.added} of ${n.total}."
-        "stopped" -> "Stopped. Added ${n.added} of ${n.total}."
+    fun result(state: String, n: Counts, batch: Boolean = false): String = when {
+        state == "full" -> "Storage full. Added ${n.added} of ${n.total}."
+        state == "stopped" -> "Stopped. Added ${n.added} of ${n.total}."
+        batch -> if (n.notAdded == 0) {
+            if (n.total == 1) "Added 1 link." else "Added all ${n.total} links."
+        } else {
+            val couldnt = if (n.notAdded == 1) "1 couldn't be added." else "${n.notAdded} couldn't be added."
+            "Added ${n.added} of ${n.total}. $couldnt"
+        }
         else -> if (n.notAdded == 0) {
             if (n.total == 1) "Added 1 video." else "Added all ${n.total} videos."
         } else {

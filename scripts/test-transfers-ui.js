@@ -35,6 +35,11 @@ async function main() {
   const { isAddableLink } = await import('../utils/addableLink.ts');
   const { selectionKey, parseSelectionKey, splitSelection } = await import('../utils/bulkSummary.ts');
 
+  // Taking over another app's files reads as a check, and the card's button is Cancel; a plain check has no button.
+  const takeAct = model.torrentCardAction({ state: 'CHECKING', pausedBy: null, takingOver: true });
+  check('taking over another app\'s files: the card offers Cancel', takeAct?.kind === 'cancelCheck' && takeAct.label === 'Cancel' && takeAct.icon === 'close', JSON.stringify(takeAct));
+  check('a plain check has no card button', model.torrentCardAction({ state: 'CHECKING', pausedBy: null }) === null);
+
   console.log('torrent status');
   // Rule: left = one phrase then the percent last, never an amount; right = one value
   // (speed if data flows, else the amount, else the size, else a dash).
@@ -66,7 +71,14 @@ async function main() {
   s = model.torrentStatus(torrent({ state: 'ERROR', error: { code: 'DISK_FULL', message: 'engine text that must not show' } }), '—');
   check('error: words from the code, percent, amount, danger', left(s) === 'Storage full · 34%' && s.value === '412 MB of 1.2 GB' && s.tone === 'danger', JSON.stringify(s));
   s = model.torrentStatus(torrent({ state: 'CHECKING', progressPercent: 40 }), '—');
-  check('checking files: no ellipsis, percent, size', left(s) === 'Checking files · 40%' && s.value === '1.2 GB', JSON.stringify(s));
+  check('checking: no ellipsis, percent, amount read so far', left(s) === 'Checking · 40%' && s.value === '412 MB of 1.2 GB', JSON.stringify(s));
+  // Files that were already there: "5 ready · 7 to go" for the first minute of downloading, then the usual lead.
+  const readyRow = { state: 'DOWNLOADING', downloadSpeedBytes: 8_000_000, etaSeconds: 120, progressPercent: 23, readyFiles: { ready: 5, of: 12 }, activeSecs: 20 };
+  s = model.torrentStatus(torrent(readyRow), '2m');
+  check('5 ready · 7 to go leads the first minute', left(s).startsWith('5 ready · 7 to go'), JSON.stringify(s));
+  s = model.torrentStatus(torrent({ ...readyRow, activeSecs: 61 }), '2m');
+  check('after a minute the usual lead is back', left(s).startsWith('2m left'), JSON.stringify(s));
+  check('no ready phrase when none were ready or all are', model.readyLead({ readyFiles: { ready: 0, of: 12 }, activeSecs: 1 }) === null && model.readyLead({ readyFiles: { ready: 12, of: 12 }, activeSecs: 1 }) === null && model.readyLead({ readyFiles: null }) === null);
   s = model.torrentStatus(torrent({ state: 'MOVING', moveProgress: 0.4 }), '—');
   check('moving files: no ellipsis, percent, size', left(s) === 'Moving files · 40%' && s.value === '1.2 GB', JSON.stringify(s));
   s = model.torrentStatus(torrent({ state: 'INITIALIZING', totalSizeBytes: 0, downloadedBytes: 0 }), '—');
@@ -145,6 +157,13 @@ async function main() {
   check('torrent never says 100% before it is done', s.pct === '99%', JSON.stringify(s));
   s = model.torrentStatus(torrent({ state: 'PAUSED', pausedBy: 'user', downloadSpeedBytes: 0, includedBytes: 600 * MB, totalSizeBytes: 2 * GB, downloadedBytes: 300 * MB }), '—');
   check('skipped files: the amount and the percent use the included bytes', s.pct === '50%' && s.value === '300 MB of 600 MB', JSON.stringify(s));
+
+  // Every file skipped (all removed): a plain muted line, no percent or size, and the button opens the page.
+  const none = { state: 'PAUSED', pausedBy: null, allSkipped: true, downloadSpeedBytes: 0, includedBytes: 0, totalSizeBytes: 0, downloadedBytes: 0, progressPercent: 0, etaSeconds: -1 };
+  s = model.torrentStatus(torrent(none), '—');
+  check('all files skipped reads as a muted line with no percent', s.text === 'All files skipped' && s.tone === 'muted' && !s.pct, JSON.stringify(s));
+  check('all files skipped: no NaN or Infinity percent', model.torrentProgressPercent(torrent(none)) === 0);
+  check('all files skipped: the button is Choose files, never Resume', model.torrentCardAction(torrent(none)).kind === 'choose');
 
   // Narrow card: the amount shortens when the phrase would get under MIN_PHRASE_DP (80 dp).
   const lay = (o) => ({ windowWidth: 411, fontScale: 1, hasRail: true, hasPlay: false, hasAction: true, ...o });
@@ -322,10 +341,10 @@ async function main() {
   // The block while the torrent has no file list.
   let rw = copy.torrentResolvingWhy({ peersTotal: 0, trackers: [], resolvingSecs: 75 });
   check('title, no peers: sentence plus "No one sharing it has been found yet."', rw.title === "Why it hasn't started" && rw.sentence === "Maglev needs this torrent's file list from someone who has it. No one sharing it has been found yet.", rw.sentence);
-  check('stats with no trackers: Peers found and Trying for (m:ss) only', rw.stats.map((x) => `${x.label}=${x.value}`).join('|') === 'Peers found=0|Trying for=1:15', JSON.stringify(rw.stats));
+  check('stats with no trackers: Addresses found and Trying for (m:ss) only', rw.stats.map((x) => `${x.label}=${x.value}`).join('|') === 'Addresses found=0|Trying for=1:15', JSON.stringify(rw.stats));
   rw = copy.torrentResolvingWhy({ peersTotal: 7, trackers: [{ status: 'working' }, { status: 'error' }], resolvingSecs: 9 });
-  check('with peers: "Asking the 7 it found."', rw.sentence === "Maglev needs this torrent's file list from someone who has it. Asking the 7 it found.", rw.sentence);
-  check('Trackers replied shows "{working} of {total}"', rw.stats.map((x) => `${x.label}=${x.value}`).join('|') === 'Peers found=7|Trackers replied=1 of 2|Trying for=0:09', JSON.stringify(rw.stats));
+  check('with addresses: "Trying 7 addresses the network returned."', rw.sentence === "Maglev needs this torrent's file list from someone who has it. Trying 7 addresses the network returned.", rw.sentence);
+  check('Trackers replied shows "{working} of {total}"', rw.stats.map((x) => `${x.label}=${x.value}`).join('|') === 'Addresses found=7|Trackers replied=1 of 2|Trying for=0:09', JSON.stringify(rw.stats));
   check('no Ask trackers button: the engine refuses reannounce until the torrent is downloading or seeding', rw.askTrackers === false && rw.kind === 'resolving');
   check('stop-waiting limit words come from the setting', copy.peerLimitText(10) === '10 min' && copy.peerLimitText(60) === '1 hour' && copy.peerLimitText(360) === '6 hours' && copy.peerLimitText(0) === null);
   let lw = copy.linkWhy({ situation: 'connecting', host: 'x.test', resumable: true, quietMs: 7000, lastDataAgoMs: null });

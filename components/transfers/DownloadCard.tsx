@@ -8,6 +8,7 @@ import { formatEta } from '../../utils/rates';
 import { actionRoute, downloadAction, downloadProgress, downloadProgressLabel, downloadStatus, isIndeterminate, type DownloadAction } from '../../utils/downloadCopy';
 import { PixelIcon } from '../PixelIcon';
 import { StatusLine } from './StatusLine';
+import { FinishFlip, useFinishMoment } from './FinishFlip';
 import { useStatusOpts } from './useStatusOpts';
 import { IconButton, PressableScale, ProgressBar, ProgressTone } from '../ui';
 import { CARD_HEIGHT, NAME_LINE, cardMinHeights } from '../TransferCard';
@@ -80,9 +81,13 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
   const blockCtx = useBlockContext();
   const action = downloadAction(d, blockCtx);
   const statusOpts = useStatusOpts(d.id, d.state === 'downloading' ? d.downBps : 0, { hasRail: selectionMode || showFileIcon, hasPlay: false, hasAction: !!action && !selectionMode }, d.state === 'downloading');
-  const status = downloadStatus(d, etaLabel, blockCtx, { ...statusOpts, rootName });
+  // Boosting right now: bytes are arriving and part of the file runs over mobile data.
+  const boosting = d.state === 'downloading' && d.downBps > 0 && (d.segmentsMobile ?? 0) > 0;
+  const baseStatus = downloadStatus(d, etaLabel, blockCtx, { ...statusOpts, rootName });
+  const status = boosting && baseStatus.slot === 'speed' ? { ...baseStatus, bolt: true } : baseStatus;
   const pct = Math.round(downloadProgress(d) * 100);
   const indeterminate = isIndeterminate(d);
+  const [finishing, endFinish] = useFinishMoment(d.id, d.state === 'downloading' || d.state === 'verifying', d.state === 'finished', selectionMode);
 
   const swipe = swipePlan({ action, busy: false, selectionMode, enabled: swipeEnabled });
   const onSwipeRight = () => {
@@ -122,7 +127,7 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
         <Text style={[styles.name, { minHeight: heights.name }]} numberOfLines={nameLines === 0 ? undefined : nameLines} ellipsizeMode="tail">
           {d.name}
         </Text>
-        <ProgressBar progress={pct / 100} tone={toneFor(d)} indeterminate={indeterminate} decorative resetKey={d.id} />
+        <ProgressBar progress={pct / 100} tone={toneFor(d)} indeterminate={indeterminate} decorative resetKey={d.id} flow={boosting ? 'boost' : null} />
         <StatusLine status={status} />
         </View>
       </PressableScale>
@@ -131,9 +136,10 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
           <SubtitleCardIcon model={subtitle} onPress={() => onSubtitles(d.id)} />
         </View>
       ) : null}
-      {action && !selectionMode ? (
+      {(action || finishing) && !selectionMode ? (
         <View style={styles.actionAnchor}>
-          <IconButton icon={action.icon} accessibilityLabel={`${action.label} ${d.name}`} onPress={() => onAction(d, action)} />
+          {action ? <IconButton icon={action.icon} accessibilityLabel={`${action.label} ${d.name}`} onPress={() => onAction(d, action)} /> : null}
+          {finishing ? <FinishFlip key={d.id} color={colors.accentText} cover={colors.surface} onDone={endFinish} /> : null}
         </View>
       ) : null}
     </View>
@@ -171,6 +177,7 @@ function same(a: DownloadCardProps, b: DownloadCardProps): boolean {
     !!x.stream === !!y.stream &&
     x.downloaded === y.downloaded &&
     x.downBps === y.downBps &&
+    (x.segmentsMobile ?? 0) > 0 === (y.segmentsMobile ?? 0) > 0 &&
     x.stalled === y.stalled &&
     x.eta === y.eta &&
     x.error?.code === y.error?.code &&
@@ -180,6 +187,7 @@ function same(a: DownloadCardProps, b: DownloadCardProps): boolean {
     x.muxProgress === y.muxProgress &&
     !!x.audioConvert === !!y.audioConvert &&
     x.fileMissing === y.fileMissing &&
+    x.copyFailed === y.copyFailed &&
     x.activeSecs === y.activeSecs &&
     x.finishedAt === y.finishedAt
   );

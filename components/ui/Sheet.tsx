@@ -9,6 +9,7 @@ import { ThemeColors, backdropOpacity, motion, radius, sheetDragOffset, shouldDi
 import { useMotion } from './useMotion';
 import { useKeyboardInset } from '../assistant/useKeyboardInset';
 import { useOverlayTracking } from '../../utils/overlayTracker';
+import { OverlayScope } from '../../utils/debug/debugControls';
 
 export interface SheetProps {
   visible: boolean;
@@ -85,7 +86,7 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
     else kbPad.value = withTiming(kb, { duration: m.fast, easing: m.easing });
   }, [kb, m, kbPad]);
   const kbPadStyle = useAnimatedStyle(() => ({ paddingBottom: kbPad.value }));
-  useOverlayTracking(visible);
+  useOverlayTracking(visible, 'sheet', testID);
 
   // The Modal stays mounted while the sheet slides out.
   const [mounted, setMounted] = useState(visible);
@@ -259,6 +260,7 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
   const contentStyle = hideTitle ? [styles.content, styles.contentNoTitle] : styles.content;
 
   return (
+    <OverlayScope.Provider value>
     <Modal
       visible
       transparent
@@ -333,6 +335,7 @@ export function Sheet({ visible, onClose, title, subtitle, subtitleBreakAnywhere
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
     </Modal>
+    </OverlayScope.Provider>
   );
 }
 

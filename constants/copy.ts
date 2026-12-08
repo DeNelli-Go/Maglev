@@ -56,6 +56,9 @@ const toName = (s: string | number) => String(s);
 // Notices
 // ---------------------------------------------------------------------------------------------
 export const notices = {
+  statsForgotten: 'Stats history forgotten.',
+  statsForgetFailed: "Stats history couldn't be forgotten. Try again.",
+  statsTicketFailed: "The ticket couldn't be shared. Try again.",
   /** Used by more than one screen. */
   common: {
     retryFailed: "Couldn't try again.",
@@ -84,6 +87,8 @@ export const notices = {
     removedMany: (count: string | number) => `Removed ${toName(count)} transfers.`,
     removeFailed: (name: string | number) => `Couldn't remove ${toName(name)}. Try again.`,
     removeFailedMany: (count: string | number) => `Couldn't remove ${toName(count)} transfers. Try again.`,
+    /** A finished file couldn't be moved into the chosen folder (deleted, say). It stays in app storage. */
+    copyFailed: "Can't save to your download folder. Pick it again in storage settings.",
     pauseFailed: (label: string | number) => `Couldn't pause ${toName(label)}. Try again.`,
     resumeFailed: (label: string | number) => `Couldn't resume ${toName(label)}. Try again.`,
     pauseAllFailed: "Couldn't pause all. Try again.",
@@ -100,8 +105,15 @@ export const notices = {
     popup: 'Blocked a pop-up.',
     scheme: 'Blocked a link that opens another app.',
     permission: 'Blocked a request for your camera, mic or location.',
+    notFound: "Couldn't find this site. Check the address.",
+    redirectNotFound: "This site sent you to a missing page. Go back or retry.",
     drm: "This video is protected. Maglev can't save it.",
     blob: "This player streams in a way Maglev can't save.",
+    /** Copying a file the page built itself (a Download or Export button). */
+    fileBusy: 'Getting the file from the page.',
+    fileFailed: "Couldn't save this file from this page.",
+    fileTooBig: 'This file is too big to save from a page.',
+    fileNoSpace: "There isn't enough space to save this file.",
     linkCopied: 'Link copied.',
     linkCopyFailed: "Couldn't copy the link.",
     addedToTransfers: 'Added to Transfers.',
@@ -200,6 +212,13 @@ export const banners = {
   },
   detail: {
     updatesPaused: { title: 'Updates paused' },
+    // A magnet that has found no one to ask for its file list after a couple of minutes.
+    noMetadata: {
+      title: 'No one has sent the file list yet',
+      body: "Some listings aren't shared any more. The site's page or .torrent file may still work.",
+      openPage: 'Open page',
+      tryTorrent: 'Try the .torrent',
+    },
     torrentProblem: { title: 'This torrent has a problem' },
     deleteFailed: { title: "Couldn't delete" },
     removeFailed: { title: "Couldn't remove" },
@@ -220,6 +239,13 @@ export const SEARCH_TURN_ON_MORE = 'Turn on more sources';
 export const offSourcesSentence = (k: number): string => (k === 1 ? '1 more source is off.' : `${k} more sources are off.`);
 
 export const empty = {
+  statsCargo: { title: 'Nothing finished here', body: 'Finished downloads in this range show up here, by where they came from.' },
+  statsSites: { title: 'No sites yet', body: 'Downloads from video sites, links and the browser show their site here. Torrents have none.' },
+  statsQuality: { title: 'No site downloads yet', body: 'Pick a quality when you download from a video site and it shows up here.' },
+  statsSpeed: { title: 'Not enough downloads yet', body: 'After 5 finished downloads, your busiest day and hour show up here.' },
+  statsBlocker: { title: 'Nothing blocked yet', body: 'Open a page in the browser and blocked ads and trackers show up here.' },
+  statsStreak: { title: 'No streak yet', body: 'Finish a download today to start one.' },
+  statsAll: { title: 'Nothing downloaded yet', body: 'Download something and your first building appears here.' },
   transfers: {
     none: { title: 'Nothing downloading', body: 'Paste a link to a video, file, magnet or torrent, or find something.' },
     /** Under the finder tiles: the Share route, which the screen's buttons don't cover. */
@@ -233,6 +259,8 @@ export const empty = {
   search: {
     unavailable: { title: 'Search is unavailable right now', body: 'Check your connection and try again.' },
     noSource: { title: 'No source covers this category', body: 'Turn on a source that searches it.' },
+    /** Every source is off, so no category (including All) can be searched. */
+    noneOn: { title: 'No sources are on', body: 'Turn on a source in Settings → Search sources.' },
     idle: (sources: number | string) => ({
       title: `Search ${toName(sources)} ${Number(sources) === 1 ? 'source' : 'sources'} at once`,
       body: 'Tap the box to see your recent searches.',
@@ -558,6 +586,100 @@ export const addMenu = {
   fileHint: 'Pick one from your phone',
   searchHint: 'Look in your sources',
   browseHint: 'Find a file or video on a web page',
+  multipleTitle: 'Add multiple links',
+  multipleHint: 'Paste a list or import a .txt file',
+} as const;
+
+/** Add multiple links: the Add a link field's count, the review screen, and what Add says. */
+export const linkBatchCopy = {
+  title: 'Review links',
+  fieldLabel: 'Links',
+  found: (n: number) => `Found ${n} ${n === 1 ? 'link' : 'links'}`,
+  foundInFile: (file: string, n: number) => `${file}: found ${n} ${n === 1 ? 'link' : 'links'}`,
+  noneFound: 'No links found in this text.',
+  review: (n: number) => `Review ${n} ${n === 1 ? 'link' : 'links'}`,
+  importTxt: 'Import a .txt file',
+  fileTooBig: 'This file is too big to read. Split it and try again.',
+  fileUnreadable: "Couldn't read this file.",
+  counts: {
+    found: (n: number) => `${n} found`,
+    ticked: (n: number) => `${n} ticked`,
+    inTransfers: (n: number) => `${n} already in Transfers`,
+    cantAdd: (n: number) => `${n} can't be added`,
+  },
+  filters: { all: 'All', ticked: 'Ticked', notTicked: 'Not ticked', selectAll: 'Select all', clear: 'Clear' },
+  add: (n: number) => `Add ${n} ${n === 1 ? 'link' : 'links'}`,
+  addNone: 'Tick at least one link',
+  capNote: (n: number) => `Only the first ${n} are added`,
+  lines: {
+    torrent: 'Magnet link',
+    hash: 'Info hash. Tick it to add it as a torrent.',
+    hashName: 'Torrent by info hash',
+    serviceOn: 'Your saved service is on. Add this on its own.',
+    torrentFile: (host: string) => `Torrent file · ${host}`,
+    video: (host: string) => `Video page · ${host}`,
+    stream: (host: string) => `Stream · ${host}`,
+    file: (host: string) => `File · ${host}`,
+    link: (host: string) => `Link · ${host}`,
+    playlist: 'A playlist. Add it on its own to pick videos.',
+    ownNetwork: 'On your own network. Add it on its own.',
+    unsupported: "Not a web link. Maglev can't add it.",
+    inTransfers: 'Already in Transfers',
+    overCap: 'Over the limit for one add',
+    later: 'Link · checked when added',
+  },
+  notices: {
+    adding: (n: number) => `Queued ${n} ${n === 1 ? 'link' : 'links'}.`,
+    added: (ok: number, total: number) => `Added ${ok} of ${total} links.`,
+    someFailed: (n: number) => `${n} couldn't be added.`,
+  },
+  undo: 'Undo',
+  /** The options row above Add: folder, video quality (only when a video page is ticked) and when it starts. */
+  options: {
+    row: (folder: string, videos: string | null, paused: boolean) =>
+      ['Options', folder, videos, paused ? 'Add paused' : 'Start now'].filter(Boolean).join(' · '),
+    title: 'Options for these links',
+    saveTo: 'Save to',
+    change: 'Change',
+    videoPages: 'Video pages',
+    videoNote: (q: string) => `Each video gets the tallest picture up to ${q}. Sound follows your Audio settings.`,
+    audioNote: 'Each video is saved as sound only, in your Audio settings format.',
+    whenAdded: 'When added',
+    startNow: 'Start now',
+    addPaused: 'Add paused',
+    network: 'Follows Settings › Network. With Wi-Fi only on, these wait for Wi-Fi.',
+    done: 'Done',
+  },
+  saveFailed: "Couldn't save the list of links. Try again.",
+  /** The Transfers line for a batch. */
+  line: {
+    adding: (at: number, total: number) => `Adding links: ${at} of ${total}`,
+    videos: (n: number) => `${n} video ${n === 1 ? 'page is' : 'pages are'} read one at a time.`,
+    waitingWifi: 'Waiting for Wi-Fi',
+    waitingTurn: 'Waiting for the list before it',
+    removing: 'Removing the links you added',
+  },
+  /** Words for an entry's result on the details screen. `failed` entries use the one-link messages. */
+  results: {
+    added: 'Added',
+    duplicate: 'Already in Transfers',
+    no_space: 'Not added: storage full',
+    stopped: 'Not added: you stopped',
+    listStopped: 'Not added: the site stopped these',
+    timeout: 'Took too long',
+    removed: 'Removed',
+    waiting: 'Waiting',
+    reading: 'Reading…',
+    adding: 'Adding…',
+  },
+  /** `failed` counts only real failures: already in Transfers and stopped by you are not failures. */
+  summary: (added: number, total: number, failed: number) =>
+    failed > 0 ? `Added ${added} of ${total}. ${failed} couldn't be added.` : `Added ${added} of ${total}.`,
+  summaryUndone: 'Removed the links you added.',
+  detailsTitle: 'Links',
+  notAFile: 'Not a file, and no video on the page.',
+  siteStopped: (site: string) => `${site} stopped these. The rest carried on.`,
+  shareGone: "This shared list isn't here any more.",
 } as const;
 
 // ---------------------------------------------------------------------------------------------
@@ -573,6 +695,13 @@ export function mobileDataLine(onMetered: boolean, wifiOnly: boolean, sizeBytes:
   if (wifiOnly) return 'This waits for Wi-Fi.';
   if (sizeBytes == null || !(sizeBytes > 0)) return null;
   return `You're on mobile data. This is ${sizeLabel(sizeBytes, exact)}.`;
+}
+/** The count form of `mobileDataLine` for a list: sizes aren't known before Add, so it says how many links and when sizes arrive. */
+export function mobileDataCountLine(onMetered: boolean, wifiOnly: boolean, n: number): string | null {
+  if (!onMetered) return null;
+  if (wifiOnly) return 'This waits for Wi-Fi.';
+  if (!(n > 0)) return null;
+  return `You're on mobile data. ${n} ${n === 1 ? 'link' : 'links'}. Each size is known once it's checked.`;
 }
 /**
  * Settings > Interface > Font. Each description is linted by scripts/test-copy-voice.js like a
@@ -734,22 +863,28 @@ export const sortByTypeCopy = {
 // ---- backup (Settings > Backup and restore) ----
 export const backupCopy = {
   title: 'Backup and restore',
+  /** The name of the queue a restore hands its video downloads to. */
+  restoredQueueTitle: 'Restored downloads',
   export: { title: 'Export backup', subtitle: 'Save your settings, bookmarks and lists to one file.' },
   restore: { title: 'Restore from backup', subtitle: 'Pick a backup file from this phone.' },
-  includeStats: { title: 'Include stats', restore: 'Stats', note: 'Stats include the names of what you downloaded.' },
+  includeStats: { title: 'Include stats', restore: 'Stats', note: 'Stats include the names of what you downloaded and the sites they came from.' },
   last: (when: string) => `Last backup ${when}`,
   never: 'No backup yet',
   secrets: 'Passwords, API keys and tokens are never saved in a backup.',
   notIncluded: 'Downloaded files, browsing history, chat history and the crash log are not included.',
-  exportDone: (name: string) => `Saved ${name}`,
+  exportDone: 'Backup saved',
+  /** The file name goes in the body with break points after each dash and dot, so a narrow screen wraps it between words, not inside one. */
+  exportDoneName: (name: string) => name.replace(/([-.])/g, '$1\u{200b}'),
   exportFailed: "Couldn't save the backup",
+  exportFailedFolder: "That folder isn't there any more. Pick another one.",
+  exportFailedOther: 'Try again, or pick another folder.',
   readFailed: "Couldn't read that file",
   previewTitle: 'Restore this backup',
   partsHeader: 'What to restore',
   parts: {
     settings: 'Settings',
     search: 'Search sources',
-    feeds: 'Feeds and rules',
+    feeds: 'Feeds, rules and watched titles',
     schedule: 'Schedule',
     assistant: 'Assistant',
     torrents: 'Torrents',
@@ -767,6 +902,10 @@ export const backupCopy = {
   added: (n: number) => `${n} added`,
   skipped: (n: number) => `${n} already here, skipped`,
   failed: (n: number) => `${n} couldn't be added`,
+  queued: (n: number) => (n === 1 ? '1 video download is being read and will show in Downloads when it is ready' : `${n} video downloads are being read and will show in Downloads when they are ready`),
+  expired: (n: number) => (n === 1 ? "1 download couldn't be restored because its link expired" : `${n} downloads couldn't be restored because their links expired`),
+  signInAgain: (name: string) => `Sign in again to ${name}`,
+  openDebrid: 'Open Debrid services',
   defaultFolder: (n: number) => `${n} saved to the default folder, because the old folder isn't on this phone`,
   sortFoldersReset: (defaults: string[]) =>
     defaults.length === 1
@@ -778,12 +917,197 @@ export const backupCopy = {
   done: 'Done',
 } as const;
 
+// ---- stats (Stats screen) ----
+export const statsCopy = {
+  title: 'Stats',
+  ranges: { week: 'Week', month: 'Month', year: 'Year', all: 'All' },
+  allTitle: 'All time',
+  sections: { overview: 'Overview', cargo: 'Cargo', saved: 'Saved', speed: 'Speed', blocker: 'Blocker', records: 'Records' },
+  sectionBarLabel: 'Stats sections',
+  hero: {
+    week: 'downloaded this week', weekOpen: 'downloaded this week so far',
+    month: (m: string) => `downloaded in ${m}`, monthOpen: (m: string) => `downloaded in ${m} so far`,
+    year: (y: string) => `downloaded in ${y}`, yearOpen: (y: string) => `downloaded in ${y} so far`,
+    all: 'downloaded with Maglev',
+    vs: (size: string, more: boolean, what: string, soFar: boolean) => `${size} ${more ? 'more' : 'less'} than ${what}${soFar ? ' so far' : ''}`,
+    same: (what: string) => `Same as ${what}`,
+    since: (d: string) => `Since ${d}`,
+  },
+  tiles: {
+    finished: 'Finished', failed: (n: string) => `${n} failed`, noneFailed: 'none failed',
+    time: 'Time spent', timeSub: 'while downloading',
+    topSource: 'Top place', ofBytes: (p: number) => `${p}% of finished bytes`, notEnough: 'Not enough yet',
+    blocked: 'Blocked', blockedSub: 'ads and trackers', countingFromToday: 'Counting from today',
+  },
+  vias: { torrent: 'Torrents', video: 'Video sites', link: 'File links', browser: 'Browser', debrid: 'Debrid', share: 'Shared to Maglev', unknown: 'Unknown (before the update)' },
+  viaShort: { torrent: 'torrent', video: 'video site', link: 'file link', browser: 'browser', debrid: 'debrid', share: 'shared' },
+  cargo: {
+    title: 'Where it came from', size: 'Size', count: 'Count', measureLabel: 'Measure by',
+    biggest: 'Biggest share', selected: 'Selected', ofDownloads: 'of all downloads',
+    items: (n: string) => `${n} items`,
+    olderLeftOut: "Some older downloads aren't counted here",
+    ofFinishedBytes: 'of finished bytes',
+  },
+  sites: {
+    title: 'Top stations', rankLabel: 'Rank sites by', lead: 'Where your cargo was loaded. Torrents have no site and are left out.',
+    debridTag: 'debrid service', mainTag: 'main station',
+  },
+  saved: {
+    title: 'What you saved',
+    video: 'Video', videoSub: 'of watching saved', videoOnly: 'Video sites only',
+    songs: 'Songs', albums: (n: string, count: number) => `in ${n} ${count === 1 ? 'album or playlist' : 'albums or playlists'}`,
+    photos: 'Photos', photosSub: 'pictures and posts',
+    files: 'Other files', filesSub: 'apps, archives, documents',
+    records: 'Records', noNames: 'No names shown',
+    biggest: 'Biggest', longestVideo: 'Longest video', longestWait: 'Longest wait',
+  },
+  quality: {
+    title: 'Quality and format',
+    mostly: (q: string) => `Mostly ${q}.`, picked4k: (n: string) => ` You picked 4K ${n} times.`,
+    video: 'Video', audio: 'Audio only', photo: 'Photos',
+    videos: (n: number) => (n === 1 ? 'video' : 'videos'), tracks: (n: number) => (n === 1 ? 'track' : 'tracks'), photosUnit: (n: number) => (n === 1 ? 'photo' : 'photos'),
+    lowest: '480p or less', original: 'Original',
+    favouriteNote: 'Lime squares are your favourite in each group.',
+  },
+  speed: {
+    title: 'Speed corner', scope: 'for the nerds',
+    fastest: 'Fastest download', bySource: 'Average speed by where it came from',
+    debridFaster: (x: string) => `Debrid ran ${x}× faster than your torrents.`,
+    boostFaster: (x: string) => `Boosted downloads ran ${x}× faster than your others from the same site.`,
+    boost: 'Boost mode', boosted: 'downloads boosted', boostOf: 'Of the bytes in boosted downloads.',
+    wifi: 'Wi-Fi', mobile: 'Mobile',
+    busiest: 'Busiest day and hour', usually: (h: string) => `Downloads usually finish around ${h}`,
+    heatHint: 'Tap or drag across the squares to read them.', heatLabel: 'Downloads finished by weekday and hour',
+    heatRead: (d: string, from: string, to: string, n: string, busiest: boolean) => `${d} ${from}–${to} · ${n} finished${busiest ? ' · busiest' : ''}`,
+    histTitle: 'How fast your downloads ran, in MB/s',
+    histMost: (a: string, b: string) => `Most ran at ${a} to ${b} MB/s. Tap a bar to read it.`,
+    histTop: (a: string) => `Most ran at ${a} MB/s or more. Tap a bar to read it.`,
+    histRead: (k: string, n: string) => `${k} MB/s · ${n} downloads`,
+  },
+  blocker: {
+    title: 'Ad blocker', lead: 'Blocked in the browser', sub: 'ads, trackers and cookie notices',
+    ads: 'Ads', trackers: 'Trackers', cookies: 'Cookie notices', adsAndTrackers: 'Ads and trackers',
+    dataSaved: 'Data not loaded', timeSaved: 'Time not waited', estimate: 'Estimate', about: 'about',
+    howTitle: 'How the estimates work',
+    how: 'Each blocked request counts as about 24 KB and 0.3 seconds, the average for ad and tracker requests. Hidden cookie notices are not counted. Real numbers vary a lot per site, so these are rounded and always say "about".',
+    since: (d: string) => `Counting since ${d}`,
+  },
+  streak: {
+    title: 'Streaks and milestones', scope: 'all time',
+    inARow: 'Days in a row', longest: (n: string, span: string) => `Longest: ${n}, ${span}`,
+    stripLabel: 'Last 28 days, a filled square is a day something finished',
+    today: 'Today',
+    quiet: 'A new ticket is stamped quietly here. No bursts, no pop-ups.',
+    notYet: 'Not yet', fresh: 'New', ticketsLabel: 'Milestone tickets',
+    milestones: {
+      gb100: 'First 100 GB', dl1000: '1,000 downloads', first4k: 'First 4K video', streak: 'Longest streak',
+      firstDebrid: 'First debrid download', night50: '50 downloads after midnight',
+      tb1: (gb: string) => `${gb} of 1,024 GB`, dl5000: (n: string) => `${n} of 5,000`,
+    },
+  },
+  year: {
+    title: 'Year in review',
+    band: (y: string) => `MAGLEV · ${y}`, noSites: 'Not enough sites yet',
+    teaser: (y: string) => `Your ${y} ticket arrives on 1 December`, teaserSub: 'It stays here until 31 January.',
+    here: (y: string) => `Your ${y} ticket is here until 31 January. Pick what it shows, then share it.`,
+    shareTicket: 'Share ticket', shareLabel: 'Share year ticket', nothing: 'Nothing to put on a ticket yet',
+    sheetTitle: (y: string) => `Your ${y} ticket`,
+    sheetLead: 'Made on this phone. Nothing leaves it until you share the image.',
+    show: 'Show on the ticket',
+    options: { total: 'Total, downloads, hours and songs', sites: 'Top 3 sites', hour: 'Usual hour', streak: 'Longest streak', quality: 'Favourite quality', ads: 'Ads blocked' },
+    privacyNote: 'Counts and site names only. Never titles, file names, page addresses or search words.',
+    shareImage: 'Share image', close: 'Close',
+    admit: (from: string, to: string) => `Admit one · ${from} to ${to}`,
+    rows: { sites: 'Top stations', hour: 'Usually departs', nightTrain: ', a night train', streak: 'Longest run', streakValue: (n: string) => `${n} days in a row`, quality: 'Favourite quality', ads: 'Ads blocked' },
+    stub: { year: 'Year', no: (n: string) => `No. ${n}` },
+  },
+  board: {
+    title: 'Nerd details', button: 'Departure board', sub: 'Raw numbers for this range',
+    head: { platform: 'Platform', number: 'Number' },
+    p1: 'Platform 1 · Torrents', p2: 'Platform 2 · Network', p3: 'Platform 3 · Reliability', p4: 'Platform 4 · Time',
+    downloaded: 'Downloaded', uploaded: 'Uploaded', ratio: 'Share ratio',
+    wifi: 'Over Wi-Fi', mobile: 'Over mobile data', boost: 'Boost mode mobile bytes', debrid: 'Through debrid',
+    firstTry: 'Finished first try', retried: 'Retried', failed: 'Failed', cancelled: 'Cancelled',
+    downloading: 'Downloading', avgWait: 'Average wait to finish', kept: 'Records kept',
+  },
+  tabsLabel: 'Range', prev: (k: string) => `Previous ${k}`, next: (k: string) => `Next ${k}`,
+  footer: 'Stats stay on this phone.', privacyLink: 'Privacy',
+  privacy: {
+    title: 'What Stats keeps',
+    rows: { title: 'One row per finished download', keep: '1 year', what: 'Size, time, Wi-Fi and mobile bytes, retries, kind, file name, where it came from, site name (host only), format, length.' },
+    days: { title: 'Daily totals', keep: 'Until you forget them', what: 'Bytes, finished, failed, time spent, ads and trackers blocked (overall only).' },
+    months: { title: 'Monthly totals', keep: 'Until you forget them', what: 'Rows older than 1 year are folded in here.' },
+    names: 'File names stay on this phone. They never go on the shared ticket.',
+    never: 'Never kept: page addresses, page titles, search words.',
+    backup: 'Stats, new data included, go in a backup when you tick them.',
+    forget: 'Forget history', close: 'Close',
+  },
+  forget: {
+    title: 'Forget Stats history?',
+    body: "This removes every recorded download, day and month. Your downloaded files stay. This can't be undone.",
+    confirm: 'Forget history', cancel: 'Cancel',
+  },
+  off: { title: 'Stats are off', body: "Maglev isn't keeping stats right now.", turnOn: 'Turn on stats', card: 'Turn on stats to see your downloads here. Nothing is recorded while they are off.' },
+  failedRead: { title: "Stats couldn't be read", body: 'Try again later.' },
+} as const;
+
+// region photos
+/**
+ * Photo, the third choice beside Video and Audio for a post with photos (Instagram): on Download options, and on the
+ * Quick card (share/QuickShareText.kt holds the card's words; scripts/test-video-sites.js keeps them equal).
+ */
+export const photoCopy = {
+  label: 'Photo',
+  listLabel: 'Photos',
+  row: (position: number) => `Photo ${position}`,
+  size: (width: number | null, height: number | null) => (width && height ? `${width} × ${height}` : 'Full size'),
+  one: (width: number | null, height: number | null) => (width && height ? `Photo · ${width} × ${height}` : 'Photo'),
+  youllGetOne: (width: number | null, height: number | null) => (width && height ? `You'll get the photo · ${width} × ${height}` : "You'll get the photo"),
+  youllGetSome: (n: number) => (n === 1 ? "You'll get 1 photo" : `You'll get ${n} photos`),
+  cardAll: (n: number) => `You'll get all ${n} photos`,
+  oneByOne: 'Full size, saved one after another.',
+  picked: (k: number, n: number) => `${k} of ${n} picked`,
+  pickAll: 'Pick all',
+  clearAll: 'Clear all',
+  pickOne: 'Pick at least one photo.',
+  /** The file names of a carousel: the name you type, then each photo's place in the post. */
+  namesHint: (ext: string) => `Each photo gets its number: 2.${ext}, 3.${ext}…`,
+  /** All: a post with photos and videos, every item saved, photos as photos and videos as video. Where such a post opens. */
+  allLabel: 'All',
+  itemsLabel: 'Photos and videos',
+  videoRow: (position: number) => `Video ${position}`,
+  youllGetItems: (photos: number, videos: number) =>
+    photos === 0
+      ? `You'll get ${videos === 1 ? '1 video' : `${videos} videos`}`
+      : videos === 0
+        ? `You'll get ${photos === 1 ? '1 photo' : `${photos} photos`}`
+        : `You'll get ${photos === 1 ? '1 photo' : `${photos} photos`} and ${videos === 1 ? '1 video' : `${videos} videos`}`,
+  allOneByOne: (quality: string) =>
+    quality === 'best' ? 'Photos full size, videos at their best, saved one after another.' : `Photos full size, videos up to ${quality}, saved one after another.`,
+  itemNamesHint: 'Each photo and video gets its place in the post as its number.',
+  pickOneItem: 'Pick at least one photo or video.',
+} as const;
+// endregion photos
+// region snapchat
+/**
+ * Snapchat's read errors. Its reader breaks whenever Snapchat changes its pages and catches up when the video reader
+ * updates itself, so the message says to come back later rather than to try again or open the browser. Kotlin's
+ * `VideoSites` and `QuickShareText` hold the same words; scripts/test-video-sites.js keeps them equal.
+ */
+export const snapchatCopy = {
+  downTitle: 'Try Snapchat again later',
+  down: "Snapchat isn't working right now. Maglev updates its video reader on its own, so try again later.",
+  storyTitle: "Maglev can't save this from Snapchat",
+  story: "Snapchat stories and profiles can't be saved.",
+} as const;
+// endregion snapchat
+
 // region quick share
 /** The card that floats over the app you shared from. Mirrored in share/QuickShareText.kt; scripts/test-quick-share.js keeps them equal. */
 export const quickShareCopy = {
   setting: {
     title: 'Add without asking',
-    subtitle: 'Shared magnets, torrent files and file links start at once. Web pages still show the card.',
+    subtitle: 'Shared magnets, torrent files and file links start at once with all their files. A torrent file opened from a file manager still asks which files, and web pages still show the card.',
   },
   gettingDetails: 'Getting details…',
   magnetName: 'Magnet link',
@@ -821,6 +1145,17 @@ export const quickShareCopy = {
     `Not enough space. Free up ${shortfall} to download this.${othersPending ? ' Your other downloads are using the rest.' : ''}`,
   /** Mirrored in share/QuickShareText.kt someKept. */
   someKept: (kept: number, total: number) => `Added ${kept} of ${total} files. The rest couldn't be read.`,
+  /**
+   * The bar a share shows with Download right away on (share/QuickShareBar.kt): "Adding to Maglev" with Undo and Open,
+   * its muted line is the site and what will be saved (`video.upTo`, the audio format), never a claim about the video.
+   */
+  bar: {
+    startsLater: 'It starts when you open the app.',
+    already: 'Already adding this video',
+    cancelled: 'Cancelled',
+    undo: 'Undo',
+    open: 'Open',
+  },
   /** The Quick card for a video link (share/QuickVideoFlow.kt) and its background job's notices (VideoJobs.kt). */
   video: {
     experimental: 'Experimental',
@@ -846,6 +1181,16 @@ export const quickShareCopy = {
     tooLongBody: "Try again, or open it in Maglev's browser.",
     noSpaceTitle: 'Not enough space for this video',
     alreadyBody: "It's in Transfers.",
+    /** A background job whose add the engine refused because the download folder can't be written. */
+    storageTitle: "Maglev can't save to your download folder",
+    storageBody: 'Pick the folder again in Storage settings.',
+    openStorage: 'Open storage settings',
+    show: 'Show',
+    /** Under the quality chips when Download right away is on and Video quality is Ask each time; Change opens the setting. */
+    askHint: 'You chose Ask each time for video quality. To download without this card, pick a quality in Settings › Video sites.',
+    change: 'Change',
+    /** Under the title when Download right away is on but notifications are off, so the card opened. */
+    needsNotifications: 'Download right away needs notifications. Turn them on in Settings.',
     upTo: (quality: string) => `Up to ${quality === '720p' ? '720p' : '1080p'}`,
     postVideos: (n: number) => `This post has ${n} videos. Maglev saves the first.`,
     tooLong: (host: string) => `${host} took too long to answer`,
@@ -869,6 +1214,8 @@ export const quickShareCopy = {
       SIGN_IN_FILE_UNREADABLE: 'Import your cookies file again',
       SIGN_IN_UNAVAILABLE: "Couldn't use your account",
       SITE_NO_VIDEO: 'No video in this post',
+      SITE_SNAPCHAT_DOWN: snapchatCopy.downTitle,
+      SITE_SNAPCHAT_STORY: snapchatCopy.storyTitle,
       STREAM_LIVE: 'This is a live stream',
       SITE_UPCOMING: "This video hasn't started yet",
       NETWORK: "You're offline",
@@ -1049,6 +1396,8 @@ export const listsCopy = {
   sources: {
     title: 'Search sources and trackers',
     updated: (when: string) => `Updated ${when}`,
+    /** After a check that found the list current or applied a new one. */
+    checked: (when: string) => `Checked ${when}`,
     builtIn: 'Built in',
   },
   /** Short results shown in the row value. */
@@ -1217,7 +1566,7 @@ export const highlightCopy = {
 /** app/settings/network.tsx, app/settings/network-advanced.tsx, components/settings/NetworkRestartBanner.tsx, utils/networkStatus.ts */
 export const networkAdvancedCopy = {
   rowTitle: 'Advanced',
-  rowSubtitle: 'Port, peer finding, proxy and block list.',
+  rowSubtitle: 'Port, encryption, peer finding, proxy and block list.',
   pageTitle: 'Advanced network',
   restartTitle: 'Restart the downloader to apply these changes',
   restartAction: 'Restart',
@@ -1227,8 +1576,77 @@ export const networkAdvancedCopy = {
   noFile: 'No file chosen',
   unreadable: "Couldn't read the block list",
   rules: (count: number) => (count === 1 ? '1 rule' : `${toName(count)} rules`),
+  // Peer connection encryption. Each choice says what it costs; the note is true for all three.
+  encryptionTitle: 'Encrypt peer connections',
+  encryptionPrefer: 'When possible',
+  encryptionPreferDetail: "Encrypts when the other side can, so your provider can't spot torrent traffic as easily. Falls back to a normal connection when it can't, and those can be spotted.",
+  encryptionRequire: 'Always',
+  encryptionRequireDetail: "Skips peers that don't support encryption. Harder for your provider to spot, but some torrents may find no peers. Switch to When possible to reach them.",
+  encryptionOff: 'Off',
+  encryptionOffDetail: "Never encrypts. Peers that insist on it won't connect.",
+  encryptionCaption: 'Makes torrent traffic harder for your provider to spot.',
+  encryptionNote: "Encryption doesn't hide what you download or your address from other peers. Use a VPN for that.",
 } as const;
 // endregion network advanced
+
+// region boost
+/** components/settings/BoostCard.tsx, components/transfers/BoostStrip.tsx, components/transfers/DownloadStats.tsx. The notification's words live in Kotlin. */
+export const networkCopy = {
+  boost: {
+    header: 'Boost mode',
+    title: 'Boost mode',
+    subtitle: 'Use Wi-Fi and mobile data together for faster downloads.',
+    caption: 'Some parts of each download come over mobile data. It uses more battery, and stops at your limit if you set one, while roaming and while a VPN is on.',
+    limitLabel: 'Mobile data limit',
+    noLimit: 'No limit',
+    limitRange: 'Pick between 50 MB and 1 TB.',
+    limitAmountLabel: 'Mobile data limit amount',
+    limitUnitLabel: (unit: string) => `Unit: ${unit}. Tap to change.`,
+    periodLabel: 'Count data used',
+    perDay: 'Per day',
+    perMonth: 'Per month',
+    monthStartTitle: 'Month starts on',
+    monthStartSheetTitle: 'Month starts on',
+    monthStartSheetBody: 'Enter the day of the month your plan renews, from 1 to 31. A day past the end of a short month means its last day.',
+    monthStartInvalid: 'Enter a whole number from 1 to 31.',
+    chargingTitle: 'Only while charging',
+    chargingSubtitle: 'Boost mode pauses when the phone is not charging.',
+    usedDay: 'Used today',
+    usedMonth: 'Used this month',
+    reset: 'Reset count',
+    disabledVpnOnly: "Boost mode can't run while Only download over a VPN is on.",
+    disabledProxy: "Boost mode can't run while a proxy is set.",
+    disabledWifiOnly: "Boost mode can't run while Wi-Fi only is on.",
+    sheetTitle: 'Turn on Boost mode?',
+    sheetBody: 'Boost mode uses your mobile data and more battery while it runs. It stops at your limit if you set one, while roaming, and while a VPN is on.',
+    sheetNote: 'Some sites only work on one connection. Those stay on Wi-Fi.',
+    sheetConfirm: 'Turn on',
+    sheetCancel: 'Cancel',
+    stripOn: 'Boost mode on',
+    stripStarting: 'Boost mode is starting',
+    stripWaiting: 'Waiting for mobile data',
+    stripUnavailable: "Mobile data isn't available",
+    stripUnavailableLine: 'Turn on mobile data for Boost mode.',
+    stripPaused: 'Boost mode paused',
+    stripLimitDay: (size: string) => `You've used today's ${size}. Wi-Fi carries on.`,
+    stripLimitMonth: (size: string) => `You've used this month's ${size}. Wi-Fi carries on.`,
+    stripVpn: 'Boost mode is off while a VPN is on',
+    stripVpnLine: 'Your VPN keeps your address hidden.',
+    stripRoaming: 'Boost mode is off while roaming',
+    stripHot: 'Your phone is warm. Boost mode comes back when it cools.',
+    stripBatterySaver: 'Battery saver is on.',
+    stripCharging: 'Boost mode runs only while charging.',
+    stripDataSaver: 'Boost mode is off',
+    stripDataSaverLine: 'Data Saver is on for Maglev.',
+    stop: 'Stop',
+    changeLimit: 'Change limit',
+    openSettings: 'Open settings',
+    onMobileData: 'on mobile data',
+    connectionsOnMobile: (n: number) => `${n} on mobile data`,
+    oneConnection: 'This site works on one connection, so it stays on Wi-Fi.',
+  },
+} as const;
+// endregion boost
 
 /** The browser's ⋮ page menu: icon-row labels and the Site settings row. */
 export const pageMenuCopy = {
@@ -1272,6 +1690,14 @@ export const siteSheetCopy = {
   askHint: 'A card asks before a pop-up opens.',
   allowHint: 'Pop-ups from this site open in a new tab.',
   blockHint: 'Pop-ups from this site never open.',
+  redirectToggle: 'Block automatic redirects',
+  redirectHint: 'Stops this site from moving you to another site by itself.',
+  redirectBlocked: 'Redirect blocked',
+  redirectChoices: 'Blocked redirects',
+  redirectUnavailable: 'Opening again is unavailable',
+  redirectFrom: (host: string) => `From ${host}`,
+  redirectOpenOnce: 'Open once',
+  redirectApp: 'Another app',
   clear: 'Clear data for this site',
   padlockLabel: 'Site settings',
 } as const;
@@ -1393,6 +1819,8 @@ export const PLAYLIST_COPY = {
   jobReading: 'Reading the video…',
   jobAdding: 'Adding to Maglev',
   jobFailedTitle: "Couldn't add the video",
+  /** On a job's banner while it waits, reads or adds: stops it. */
+  cancelJob: 'Cancel',
 } as const;
 
 // region sign-in
@@ -1520,7 +1948,7 @@ export const signInCopy = {
  * The title of the error card when reading a video's options fails, by what went wrong: a slow site is not an
  * unusable link, and a missing video is not an outdated reader. Other codes get the general title.
  */
-export function videoReadErrorTitle(code: string | null | undefined): string {
+export function videoReadErrorTitle(code: string | null | undefined, post = false): string {
   switch (code) {
     case 'READ_TIMEOUT':
       return 'The site took too long';
@@ -1545,6 +1973,10 @@ export function videoReadErrorTitle(code: string | null | undefined): string {
       return "This video isn't ready yet";
     case 'SITE_NO_VIDEO':
       return 'No video here';
+    case 'SITE_SNAPCHAT_DOWN':
+      return snapchatCopy.downTitle;
+    case 'SITE_SNAPCHAT_STORY':
+      return snapchatCopy.storyTitle;
     case 'SITE_NO_FORMAT':
     case 'SITE_STREAM_ONLY':
     case 'SITE_NOT_SUPPORTED':
@@ -1557,7 +1989,8 @@ export function videoReadErrorTitle(code: string | null | undefined): string {
     case 'LAN_ADDRESS':
       return empty.addDownload.badLink.title;
     default:
-      return "Couldn't read this video";
+      // A photo post is not a video: the general title names the post instead.
+      return post ? "Couldn't read this post" : "Couldn't read this video";
   }
 }
 
@@ -1593,6 +2026,79 @@ export const RELINK = {
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
 } as const;
 
+/** Settings › Video sites: "When you share a link", the first card on the page. */
+export const videoSitesCopy = {
+  shareAction: {
+    label: 'When you share a link',
+    card: 'Show the card',
+    download: 'Download right away',
+    captionCard: 'The card shows what you shared. Pick a quality or tap Download.',
+    captionDownload: 'Video links start downloading with the settings below. A playlist still opens the card.',
+    captionAsk: 'Video quality is set to Ask each time, so video links still open the card. Pick a quality below to skip it.',
+    captionNoNotifications: "Maglev needs notifications to tell you when a download can't start, so the card still opens.",
+    turnOnNotifications: 'Turn on notifications',
+  },
+} as const;
+
+/** Needs your choice when a bigger file with the same name is already in the torrent's folder. Adding it there would cut that file short. */
+export const longerFileCopy = {
+  title: 'A file with the same name is already here and is bigger than this one.',
+  body: "Maglev left it alone, so nothing in it is lost. Pick a different folder for this download.",
+} as const;
+
+/**
+ * The sheets for files that are already in the folder: a torrent's files from another app, files that were there and
+ * don't match, files Maglev can't use, and the file-link and video versions. One idea per sheet: a short title, at most
+ * one line, short buttons that say what happens, anything more behind Details. No "provider", "hash", "piece" or "SAF".
+ */
+export const existingFilesCopy = {
+  // The card's lead for the first minute after files that were already there were counted.
+  readyLead: (ready: number, toGo: number) => `${ready} ready · ${toGo} to go`,
+  filesHere: {
+    title: (n: number) => (n === 1 ? '1 file already here' : `${n} files already here`),
+    // Both sentences stay true whoever saved the files: nothing differing is ever changed without asking.
+    detailsContinue: 'Another app saved them. Android will ask you to open this folder for Maglev. Files that differ are never changed without asking.',
+    detailsNoAccess: "Another app saved them, so Maglev can't open them. A new folder keeps them as they are.",
+    // The picker gave a folder that doesn't hold the torrent's folder: it opens again, and this says which to pick.
+    pickFolder: (name: string) => `Pick ${name}.`,
+    // Continue couldn't start the copy at all.
+    failed: "Couldn't start checking these files. Try again.",
+  },
+  differ: {
+    title: (n: number) => (n === 1 ? '1 file is different' : `${n} files are different`),
+    more: (n: number) => `and ${n} more`,
+    // Another app made the file again while Maglev swapped its copy in, so Maglev's copy was saved under a new name.
+    keptAside: (names: string) => `Maglev's copy is saved as ${names}`,
+  },
+  cantUse: {
+    title: "Can't use these files",
+    space: (more: string) => `Not enough space · ${more} more`,
+    access: 'No access to this folder',
+    removed: 'Storage was removed',
+  },
+  buttons: {
+    continue: 'Continue',
+    newFolder: 'New folder',
+    notNow: 'Not now',
+    skip: 'Skip them',
+    replace: 'Replace',
+    keep: 'Keep file',
+    again: 'Download again',
+    startOver: 'Start over',
+  },
+  checking: {
+    title: 'Checking files',
+    bar: (done: string, total: string) => `${done} of ${total} checked`,
+    notHere: (n: number) => (n === 1 ? '1 file' : `${n} files`),
+    ready: 'Ready',
+    different: 'Different',
+    checking: 'Checking',
+    waiting: 'Waiting',
+    toDownload: 'Not here',
+    cancel: 'Cancel',
+  },
+} as const;
+
 /** Audio defaults (Settings › Video sites) and the Audio section of Download options. Codec names stay; nothing else is jargon. */
 export const audioCopy = {
   qualityLabel: 'Audio quality',
@@ -1621,3 +2127,96 @@ export const audioCopy = {
   /** The MP3 is set above what the site's sound has, so it only gets bigger. */
   mp3Above: (kbps: number) => `Higher than the source (${kbps} kbps): bigger, not better`,
 } as const;
+
+/** Download notifications: the menu row that gives one download its own notification, and Stop Maglev (the row in Settings and in the Transfers menu, and its confirmation). */
+export const notificationsCopy = {
+  downloadsTitle: 'Downloads in notifications',
+  summaryTitle: 'One summary',
+  summaryBody: 'One calm notification for everything.',
+  eachTitle: 'One per download',
+  eachBody: 'A notification for each download, up to 5.',
+  bigTitle: 'Own notification for big downloads',
+  bigBody: 'Downloads over 1 GB get their own notification.',
+  followTitle: 'Show in notifications',
+  followBody: "Gets its own notification until it's done.",
+  stopTitle: 'Stop Maglev',
+  stopBody: 'Stops every download and closes Maglev.',
+  stopConfirmTitle: 'Stop Maglev?',
+  stopConfirmBody: 'Downloads stay stopped until you open Maglev again.',
+  stopConfirmAction: 'Stop',
+  stopFailed: "Couldn't stop Maglev. Try again.",
+  stopRetry: 'Try again',
+} as const;
+
+// ---------------------------------------------------------------------------------------------
+// small touches (#531): refresh, copied, link recognised
+// ---------------------------------------------------------------------------------------------
+/** The still version of the refresh train: nothing moves, so one word says it is working. */
+export const refreshCopy = {
+  checking: 'Checking',
+};
+
+/** Said to screen readers when a copy button turns into a check (nothing is shown as a toast). */
+export const copiedCopy = {
+  link: 'Link copied',
+  code: (word: string) => `${word} copied`,
+};
+
+/** The line under the Add a link field: what Maglev recognised, before the person taps anything. */
+export const recognisedCopy = {
+  line: (what: string) => `Recognised: ${what}`,
+  /** A video page: "YouTube video". Posts and songs are named by the site's own word. */
+  video: (site: string) => `${site} video`,
+  post: (site: string) => `${site} post`,
+  song: (site: string) => `${site} song`,
+  /** Any other address. */
+  other: (host: string) => `Link to ${host}`,
+};
+
+/** A .torrent link tapped in the browser opens Add torrent; this is the way to still keep the file itself. */
+export const torrentLinkCopy = {
+  opening: 'Opening the torrent…',
+  saveFile: 'Save the .torrent file',
+  saved: 'Saved the .torrent file to Transfers.',
+  alreadySaved: 'That .torrent file is already in Transfers.',
+  saveFailed: "Couldn't save the .torrent file.",
+};
+
+/**
+ * A file already in the folder when a link or video is added (the sheet on the download's page). One idea per sheet:
+ * a short title, one line, buttons that say what happens. No file-system words.
+ */
+export const existingFile = {
+  /** The card's status line, and its one button. */
+  status: 'Already here · choose',
+  choose: 'Choose',
+  /** Keep file on a file Maglev can't open adds nothing to Transfers; this says so. */
+  keptNotice: 'Kept the file already there.',
+  failed: "Couldn't do that. Try again.",
+  notNow: 'Not now',
+  finished: {
+    titleChecked: 'Already downloaded',
+    titleUnchecked: 'Same name already here',
+    keep: 'Keep file',
+    again: 'Download again',
+    /** What the check found, in the closed Details row. */
+    detailsLink: 'Same size as the link, and samples of it match. Download again saves a copy under a new name.',
+    detailsVideo: 'Same length and picture size as this video. Download again saves a copy under a new name.',
+    detailsOther: "Another app saved it, so Maglev can't check it. Download again saves a copy under a new name.",
+    detailsOwn: "Maglev couldn't check it. Download again saves a copy under a new name.",
+  },
+  part: {
+    title: 'Part already here',
+    continue: 'Continue',
+    startOver: 'Start over',
+    picture: 'Picture',
+    sound: 'Sound',
+    whole: 'Downloaded',
+    details: 'Maglev saved this part earlier. Start over deletes it and downloads again.',
+    // Another downloader's shorter file of the same name: Continue takes it over once the folder is allowed.
+    detailsOther: 'Another app saved it. Android will ask you to open this folder for Maglev. Start over saves a copy under a new name.',
+  },
+  details: 'Details',
+  percent: (n: number) => `${n}%`,
+  height: (h: number) => `${h}p`,
+};

@@ -1,20 +1,20 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withDelay, withSequence, withTiming } from "react-native-reanimated";
-import { scheduleOnRN } from "react-native-worklets";
 import { useTheme } from "../context/ThemeContext";
 import type { TransferTelemetry } from "../context/EngineContext";
 import { ThemeColors, alpha, isFinishTransition, motion, radius, spacing, touch, type } from "../constants/theme";
 import { StatusLine } from "./transfers/StatusLine";
+import { FinishFlip } from "./transfers/FinishFlip";
 import { useStatusOpts } from "./transfers/useStatusOpts";
 import { formatEta } from "../utils/rates";
 import { PixelIcon } from "./PixelIcon";
 import { IconButton, PressableScale, ProgressBar, ProgressTone } from "./ui";
 import { useMotion } from "./ui/useMotion";
-import { torrentCardAction, torrentProgressPercent, torrentStatus, type TorrentCardAction } from "./transfers/model";
+import { torrentBoosting, torrentCardAction, torrentProgressPercent, torrentStatus, type TorrentCardAction } from "./transfers/model";
 import { useBlockContext } from "../utils/blocks/useActiveBlocks";
 import { cardCanPlay } from "./detail/play";
 import { playCopy } from "../constants/copy";
+import { maglevEngine } from "maglev-engine";
 import { useRouter } from "expo-router";
 import { SwipeRow } from "./transfers/SwipeRow";
 import { swipePlan } from "./transfers/swipe";
@@ -76,44 +76,6 @@ export interface TransferCardProps {
   nameLines?: NameLines;
 }
 
-/**
- * The finish moment: a lime check fades in over the value slot (150 ms) once the bar has filled,
- * holds, then fades out (220 ms) and hands the slot back to the size or upload speed.
- * Mounted only while it plays, so idle rows carry no extra animated views.
- */
-function FinishMark({ color, cover, onDone }: { color: string; cover: string; onDone: () => void }) {
-  const m = useMotion();
-  const o = useSharedValue(0);
-  useEffect(() => {
-    o.value = withSequence(
-      // Let the bar finish its 220 ms fill first.
-      withDelay(m.base - m.fast / 2, withTiming(1, { duration: m.fast, easing: m.easing })),
-      withDelay(
-        motion.finishHold,
-        withTiming(0, { duration: m.base, easing: m.easing }, (finished) => {
-          if (finished) scheduleOnRN(onDone);
-        }),
-      ),
-    );
-    // Plays once per mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const style = useAnimatedStyle(() => ({ opacity: o.value }));
-  return (
-    <Animated.View
-      pointerEvents="none"
-      importantForAccessibility="no-hide-descendants"
-      style={[finishStyles.mark, { backgroundColor: cover }, style]}
-    >
-      <PixelIcon name="check" size={16} color={color} />
-    </Animated.View>
-  );
-}
-
-const finishStyles = StyleSheet.create({
-  mark: { ...StyleSheet.absoluteFill, alignItems: "flex-end", justifyContent: "center" },
-});
-
 function toneFor(t: TransferTelemetry): ProgressTone {
   switch (t.state) {
     case "SEEDING":
@@ -170,7 +132,10 @@ function TransferCardImpl({
     hasPlay: showPlay,
     hasAction: !!action && !selectionMode,
   }, t.state === "DOWNLOADING" && !t.lastKnown);
-  const status = torrentStatus(t, etaLabel, blockCtx, { ...statusOpts, rootName });
+  const baseStatus = torrentStatus(t, etaLabel, blockCtx, { ...statusOpts, rootName });
+  // Boosting right now: bytes are arriving and some peers run over mobile data, as for a link download.
+  const boosting = torrentBoosting(t);
+  const status = boosting && baseStatus.slot === "speed" ? { ...baseStatus, bolt: true } : baseStatus;
   const indeterminate = t.state === "INITIALIZING" || t.state === "CHECKING";
   const moving = t.state === "MOVING";
   const pct = Math.min(
@@ -189,8 +154,8 @@ function TransferCardImpl({
       setFinishing(false);
       return;
     }
-    if (isFinishTransition(prev, next) && !m.disabled && !selectionMode) setFinishing(true);
-  }, [t.id, t.state, t.pausedBy, m.disabled, selectionMode]);
+    if (isFinishTransition(prev, next) && !selectionMode) setFinishing(true);
+  }, [t.id, t.state, t.pausedBy, selectionMode]);
   const endFinish = useCallback(() => setFinishing(false), []);
 
   // Optimistic action in flight (or the saved list before the engine answers): the button dims
@@ -281,11 +246,9 @@ function TransferCardImpl({
           indeterminate={indeterminate}
           decorative
           resetKey={t.id}
+          flow={boosting ? "boost" : null}
         />
-        <StatusLine
-          status={status}
-          overlay={finishing ? <FinishMark key={t.id} color={colors.accentText} cover={colors.surface} onDone={endFinish} /> : null}
-        />
+        <StatusLine status={status} />
         </View>
       </PressableScale>
       {subtitle && onSubtitles && !selectionMode ? (
@@ -298,33 +261,38 @@ function TransferCardImpl({
           <IconButton icon="file-video" disabled={actionBusy} accessibilityLabel={playCopy.a11y(t.name)} onPress={() => onPlay?.(t.id)} />
         </View>
       ) : null}
-      {action && !selectionMode ? (
+      {(action || finishing) && !selectionMode ? (
         <View style={styles.actionAnchor}>
-          <IconButton
-            icon={action.icon}
-            disabled={buttonBusy}
-            accessibilityLabel={`${action.label} ${t.name}`}
-            onPress={() => {
-              switch (action.kind) {
-                case "pause":
-                  return onPause(t.id);
-                case "keepTrying":
-                  return onKeepTrying?.(t.id);
-                case "open":
-                  return onOpen?.(t.id);
-                case "resumeAnyway":
-                  return onResumeAnyway?.(t.id);
-                case "freeSpace":
-                  return router.push("/free-space");
-                case "choose":
-                  return router.push({ pathname: "/torrent/[id]", params: { id: t.id } });
-                case "setting":
-                  return action.route ? router.push(action.route as never) : undefined;
-                default:
-                  return onResume(t.id);
-              }
-            }}
-          />
+          {action ? (
+            <IconButton
+              icon={action.icon}
+              disabled={buttonBusy}
+              accessibilityLabel={`${action.label} ${t.name}`}
+              onPress={() => {
+                switch (action.kind) {
+                  case "pause":
+                    return onPause(t.id);
+                  case "keepTrying":
+                    return onKeepTrying?.(t.id);
+                  case "open":
+                    return onOpen?.(t.id);
+                  case "resumeAnyway":
+                    return onResumeAnyway?.(t.id);
+                  case "freeSpace":
+                    return router.push("/free-space");
+                  case "choose":
+                    return router.push({ pathname: "/torrent/[id]", params: { id: t.id } });
+                  case "setting":
+                    return action.route ? router.push(action.route as never) : undefined;
+                  case "cancelCheck":
+                    return void maglevEngine.cancelTakeOver(t.id);
+                  default:
+                    return onResume(t.id);
+                }
+              }}
+            />
+          ) : null}
+          {finishing ? <FinishFlip key={t.id} color={colors.accentText} cover={colors.surface} onDone={endFinish} /> : null}
         </View>
       ) : null}
     </View>
@@ -363,10 +331,12 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.mainFile === y.mainFile &&
     x.state === y.state &&
     x.pausedBy === y.pausedBy &&
+    x.copyFailed === y.copyFailed &&
     x.health === y.health &&
     x.resolvingSecs === y.resolvingSecs &&
     x.peersTotal === y.peersTotal &&
     x.peersConnected === y.peersConnected &&
+    (x.peersMobile ?? 0) > 0 === (y.peersMobile ?? 0) > 0 &&
     x.error?.message === y.error?.message &&
     x.downloadSpeedBytes === y.downloadSpeedBytes &&
     x.uploadSpeedBytes === y.uploadSpeedBytes &&
@@ -386,6 +356,9 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.finished === y.finished &&
     x.addedAt === y.addedAt &&
     x.activeSecs === y.activeSecs &&
+    x.readyFiles?.ready === y.readyFiles?.ready &&
+    x.takingOver === y.takingOver &&
+    x.allSkipped === y.allSkipped &&
     x.finishedAt === y.finishedAt
   );
 }

@@ -14,11 +14,13 @@ import { getTabPrefs } from '../components/tabs/tabPrefsStore';
 import { shareBrowserRoute } from '../utils/browser/shareRoute';
 import { sharedDownloadRoute, stripShareMarker } from '../modules/maglev-engine/src/downloadLink';
 import { stripSignInParams } from '../utils/signIn';
+import { isSafeShareId } from '../utils/linkBatch';
 
 const ADD_ROUTE = '/add-torrent';
 
 function addRoute(source: string): string {
-  return `${ADD_ROUTE}?source=${encodeURIComponent(source)}`;
+  // Everything routed here came in through Android's share or open-with, so Stats files it under "Shared to Maglev".
+  return `${ADD_ROUTE}?source=${encodeURIComponent(source)}&from=share`;
 }
 
 function isTorrentLocation(url: string): boolean {
@@ -47,11 +49,16 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
       setShareQueue(packed.slice(1));
       return addRoute(packed[0]);
     }
+    // A share with several links leaves its text under a one-time id; only a plain id reaches the route, so a link from
+    // anywhere can't smuggle a path or a query into it.
+    const shared = /^(?:maglev:\/\/)?\/?add-links\?(?:.*&)?file=([^&#]*)/i.exec(raw);
+    if (shared) return isSafeShareId(shared[1]) ? `/add-links?file=${shared[1]}` : '/';
     if (/^magnet:/i.test(raw)) return addRoute(raw);
     if (/^content:\/\//i.test(raw) || /^file:\/\//i.test(raw)) return addRoute(raw);
     if (/^https?:\/\//i.test(raw) && isTorrentLocation(raw)) return addRoute(raw);
     // A shared web link (the share rewrite in plugins/withShareIntents.js hands it over as the intent data).
-    // No VIEW filter exists for http(s), so this only ever comes from a share.
+    // MainActivity has no http(s) filter: a plain link someone opens with Maglev arrives through the share card and the
+    // one-shot store, never as this intent's data, so this only ever comes from a share.
     // Only this branch adds `from=share`, which lets the screen check the link at once. A maglev:// link
     // (any app or web page can send one) reaches the last line, where every `from` parameter is stripped.
     if (/^https?:\/\//i.test(raw)) return sharedDownloadRoute(raw);

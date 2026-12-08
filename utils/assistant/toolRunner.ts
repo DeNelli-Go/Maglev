@@ -20,7 +20,7 @@ import type {
 } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { ADMISSION_RESERVE_BYTES, admissionFree, admit, pendingNeedOf } from '../admission.ts';
 import type { AdmissionOutcome } from '../admission.ts';
-import { buildMagnet, infoHashFromMagnet, normalizeInfoHash } from '../search/magnet.ts';
+import { buildMagnet, infoHashFromMagnet, normalizeInfoHash, withTorrentSource } from '../search/magnet.ts';
 import { browseArgsFromQuery, collapseWorks, filterForBrowse, orderBrowse, workKey } from '../search/browse.ts';
 import type { BrowseKind, BrowseOrder, BrowsePeriod } from '../search/browse.ts';
 import { riskySources } from '../search/safety.ts';
@@ -1057,7 +1057,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     ctx.progress(lookText, 'running');
 
     if (stored.merged.directUrl && !stored.merged.magnet) return fail('source_error', 'This result is a plain file, not a torrent, so it can\'t be opened here. Add it from Search.');
-    if (!stored.magnet && stored.merged.magnet) stored.magnet = stored.merged.magnet;
+    if (!stored.magnet && stored.merged.magnet) stored.magnet = withTorrentSource(stored.merged.magnet, stored.merged.torrentUrl);
     if (stored.magnet && !stored.realHash) {
       // A magnet from the result list must name the hash the result is keyed by.
       const claimed = infoHashFromMagnet(stored.magnet);
@@ -1483,6 +1483,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       case 'storage_unavailable': return { plain: "The SD card isn't there.", fixes: ['Put the SD card back', 'Move the download'] };
       case 'files_missing':
       case 'files_changed': return { plain: 'Files were deleted or changed outside Maglev.', fixes: ['Restore the files', 'Stop downloading the missing ones', 'Recheck'] };
+      case 'files_mismatch': return { plain: "Some files that were already in the folder don't match this download.", fixes: ['Open the download and choose Skip them or Replace'] };
       case 'files_foreign': return { plain: 'Files from an earlier install of Maglev are in its folder.', fixes: ['Open the download and pick a folder'] };
       case 'no_peers': return { plain: 'No one is sharing this yet.', fixes: ['Keep trying', 'Remove it'] };
       default: return { plain: 'It is paused.', fixes: ['Resume'] };

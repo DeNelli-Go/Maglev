@@ -8,6 +8,7 @@ import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { PixelIcon } from '../PixelIcon';
 import { useMotion } from '../ui/useMotion';
 import { useOverlayTracking } from '../../utils/overlayTracker';
+import { OverlayScope } from '../../utils/debug/debugControls';
 
 export interface FloatingSheetProps {
   visible: boolean;
@@ -35,7 +36,7 @@ export function FloatingSheet({ visible, onClose, title, subtitle, children, tes
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const m = useMotion();
-  useOverlayTracking(visible);
+  useOverlayTracking(visible, 'card', testID);
 
   // The Modal stays mounted while the card fades out.
   const [mounted, setMounted] = useState(visible);
@@ -93,6 +94,7 @@ export function FloatingSheet({ visible, onClose, title, subtitle, children, tes
   if (!mounted) return null;
 
   return (
+    <OverlayScope.Provider value>
     <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Animated.View style={[styles.scrim, scrimStyle]}>
@@ -115,6 +117,7 @@ export function FloatingSheet({ visible, onClose, title, subtitle, children, tes
         </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
+    </OverlayScope.Provider>
   );
 }
 

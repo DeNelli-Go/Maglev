@@ -76,4 +76,13 @@ export const HIGHLIGHTS: Record<string, Highlight> = {
     note: "Debrid is experimental and needs a paid plan with the service. TorBox Free accounts can't be used from apps. Turn it on in Settings › Debrid services.",
     notesLabel: 'See everything new',
   },
+  '1.5': {
+    title: 'Boost mode: Wi-Fi and mobile data together',
+    body: 'Link and video downloads can use both connections at once, so they finish faster. You set a daily or monthly limit for mobile data.',
+    icon: 'bandwidth',
+    tryRoute: '/settings/speed',
+    tryLabel: 'Turn on Boost mode',
+    note: 'Plus a lot more. See the release notes for everything new.',
+    notesLabel: 'See everything new',
+  },
 };

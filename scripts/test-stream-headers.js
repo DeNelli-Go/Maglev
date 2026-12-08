@@ -8,6 +8,7 @@
  */
 const assert = require('assert');
 const fs = require('fs');
+const { readRustModule } = require('./lib/rust-module');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
@@ -35,7 +36,7 @@ function check(name, fn) {
 const found = read('components/browser/FoundDownload.tsx');
 const types = read('modules/maglev-engine/src/MaglevEngine.types.ts');
 const fetchRs = read('native/maglev-core/src/http_dl/stream/fetch.rs');
-const driver = read('native/maglev-core/src/http_dl/driver.rs');
+const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');
 const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
 const sidecar = read('native/maglev-core/src/http_dl/sidecar.rs');
 
@@ -96,7 +97,9 @@ check('Rust reads RetryOrigin into the retry-only origin of a direct file and ne
 check('Rust parses Origin and Cookies and keeps them in memory per download', () => {
   assert(/rename = "Origin"/.test(driver) && /rename = "Cookies"/.test(driver));
   assert(/host_cookies: Vec<\(String, String\)>/.test(driver), 'Live has no host_cookies');
-  assert(!/host_cookies|origin/.test(sidecar), 'the sidecar must never store them');
+  // The sidecar's own `origin` is the video-identity mark (which video and quality), not the Origin header; tests may name either.
+  const prod = sidecar.split('#[cfg(test)]')[0].replace(/\borigin\b: Option<String>|with_origin\(mut self, origin: Option<String>\)|self\.origin = origin|origin: None|\/\/\/.*$/gm, '');
+  assert(!/host_cookies|cookie|origin/i.test(prod), 'the sidecar must never store them');
 });
 
 check('every ReqCtx is built with origin and host_cookies (probe, stored download, refresh)', () => {

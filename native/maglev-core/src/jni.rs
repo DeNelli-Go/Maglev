@@ -9,7 +9,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, LazyLock};
 
-use jni::objects::{JByteArray, JByteBuffer, JClass, JShortArray, JString};
+use jni::objects::{JByteArray, JByteBuffer, JClass, JObject, JShortArray, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use parking_lot::Mutex;
@@ -99,6 +99,57 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeShutdown(
             None => ok_empty(),
         }
     });
+    reply(&mut env, &out)
+}
+
+/// Boost: the mobile network handle Kotlin holds (0 for none). Turning it off cancels every mobile connection,
+/// those still connecting too, before this returns. Process-wide; needs no engine.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetBoostNetwork(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jni::sys::jlong,
+) -> jstring {
+    let out = guarded(|| {
+        crate::boost::set_network(handle as u64);
+        ok_empty()
+    });
+    reply(&mut env, &out)
+}
+
+/// Boost's setting and mobile data limit: `{"enabled", "limit_bytes", "period": "day"|"month", "month_start_day"}`.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetBoostLimit(
+    mut env: JNIEnv,
+    _class: JClass,
+    json: JString,
+) -> jstring {
+    let out = guarded(|| {
+        let Some(raw) = read_str(&mut env, &json) else { return bad_argument() };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return bad_argument() };
+        let limit = v["limit_bytes"].as_u64().unwrap_or(1_000_000_000);
+        let period = if v["period"] == "month" { crate::boost::Period::Month } else { crate::boost::Period::Day };
+        let start = v["month_start_day"].as_u64().unwrap_or(1) as u32;
+        crate::boost::set_enabled(v["enabled"].as_bool().unwrap_or(false));
+        crate::boost::set_limit(limit, period, start);
+        ok_empty()
+    });
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResetBoostCount(mut env: JNIEnv, _class: JClass) -> jstring {
+    let out = guarded(|| {
+        crate::boost::reset_count();
+        ok_empty()
+    });
+    reply(&mut env, &out)
+}
+
+/// What Kotlin's Boost controller polls: handle, whether a download wants Boost, the limit, the count, the speed.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeBoostStatus(mut env: JNIEnv, _class: JClass) -> jstring {
+    let out = guarded(|| crate::error::ok_envelope(&crate::boost::status_json()));
     reply(&mut env, &out)
 }
 
@@ -747,6 +798,20 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResumeDownload(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResolveExistingDownload(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    action: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &action)) {
+        (Some(id), Some(a)) => guarded(|| with_engine(|e| result_envelope(e.resolve_existing_download(&id, &a)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResumeDownloadAnyway(
     mut env: JNIEnv,
     _class: JClass,
@@ -783,6 +848,19 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRemoveDownload(
         Some(id) => guarded(|| {
             with_engine(|e| result_envelope(e.remove_download(&id, delete_files != 0)))
         }),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeCancelDownload(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => guarded(|| with_engine(|e| result_envelope(e.cancel_download(&id)))),
         None => bad_argument(),
     };
     reply(&mut env, &out)
@@ -1226,6 +1304,97 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSortPreview(
             crate::sort::sort_preview_json_with_folders(&json, &folders)
         }),
         None => r#"{"folder":null,"known":false}"#.to_string(),
+    };
+    reply(&mut env, &out)
+}
+
+/// The provider side of a take-over, as Kotlin gives it: `open(path): Int` (a detached read-only descriptor, or -1)
+/// and `delete(path): Boolean`. Called on this same thread, inside the native call, so no attach is needed.
+struct JavaProviderIo<'a, 'local> {
+    env: &'a mut JNIEnv<'local>,
+    io: &'a JObject<'local>,
+}
+
+impl JavaProviderIo<'_, '_> {
+    fn call(&mut self, name: &str, sig: &str, path: &str) -> Option<jni::objects::JValueOwned<'_>> {
+        let s = self.env.new_string(path).ok()?;
+        let out = self.env.call_method(self.io, name, sig, &[JValue::Object(&s)]);
+        let _ = self.env.delete_local_ref(s);
+        // A Kotlin exception must not stay pending across the next JNI call.
+        if self.env.exception_check().unwrap_or(false) {
+            let _ = self.env.exception_clear();
+            return None;
+        }
+        out.ok()
+    }
+}
+
+impl crate::engine::ProviderIo for JavaProviderIo<'_, '_> {
+    fn open(&mut self, path: &str) -> Option<std::fs::File> {
+        use std::os::unix::io::FromRawFd;
+        let fd = self.call("open", "(Ljava/lang/String;)I", path)?.i().ok()?;
+        // SAFETY: Kotlin detached the descriptor from its ParcelFileDescriptor, so this File is its only owner.
+        (fd >= 0).then(|| unsafe { std::fs::File::from_raw_fd(fd) })
+    }
+
+    fn delete(&mut self, path: &str) -> bool {
+        self.call("delete", "(Ljava/lang/String;)Z", path).and_then(|v| v.z().ok()).unwrap_or(false)
+    }
+}
+
+/// Continue for a torrent held for another app's files. Blocking for as long as the copy takes; call from IO.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeTakeOver<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    id: JString<'local>,
+    io: JObject<'local>,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => {
+            let mut provider = JavaProviderIo { env: &mut env, io: &io };
+            guarded(|| with_engine(|e| result_envelope(e.take_over(&id, &mut provider))))
+        }
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+/// Cancel for a take-over in progress.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeCancelTakeOver(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => guarded(|| with_engine(|e| result_envelope(e.cancel_take_over(&id)))),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+/// Ids whose take-over Android cut short, to run again once the engine is up.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeTakeOversWaiting(mut env: JNIEnv, _class: JClass) -> jstring {
+    let out = guarded(|| with_engine(|e| ok_envelope(&e.take_overs_waiting())));
+    reply(&mut env, &out)
+}
+
+/// Continue for another app's shorter file under a download's name. Blocking for the copy; call from IO.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeTakeOverDownload<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    id: JString<'local>,
+    io: JObject<'local>,
+) -> jstring {
+    let out = match read_str(&mut env, &id) {
+        Some(id) => {
+            let mut provider = JavaProviderIo { env: &mut env, io: &io };
+            guarded(|| with_engine(|e| result_envelope(e.take_over_download(&id, &mut provider))))
+        }
+        None => bad_argument(),
     };
     reply(&mut env, &out)
 }

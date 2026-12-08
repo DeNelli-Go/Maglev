@@ -3,9 +3,9 @@ import type { SortKey, TransferSort } from '../../utils/prefs/transfers';
 import { formatBytes, formatCompactAmount, formatSpeed } from '../../constants/format.ts';
 import { resolvingLine } from '../detail/fileHealthMachine.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from '../../utils/blocks/reasons.ts';
-import { downloadProgress } from '../../utils/downloadCopy.ts';
+import { COPY_FAILED_LEAD, downloadProgress } from '../../utils/downloadCopy.ts';
 import { doneLead } from '../../utils/stats/format.ts';
-import { sortByTypeCopy } from '../../constants/copy.ts';
+import { existingFilesCopy, sortByTypeCopy } from '../../constants/copy.ts';
 import { QUIET_MS } from './flowClock.ts';
 import { actionsFor } from '../detail/errorActions.ts';
 import { ERROR_ACTION_KIND, debridActionLabel, debridDetailCopy, debridErrorCopy, debridRowCopy, type DebridRowActionKind } from '../../utils/debridCopy.ts';
@@ -186,7 +186,7 @@ type StatusRow = Pick<
   TorrentTelemetry,
   | 'state' | 'pausedBy' | 'error' | 'downloadSpeedBytes' | 'uploadSpeedBytes' | 'downloadedBytes' | 'totalSizeBytes'
   | 'includedBytes' | 'progressPercent' | 'etaSeconds' | 'moveProgress' | 'resolvingSecs' | 'peersTotal'
-> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback' | 'peersConnected'>> & { lastKnown?: boolean };
+> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback' | 'copyFailed' | 'peersConnected' | 'readyFiles' | 'allSkipped'>> & { lastKnown?: boolean };
 
 /** What the torrent is working toward: the files the user kept, or everything when none were deselected. */
 function targetBytes(t: Pick<TorrentTelemetry, 'includedBytes' | 'totalSizeBytes'>): number {
@@ -267,6 +267,7 @@ function line(lead: string, tone: StatusTone, pct: number | null, value?: string
   return { text: extra ? `${head}. ${extra}` : head, lead, pct: pct == null ? undefined : `${pct}%`, value, amount, slot, tone };
 }
 
+export const ALL_SKIPPED_TEXT = 'All files skipped';
 const CONNECTING_TEXT = 'Connecting to peers';
 const WAITING_TEXT = 'Waiting for peers';
 
@@ -301,11 +302,25 @@ export function torrentSituation(
   return (opts.quietMs ?? 0) >= QUIET_MS ? 'waiting' : 'quiet';
 }
 
+/** How long "5 ready · 7 to go" replaces the usual lead after files that were already there were counted. */
+export const READY_LEAD_SECS = 60;
+
+/** "5 ready · 7 to go" for the first minute of downloading over files that were already there, else null. */
+export function readyLead(t: { readyFiles?: { ready: number; of: number } | null; activeSecs?: number }): string | null {
+  const r = t.readyFiles;
+  if (!r || r.ready <= 0 || r.of <= r.ready || (t.activeSecs ?? 0) >= READY_LEAD_SECS) return null;
+  return existingFilesCopy.readyLead(r.ready, r.of - r.ready);
+}
+
 /** The status under the bar. `etaLabel` is the hysteresis-stable time left. */
 export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext = {}, opts: StatusOpts = {}): TorrentStatus {
   const total = t.totalSizeBytes > 0 ? formatBytes(t.totalSizeBytes) : '—';
   const right = amountOrSize(t, opts.shortAmount);
   const held = (lead: string, tone: StatusTone) => line(lead, tone, startedPct(t), right.value, right.slot, right.full);
+  // A finished torrent whose move into the chosen folder failed is not saved, whatever state it sits in (seeding, done or paused).
+  if (t.copyFailed && (t.state === 'SEEDING' || t.state === 'COMPLETED' || t.state === 'PAUSED') && isFinished(t)) {
+    return line(COPY_FAILED_LEAD, 'danger', null, total, 'size');
+  }
   switch (t.state) {
     case 'DOWNLOADING': {
       // Torrents never carry `offline`: the engine's block list is how a stalled torrent says why.
@@ -316,7 +331,7 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
       if (situation === 'waiting') return line(WAITING_TEXT, 'muted', startedPct(t), right.value, right.slot, right.full);
       const hasEta = !t.lastKnown && t.etaSeconds >= 0 && etaLabel !== '—';
       const pct = hasEta || flowing ? wholePercent(t) : startedPct(t);
-      const lead = hasEta ? `${etaLabel} left` : 'Downloading';
+      const lead = readyLead(t) ?? (hasEta ? `${etaLabel} left` : 'Downloading');
       if (flowing) {
         // Right side: the amount in the telemetry colour, then the speed.
         const speed = t.downloadSpeedBytes > 0 ? formatSpeed(t.downloadSpeedBytes) : '—';
@@ -330,11 +345,13 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
     case 'SEEDING':
       return line('Done · Seeding', 'accent', null, `↑ ${t.lastKnown ? '—' : formatSpeed(t.uploadSpeedBytes)}`, 'upload');
     case 'PAUSED':
+      // Every file skipped (for example all were removed): nothing is wanted, so no percent, size or Resume.
+      if (t.allSkipped) return line(ALL_SKIPPED_TEXT, 'muted', null);
       if (t.pausedBy === 'seed_metered') return line(`Done · ${pausedReason(t.pausedBy, ctx)}`, 'accent', null, total, 'size');
       if (t.pausedBy === 'seed_limit') return line(doneLead(t.activeSecs, t.finishedAt), 'accent', null, total, 'size');
       // A finished torrent never reads 99%. "Done · {reason}", no percent, the size on the right.
       if (t.pausedBy !== 'storage_full' && isFinished(t)) {
-        const fileTag = t.health === 'files_changed' || t.health === 'files_missing' || t.health === 'files_foreign' ? t.health : null;
+        const fileTag = t.health === 'files_changed' || t.health === 'files_missing' || t.health === 'files_foreign' || t.health === 'files_mismatch' ? t.health : null;
         return line(`Done · ${pausedReason(fileTag ?? t.pausedBy, ctx)}`, 'muted', null, total, 'size');
       }
       // Storage full: the card's button ("Free up space") is the way out.
@@ -356,7 +373,8 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
     case 'QUEUED':
       return held(reasonFor('queued', ctx)!.short, 'muted');
     case 'CHECKING':
-      return line('Checking files', 'muted', t.progressPercent > 0 ? Math.min(99, Math.round(t.progressPercent)) : null, total, 'size');
+      // "2.6 of 4.2 GB" once the check has read some bytes, the size before that.
+      return line('Checking', 'muted', t.progressPercent > 0 ? Math.min(99, Math.round(t.progressPercent)) : null, right.value, right.slot, right.full);
     case 'INITIALIZING':
       if (t.resolvingSecs != null) return line(resolvingLine(t.peersTotal, t.resolvingSecs).replace(/…$/, ''), 'muted', null, '—', 'size');
       return line('Getting info', 'muted', null, '—', 'size');
@@ -405,36 +423,43 @@ export function resumeAnywayLabel(pausedBy: string | null | undefined): string {
 /** Holds with no Resume: the rule would pause the torrent again at once. */
 const GOVERNANCE_HOLDS: ReadonlySet<string> = new Set(['wifi_only', 'vpn_required', 'network_unvalidated', 'seed_metered']);
 
-export type TorrentCardActionKind = 'pause' | 'resume' | 'keepTrying' | 'open' | 'resumeAnyway' | 'freeSpace' | 'setting' | 'choose';
+export type TorrentCardActionKind = 'pause' | 'resume' | 'keepTrying' | 'open' | 'resumeAnyway' | 'freeSpace' | 'setting' | 'choose' | 'cancelCheck';
 export interface TorrentCardAction {
-  icon: 'pause' | 'play' | 'retry' | 'external' | 'speed-limit' | 'trash' | 'settings' | 'folder';
+  icon: 'pause' | 'play' | 'retry' | 'external' | 'speed-limit' | 'trash' | 'settings' | 'folder' | 'close' | 'checkbox-empty';
   label: string;
   kind: TorrentCardActionKind;
   /** The settings screen a `setting` action opens. */
   route?: string;
 }
 
-/** True when a file health tag holds the torrent (`files_changed`, `files_missing` or `files_foreign`). Resume is not offered; the torrent's page is where it is fixed. */
+/** True when a file health tag holds the torrent (`files_changed`, `files_missing`, `files_foreign` or `files_mismatch`). Resume is not offered; the torrent's page is where it is fixed. */
 export function isHeldByFiles(t: { pausedBy?: string | null; health?: string | null }): boolean {
-  const tags = ['files_changed', 'files_missing', 'files_foreign'];
+  const tags = ['files_changed', 'files_missing', 'files_foreign', 'files_mismatch'];
   return (!!t.health && tags.includes(t.health)) || (!!t.pausedBy && tags.includes(t.pausedBy));
 }
 
 /** True when the torrent waits for the user to choose what to do with its folder (Needs your choice). */
 export function needsChoice(t: { pausedBy?: string | null; health?: string | null }): boolean {
-  const tags = ['files_missing', 'files_foreign'];
+  const tags = ['files_missing', 'files_foreign', 'files_mismatch'];
   return (!!t.health && tags.includes(t.health)) || (!!t.pausedBy && tags.includes(t.pausedBy));
 }
 
 /** The card's one button, or null when nothing can be done from the list. */
-export function torrentCardAction(t: Pick<TorrentTelemetry, 'state' | 'pausedBy'> & Partial<Pick<TorrentTelemetry, 'health'>>, ctx: BlockContext = {}): TorrentCardAction | null {
+export function torrentCardAction(t: Pick<TorrentTelemetry, 'state' | 'pausedBy'> & Partial<Pick<TorrentTelemetry, 'health' | 'takingOver' | 'allSkipped'>>, ctx: BlockContext = {}): TorrentCardAction | null {
   switch (t.state) {
+    // Another app's files being taken over: Cancel drops the copy in flight and leaves their files as they were.
+    case 'CHECKING':
+      return t.takingOver ? { icon: 'close', label: existingFilesCopy.checking.cancel, kind: 'cancelCheck' } : null;
     case 'DOWNLOADING':
     case 'SEEDING':
       return { icon: 'pause', label: 'Pause', kind: 'pause' };
     case 'PAUSED': {
       const by = t.pausedBy;
+      // Nothing to resume: the page is where a file is ticked again.
+      if (t.allSkipped) return { icon: 'checkbox-empty', label: 'Choose files', kind: 'choose' };
       // Deleted files, or files from an earlier install: the button opens the torrent's page, where the choice is.
+      // Files that were there and match nothing: the choice is Skip them or Replace, not a folder.
+      if (t.health === 'files_mismatch' || by === 'files_mismatch') return { icon: 'folder', label: 'Choose', kind: 'choose' };
       if (needsChoice(t)) return { icon: 'folder', label: 'Choose folder', kind: 'choose' };
       // Changed files need Recheck on the page, never Resume, even when the user paused it first.
       if (isHeldByFiles(t)) return null;
@@ -841,4 +866,13 @@ export function debridArchiveLine(job: DebridJob): string | null {
   }
   const [top] = [...counts.entries()].sort((a, b) => b[1] - a[1]);
   return top ? debridDetailCopy.archives(top[1], top[0]) : null;
+}
+
+/**
+ * Bytes are arriving and part of the torrent's peers sit on mobile data (Boost). Same rule as a link
+ * download's `segmentsMobile`, so a torrent wears the Boost chevrons and bolt exactly when a link would.
+ * A row still drawn from the saved list has no live numbers, so it never flows.
+ */
+export function torrentBoosting(t: Pick<TorrentTelemetry, 'state' | 'downloadSpeedBytes' | 'peersMobile'> & { lastKnown?: boolean }): boolean {
+  return t.state === 'DOWNLOADING' && !t.lastKnown && t.downloadSpeedBytes > 0 && (t.peersMobile ?? 0) > 0;
 }

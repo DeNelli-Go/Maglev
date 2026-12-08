@@ -17,7 +17,9 @@ import { useSettings } from '../../context/SettingsContext';
 import { SaveToChoice, useSaveRoot } from './SaveToChoice';
 import { saveFolder } from './saveTo';
 import { pageUrlOption } from './pageUrlOption';
-import { preferredFoundFileName } from './defaultName';
+import { getBrowserPrefs } from '../../utils/prefs/browser';
+import { browserTag, statsOption } from '../../utils/stats/tag';
+import { playlistKind, preferredFoundFileName } from './defaultName';
 import { categoryIdForFolder } from '../../utils/sortDestination';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
 import { RelinkChoice } from '../transfers/RelinkChoice';
@@ -39,6 +41,8 @@ export interface DownloadTarget {
   /** The user agent the page used. Sent as the User-Agent. */
   userAgent: string;
   installer?: boolean;
+  /** The page built the file itself; `url` is a one-off address for the copy Maglev holds, so the sheet names the page instead. */
+  fromPage?: boolean;
 }
 
 type Phase = 'probing' | 'ready' | 'error' | 'adding';
@@ -69,9 +73,12 @@ export function FoundDownloadSheet({
   onView,
   relink = null,
   onRelinkDone,
+  onStream,
 }: {
   target: DownloadTarget | null;
   onClose: () => void;
+  /** The link turned out to be a video playlist: the caller opens the stream sheet for it. */
+  onStream?: (target: DownloadTarget, kind: 'hls' | 'dash') => void;
   /** Opens the new download in Transfers (the View action on the notice). */
   onView?: (id: string) => void;
   relink?: RelinkTarget | null;
@@ -102,8 +109,9 @@ export function FoundDownloadSheet({
 
   const url = target?.url ?? null;
   useEffect(() => {
-    if (!url || !target) return;
+    // Closing the sheet counts as a new probe too, so an answer that lands after it can't open the stream sheet.
     const mine = ++token.current;
+    if (!url || !target) return;
     editedRef.current = false;
     setPhase('probing');
     setProbe(null);
@@ -123,14 +131,18 @@ export function FoundDownloadSheet({
             probeName: res.name,
             itemName: target.name,
             pageUrl: target.pageUrl,
-            mime: target.mime,
+            mime: res.contentType || target.mime,
           });
           if (nextName) setName(nextName);
         }
         setPhase('ready');
         return;
       }
-      setMessage(probeErrorView(res.code, res.debugMessage, res.httpStatus).body);
+      if ((res.code ?? '').toUpperCase() === 'IS_STREAM' && onStream) {
+        onStream(target, playlistKind(target.mime, url) ?? 'hls');
+        return;
+      }
+      setMessage(probeErrorView(res.code, res.debugMessage, res.httpStatus, 'sheet').body);
       setPhase('error');
     })();
     // The target object changes with every render of the parent; the link and a retry decide a new probe.
@@ -220,6 +232,7 @@ export function FoundDownloadSheet({
       headers,
       ...partsSegments(),
       ...pageUrlOption(t.pageUrl),
+      ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
       ...(edited ? { name: clean } : {}),
       ...(folder ? { folder } : {}),
       sort: !folder && sortEnabled,
@@ -263,7 +276,7 @@ export function FoundDownloadSheet({
   }
 
   return (
-    <FloatingSheet visible={target != null} onClose={dismiss} title="Download" subtitle={hostOf(t.url)}>
+    <FloatingSheet visible={target != null} onClose={dismiss} title="Download" subtitle={hostOf(t.fromPage ? t.pageUrl || t.url : t.url)}>
       <View style={styles.body}>
         <TextField
           onSurface

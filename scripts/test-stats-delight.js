@@ -19,12 +19,17 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const MBy = 1024 ** 2;
 
 function rawDb(d = new DatabaseSync(':memory:')) {
-  return {
+  const self = {
     raw: d,
     exec: async (sql) => { d.exec(sql); },
     run: async (sql, p = []) => ({ changes: Number(d.prepare(sql).run(...p).changes) }),
     all: async (sql, p = []) => d.prepare(sql).all(...p).map((r) => ({ ...r })),
+    tx: async (fn) => {
+      d.exec('BEGIN IMMEDIATE');
+      try { const r = await fn(self); d.exec('COMMIT'); return r; } catch (e) { d.exec('ROLLBACK'); throw e; }
+    },
   };
+  return self;
 }
 
 async function main() {
@@ -107,10 +112,9 @@ async function main() {
     const db = rawDb();
     await Schema.migrate(db);
     const store = Store.createStatsStore(db, () => ({ keepStats: true, mobileLimitMb: null }));
-    let baseline = null;
     let now = 0;
     const r = Rec.createRecorder({
-      store, prefs: () => ({ keepStats: true, mobileLimitMb: null }), baselineIO: { load: () => baseline, save: (x) => { baseline = x; } },
+      store, prefs: () => ({ keepStats: true, mobileLimitMb: null }),
       origin: () => ({ source: null, category: null }), now: () => now, tz: () => 0, tickMs,
     });
     return { store, r, at: (n) => { now = n; } };
@@ -265,12 +269,12 @@ async function main() {
 
   // ---- fire and the streak flag
   console.log('streak card');
-  check('the streak card flag is OFF by default', D.SHOW_STREAK_CARD === false);
+  check('the streak card is always on: the flag is gone', D.SHOW_STREAK_CARD === undefined);
   check('broken or no streak is an ember', D.fireStage(0) === 0);
   check('a streak starts at the flame', D.fireStage(1) === 1 && D.fireStage(2) === 1 && D.fireStage(6) === 1);
   check('a week of days is a full fire', D.fireStage(7) === 2 && D.fireStage(40) === 2);
-  const kit = read('components/stats/StatsKit.tsx');
-  check('the kit renders the streak card only behind the flag', /SHOW_STREAK_CARD/.test(kit));
+  const rec = read('components/stats/RecordsSection.tsx');
+  check('Records draws the streak card with its fire', /<Fire stage=/.test(rec) && !/SHOW_STREAK_CARD/.test(rec));
 
   // ---- settings order: About, Updates, Stats (Stats last)
   console.log('settings order');

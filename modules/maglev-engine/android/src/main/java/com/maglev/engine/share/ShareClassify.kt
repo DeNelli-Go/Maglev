@@ -18,10 +18,12 @@ object ShareClassify {
     private val WEB_URL = Regex("https?://[^\\s\"'<>]+", I)
     private val LOCAL_URI = Regex("^(?:content|file)://[^\\s\"'<>]+", I)
     private val TRAILING = Regex("[.,;:!?)\\]}]+$")
-    private val BTIH = Regex("(?:^|[?&])xt=urn:btih:([a-z0-9]+)", I)
+    // A magnet may carry its colons percent-encoded; the add screen reads those too.
+    private val BTIH = Regex("(?:^|[?&])xt=urn(?::|%3A)btih(?::|%3A)([a-z0-9]+)", I)
     private val TORRENT_MIME = Regex("^application/x-(?:bittorrent|torrent)$")
     private val PAGE_MIME = Regex("^(?:text/html|application/xhtml\\+xml)$")
-    private val TYPED_MIME = Regex("^(?:application|video|audio)/")
+    /** A type a browser attaches to a download. Not text/: shared text arrives as text/plain, and that is not a file. */
+    private val TYPED_MIME = Regex("^(?:application|video|audio|image|font|binary)/")
 
     val FILE_EXTENSIONS = setOf(
         "zip", "7z", "rar", "tar", "gz", "tgz", "xz", "bz2", "iso", "img", "dmg", "exe", "msi", "apk", "deb",
@@ -123,6 +125,28 @@ object ShareClassify {
         if (TYPED_MIME.containsMatchIn(type)) return ShareClass(ShareKind.FILE_LINK, url, if (known) seg else null, null)
         if (known) return ShareClass(ShareKind.FILE_LINK, url, seg, null)
         return ShareClass(ShareKind.WEB_PAGE, url, null, null)
+    }
+
+    /**
+     * A link that came through "Open with" (the browser alias): the link is the whole address, not text to search, so it is
+     * judged stricter than a share. A magnet in the query is not a magnet, and `?f=a.torrent` or `?f=a.zip` is a page:
+     * only the path says what the link is. A type or a file name a download manager sent with it counts as a file.
+     * Never returns [ShareKind.MAGNET] or [ShareKind.NONE].
+     */
+    fun classifyWebLink(url: String, mime: String?, fileName: String?): ShareClass {
+        val link = url.trim()
+        val type = (mime ?: "").substringBefore(';').trim().lowercase()
+        val seg = lastSegment(link)
+        val torrentExt = Regex("\\.torrent$", I)
+        fun torrent(name: String?) = ShareClass(ShareKind.TORRENT_FILE, link, name?.replace(torrentExt, "")?.ifEmpty { null }, null)
+        if (TORRENT_MIME.matches(type) || torrentExt.containsMatchIn(seg)) return torrent(if (torrentExt.containsMatchIn(seg)) seg else null)
+        if (PAGE_MIME.matches(type)) return ShareClass(ShareKind.WEB_PAGE, link, null, null)
+        val named = (fileName ?: "").replace('\\', '/').substringAfterLast('/').trim()
+        if (torrentExt.containsMatchIn(named)) return torrent(named)
+        val known = FILE_EXTENSIONS.contains(extensionOf(seg))
+        if (known) return ShareClass(ShareKind.FILE_LINK, link, seg, null)
+        if (TYPED_MIME.containsMatchIn(type) || named.isNotEmpty()) return ShareClass(ShareKind.FILE_LINK, link, named.ifEmpty { null }, null)
+        return ShareClass(ShareKind.WEB_PAGE, link, null, null)
     }
 
     /**

@@ -70,7 +70,15 @@ export const fmtSpeed = (bps: number): string => {
   return `${p.n} ${p.unit}`;
 };
 
-export const fmtHour = (h: number): string => `${String(h).padStart(2, '0')}:00`;
+/** The top of an hour in the device's own clock style, formatted like the browser history times (12-hour or 24-hour by locale). */
+export const fmtHour = (h: number): string => {
+  const hour = ((Math.floor(h) % 24) + 24) % 24;
+  try {
+    return new Date(2000, 0, 1, hour, 0).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  } catch {
+    return `${String(hour).padStart(2, '0')}:00`;
+  }
+};
 export const fmtDays = (n: number): string => `${n} ${n === 1 ? 'day' : 'days'}`;
 export const fmtCount = (n: number): string => Math.round(n).toLocaleString('en-US');
 export const dayLabel = dayLabelOf;
@@ -120,17 +128,9 @@ export function rangeCaption(r: StatsRange, today: number): string {
   return r.kind === 'week' && p === 'this week' ? 'downloaded this week so far' : `downloaded ${p}`;
 }
 
-/** The sheet's "Period" row: "November", "2026", "This week". */
-export function periodName(r: StatsRange, today: number): string {
-  const p = partsOf(r.start);
-  if (r.kind === 'year') return String(p.y);
-  if (r.kind === 'month') return `${MONTH_FULL[p.m]}${p.y === partsOf(today).y ? '' : ` ${p.y}`}`;
-  return weekName(r, today);
-}
-
 export const categoryLabel = (key: string): string => CATEGORY_LABELS[key] ?? (key === 'other' ? 'Other' : 'Unsorted');
 
-const SOURCE_WORDS: Record<string, string> = { link: 'links', share: 'shared to Maglev', feed: 'feeds', watch: 'watched pages', search: 'search' };
+const SOURCE_WORDS: Record<string, string> = { link: 'links', share: 'shared to Maglev', torrent: 'torrents', video: 'video sites', browser: 'browser', debrid: 'debrid', feed: 'feeds', watch: 'watched pages', search: 'search' };
 /** Where an item came from, in plain words. Every search provider reads "search". */
 export const sourceLabel = (s: string): string => SOURCE_WORDS[s] ?? 'search';
 

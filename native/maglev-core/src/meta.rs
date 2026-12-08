@@ -48,6 +48,10 @@ pub struct PendingAdd {
     /// Sum of the file lengths, known once the metadata is: a held torrent shows its size.
     #[serde(default)]
     pub total_bytes: u64,
+    /// After a take-over: the files still another app's, because nothing in them matched. They are kept out of the
+    /// torrent and asked about (`files_mismatch`) instead of being opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub foreign_left: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -70,7 +74,7 @@ pub struct TorrentMeta {
     pub sequential: bool,
     pub last_error: Option<ErrorInfo>,
     pub pending: Option<PendingAdd>,
-    /// Health tag: `files_missing`, `files_foreign`, `files_changed`, `storage_full`,
+    /// Health tag: `files_missing`, `files_foreign`, `files_mismatch`, `files_changed`, `storage_full`,
     /// `storage_unavailable` or `no_peers`. While set the planner keeps the torrent paused.
     pub health: Option<String>,
     /// Files whose verified data was found gone when the engine started (deleted while it was closed).
@@ -80,6 +84,25 @@ pub struct TorrentMeta {
     /// The folder a "Pick a folder" answer left the torrent's old files in. Shown on the torrent page
     /// while that folder exists.
     pub old_folder: Option<String>,
+    /// Why a `files_foreign` hold waits: `longer` when a file of the same name in the folder is bigger than the
+    /// torrent's file, None for an earlier install's files. Only read while `health` is `files_foreign`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold_reason: Option<String>,
+    /// Counts of what the folder held when the torrent was held for another app's files. Only read while
+    /// `health` is `files_foreign`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub existing: Option<crate::types::ExistingFiles>,
+    /// Indices of the files that were already Maglev's own in the folder when the torrent was added. librqbit's
+    /// check hasn't ended while this isn't empty, and the planner leaves the torrent alone until it has: only
+    /// then is it known which of them match (`files_mismatch`) before anything is written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gate: Vec<u32>,
+    /// What the check found of the files in `gate`: how many are whole, out of the files the torrent downloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready: Option<crate::types::ReadyFiles>,
+    /// Files that were there and match no piece. Only read while `health` is `files_mismatch`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mismatch: Vec<u32>,
     /// Wall-clock milliseconds when a magnet started looking for its metadata.
     /// Set when the magnet is added, cleared when the metadata arrives.
     pub resolving_since_ms: Option<i64>,
@@ -101,6 +124,24 @@ pub struct TorrentMeta {
     /// True when Maglev fell back to the root download folder because the type folder wasn't writable.
     #[serde(default)]
     pub sort_fallback: bool,
+    /// The Stats tag the app gave with the add. Absent for torrents added before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stats: Option<crate::types::StatsTag>,
+    /// Whether any of the torrent's files was already on disk when it was added, looked up before librqbit opened
+    /// any. None until that look-up ran (a magnet still reading its metadata, a torrent from before it existed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files_were_there: Option<bool>,
+    /// Another app's files being taken over (Continue): not empty from the start of the run until it ends, so a run
+    /// Android cut short is started again once the engine is up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takeover: Vec<u32>,
+    /// Why the last take-over stopped, for the "Can't use these files" sheet. Cleared by the next one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takeover_failed: Option<crate::takeover::TakeoverFailed>,
+    /// Names Maglev's copies were saved under when a file came back at their own name during a take-over, so the
+    /// question about that file can say where Maglev's copy is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept_aside: Vec<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -307,8 +348,13 @@ mod tests {
         t.bytes_mobile = 10;
         s.insert("abc", TorrentMeta { timing: t.clone(), ..Default::default() });
         s.insert("old", TorrentMeta { added_at: 1, ..Default::default() });
+        let tag = crate::types::StatsTag { via: Some("share".into()), ..Default::default() };
+        s.update("abc", |m| m.stats = Some(tag.clone()));
         s.save().unwrap();
         let s2 = MetaStore::load(&dir);
+        // The Stats tag is kept with the torrent; a record from before it has none.
+        assert_eq!(s2.get("abc").unwrap().stats, Some(tag));
+        assert_eq!(s2.get("old").unwrap().stats, None);
         assert_eq!(s2.get("abc").unwrap().timing, t);
         assert_eq!(s2.get("old").unwrap().timing, Timing::default());
         let _ = std::fs::remove_dir_all(&dir);

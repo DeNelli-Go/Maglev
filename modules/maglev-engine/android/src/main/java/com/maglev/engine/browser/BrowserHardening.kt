@@ -30,6 +30,42 @@ object NavRules {
      */
     fun trustedJump(gesture: Boolean, nthInGesture: Int, inputAgeMs: Long?): Boolean =
         gesture && nthInGesture == 0 && inputAgeMs != null && inputAgeMs in 0..JUMP_MS
+
+    /** A switch applies to the normalized sending site. A tap can vouch for a link, but never for its server hops. */
+    fun blocksRedirect(
+        sourceHost: String?,
+        destinationHost: String?,
+        blockedHosts: Set<String>,
+        serverRedirect: Boolean,
+        trustedTap: () -> Boolean,
+    ): Boolean =
+        RegistrableHost.siteOf(sourceHost) in blockedHosts &&
+            !RegistrableHost.sameSite(sourceHost, destinationHost) &&
+            (serverRedirect || !trustedTap())
+
+    /** An automatic app handoff leaves the site even when the app link has no host. */
+    fun blocksAppRedirect(
+        sourceHost: String?,
+        blockedHosts: Set<String>,
+        serverRedirect: Boolean,
+        trustedTap: () -> Boolean,
+    ): Boolean =
+        RegistrableHost.siteOf(sourceHost) in blockedHosts && (serverRedirect || !trustedTap())
+
+    fun allowsRedirect(
+        sourceHost: String?,
+        destinationHost: String?,
+        blockedSites: Set<String>,
+        pairs: Set<Pair<String, String>>,
+    ): Boolean {
+        val source = sourceHost?.trim()?.lowercase()?.trimEnd('.') ?: return false
+        val destination = destinationHost?.trim()?.lowercase()?.trimEnd('.') ?: return false
+        if (RegistrableHost.siteOf(source) !in blockedSites) return false
+        // A leading "www." is the same place to a person, so a saved pair matches with or without it. Any other subdomain stays exact.
+        val from = source.removePrefix("www.")
+        val to = destination.removePrefix("www.")
+        return pairs.any { (s, d) -> s.trim().lowercase().trimEnd('.').removePrefix("www.") == from && d.trim().lowercase().trimEnd('.').removePrefix("www.") == to }
+    }
 }
 
 /** User activation since the previous history entry. Main thread only. */
@@ -181,6 +217,12 @@ object HttpsFirst {
 
     /** An error or SSL failure for [failedUrl] while the upgrade of [pendingHost] had not loaded yet. */
     fun isUpgradeFailure(pendingHost: String?, failedUrl: String?): Boolean = sameHost(pendingHost, failedUrl)
+
+    /**
+     * What to tell the user when a main-frame address has no host: `redirectNotFound` when a server redirect led there,
+     * `notFound` for an address the user typed or tapped. Neither is a certificate problem.
+     */
+    fun notFoundReason(viaRedirect: Boolean): String = if (viaRedirect) "redirectNotFound" else "notFound"
 
     /** The server answered the https try with a redirect to http on the same host: a loop. */
     fun isLoop(pendingHost: String?, redirectUrl: String): Boolean =

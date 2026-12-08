@@ -76,23 +76,24 @@ function applyMainActivity(src) {
 
 // --- Quick share ---
 const QUICK_ACTIVITY = 'com.maglev.engine.share.QuickShareActivity';
+/** Fully qualified, like the app icon aliases, so the PR and beta builds (another applicationId) resolve the same class. */
+const OPEN_WEB_LINK = 'com.maglev.OpenWebLink';
 const A = 'android.intent.action.';
 const C = 'android.intent.category.';
 /** Shown in the text-selection menu (per-filter label: https://developer.android.com/guide/topics/manifest/intent-filter-element#label). */
 const PROCESS_TEXT_LABEL = 'Download with Maglev';
 const TORRENT_TYPES = ['application/x-bittorrent', 'application/x-torrent'];
 /**
- * Types a browser can attach to an http(s) VIEW. A filter with a mime type matches only an intent that carries a
- * matching data type; a plain link tap has none, so ordinary browsing never reaches Maglev.
- * https://developer.android.com/guide/components/intents-filters#DataTest  No APK on purpose.
+ * Types a browser can attach to an http(s) VIEW when it hands a download to another app. A filter with a mime type
+ * matches only an intent that carries a matching data type; a plain link tap has none, so ordinary browsing never
+ * reaches Maglev. https://developer.android.com/guide/components/intents-filters#DataTest
+ * Whole families, not a list of file types: Firefox and its forks send the server's Content-Type as is, and a server
+ * can send any type for a file (an APK, a disk image, a photo, a Word file). A short list left Maglev out of their
+ * download prompt for every type it missed, while other download managers that declare every type showed up. No text/*
+ * on purpose: an app that opens a page with type text/html must never offer Maglev, and a link typed text/plain
+ * reads as a page to the card.
  */
-const WEB_MIME_TYPES = [
-  'application/octet-stream', 'application/zip', 'application/x-zip-compressed', 'application/x-7z-compressed',
-  'application/vnd.rar', 'application/x-rar-compressed', 'application/x-iso9660-image',
-  'application/x-bittorrent', 'application/pdf', 'application/x-msdownload', 'application/force-download',
-  'binary/octet-stream', 'application/gzip', 'application/x-gzip', 'application/x-tar', 'application/epub+zip',
-  'video/*', 'audio/*',
-];
+const WEB_MIME_TYPES = ['application/*', 'binary/octet-stream', 'video/*', 'audio/*', 'image/*', 'font/*'];
 
 /**
  * Download manager pickers (issue #89). Kiwi and its forks fill "External download
@@ -142,18 +143,45 @@ function quickShareFilters() {
     // https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT
     filter(['PROCESS_TEXT'], ['DEFAULT'], [{ mimeType: 'text/plain' }], PROCESS_TEXT_LABEL),
     // Other browsers, typed downloads. BROWSABLE + DEFAULT because Firefox and android-components browsers list external
-    // download managers with CATEGORY_BROWSABLE (Browsers.findResolvers), and Android only matches filters that declare
-    // every category the intent carries. A plain link tap has no type, so it still never matches. A page can start a
-    // BROWSABLE VIEW, so QuickShareActivity always shows the card for it (issue #171).
+    // download managers with VIEW + the download URL + its Content-Type + CATEGORY_BROWSABLE (Browsers.findResolvers),
+    // and Android only matches filters that declare every category the intent carries. They then drop every app that
+    // also answers an untyped VIEW of a sample page, so Maglev must never answer one. A page can start a BROWSABLE VIEW,
+    // so QuickShareActivity always shows the card for it.
     // https://github.com/mozilla-firefox/firefox/blob/main/mobile/android/android-components/components/support/utils/src/main/java/mozilla/components/support/utils/Browsers.kt
+    // https://github.com/mozilla-firefox/firefox/blob/main/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/DownloadsFeature.kt
     filter(['VIEW'], ['BROWSABLE', 'DEFAULT'], [
       { scheme: 'http' }, { scheme: 'https' },
       ...WEB_MIME_TYPES.map((mimeType) => ({ mimeType })),
     ]),
-    // Download manager pickers (Kiwi, issue #89): no type, file paths only. DEFAULT only, never BROWSABLE: a BROWSABLE
-    // filter would offer "Open in Maglev" on every .zip or .mp4 link a page opens.
+    // Download manager pickers (Kiwi, issue #89): no type, file paths only. DEFAULT only, never BROWSABLE: before
+    // Android 12 a BROWSABLE one would offer "Open in Maglev" on every .zip or .mp4 link a page opens, and Chrome would
+    // count Maglev as the app for those links. From Android 12 on a link tap or an "Open with" list for a web link only
+    // reaches browsers and apps verified for that site, so BROWSABLE would not add Maglev there either.
+    // https://developer.android.com/about/versions/12/behavior-changes-all#web-intent-resolution
     filter(['VIEW'], ['DEFAULT'], pickerData()),
   ];
+}
+
+/**
+ * Makes Maglev a browser in Android's eyes, so "Open with" lists it for a plain web link. Android counts a filter as a
+ * browser's when it is VIEW + BROWSABLE with http or https and no host; the default browser role also needs DEFAULT and
+ * a filter with no mime type. So this filter must never get a host, a path or a type, or Maglev stops counting.
+ * It is an alias, not a second filter on the card: an alias can be switched off on its own (Settings › Browser), and it
+ * has its own component name, which Firefox and its forks key on when they drop apps that answer a plain page from
+ * their download prompt. The alias gets dropped there; the card, which answers the typed download, stays listed.
+ * Enabled in the manifest so it is on for new installs and updates before the app is ever opened.
+ * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/content/IntentFilter.java
+ */
+function openWebLinkAlias() {
+  return {
+    $: {
+      'android:name': OPEN_WEB_LINK,
+      'android:targetActivity': QUICK_ACTIVITY,
+      'android:exported': 'true',
+      'android:enabled': 'true',
+    },
+    'intent-filter': [filter(['VIEW'], ['DEFAULT', 'BROWSABLE'], [{ scheme: 'http' }, { scheme: 'https' }])],
+  };
 }
 
 /** True for a MainActivity filter the card now owns: any SEND, a magnet, or a .torrent type or path. */
@@ -192,6 +220,8 @@ function applyQuickShareManifest(manifest) {
   if (at >= 0) activities[at] = quick;
   else activities.push(quick);
   app.activity = activities;
+  // Keep the app icon aliases (withAppIcons) and replace only this one.
+  app['activity-alias'] = [...(app['activity-alias'] || []).filter((a) => !(a.$ && a.$['android:name'] === OPEN_WEB_LINK)), openWebLinkAlias()];
   return manifest;
 }
 
@@ -229,4 +259,5 @@ module.exports = withShareIntents;
 module.exports.applyMainActivity = applyMainActivity;
 module.exports.KOTLIN = KOTLIN;
 module.exports.applyQuickShareManifest = applyQuickShareManifest;
+module.exports.OPEN_WEB_LINK = OPEN_WEB_LINK;
 module.exports.PROCESS_TEXT_LABEL = PROCESS_TEXT_LABEL;

@@ -6,6 +6,7 @@ import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
 import { ExperimentalTag } from './ExperimentalTag';
 import { FocusAnchor, rowKey } from '../settings/settingsFocus';
+import { RowTitleScope, useDebugButton } from '../../utils/debug/debugControls';
 
 export interface ListRowProps {
   title: string;
@@ -29,6 +30,8 @@ export interface ListRowProps {
   accessibilityLabel?: string;
   accessibilityHint?: string;
   testID?: string;
+  /** Ref to the row's pressable, so a sheet it opens can return screen reader focus to it. */
+  pressableRef?: React.Ref<any>;
 }
 
 export function ListRow(props: ListRowProps) {
@@ -55,10 +58,12 @@ function ListRowBody({
   accessibilityLabel,
   accessibilityHint,
   testID,
+  pressableRef,
 }: ListRowProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const tint = destructive ? colors.danger : colors.text;
+  useDebugButton(title, disabled ? undefined : onPress);
 
   const body = (
     <>
@@ -82,7 +87,7 @@ function ListRowBody({
           </Text>
         )}
         {subtitle ? (
-          <Text style={[styles.subtitle, subtitleTone === 'danger' && { color: colors.danger }]} numberOfLines={2}>
+          <Text style={[styles.subtitle, subtitleTone === 'danger' && { color: colors.danger }]} >
             {subtitle}
           </Text>
         ) : null}
@@ -90,7 +95,9 @@ function ListRowBody({
       {selected !== undefined ? (
         <View style={styles.check}>{selected ? <PixelIcon name="check" size={20} color={colors.accentText} /> : null}</View>
       ) : accessory ? (
-        <View>{accessory}</View>
+        <View>
+          <RowTitleScope.Provider value={title}>{accessory}</RowTitleScope.Provider>
+        </View>
       ) : (
         <>
           {value ? (
@@ -122,6 +129,7 @@ function ListRowBody({
   }
   return (
     <PressableScale
+      pressableRef={pressableRef}
       onPress={onPress}
       disabled={disabled}
       testID={testID}

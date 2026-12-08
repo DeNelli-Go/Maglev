@@ -151,14 +151,20 @@ check('request interception fails blocked loads as a network error and counts pe
   assert(isFrame, 'RequestType.isFrame missing');
   assert(/"Sec-Fetch-Dest"[\s\S]*?"iframe"[\s\S]*?"frame"/.test(isFrame[0]), 'Sec-Fetch-Dest decides when WebView passes it');
   assert(/"Upgrade-Insecure-Requests"/.test(isFrame[0]) && /"application\/xhtml\+xml"/.test(isFrame[0]), 'navigation headers decide when it does not');
-  assert(/"text\/html" -> return if \(isFrame\(headers\)\) "subdocument" else "other"/.test(rtype), 'an HTML request is a frame only when isFrame says so');
+  assert(/first == "text\/html" -> return if \(isFrame\(headers\)\) listOf\("subdocument"\) else listOf\("other", "xmlhttprequest"\)/.test(rtype), 'an HTML request is a frame only when isFrame says so');
+  // A player's playlist, segments and byte-range reads are tried as media and XHR, and blocked when one blocks and none has an
+  // exception over it, so a list's typed player exception wins over an untyped domain rule while a typed block still holds.
+  assert(/in media, in streams -> return PLAYER/.test(rtype) && /header\(headers, "Range"\) != null\) return PLAYER/.test(rtype), 'player requests are media or XHR');
+  assert(/val types = RequestType\.candidates\(false, headers, url\)/.test(view) && /1 -> blocked = true\s*2 -> return false/.test(view) && /return blocked/.test(view), 'blocked when a candidate blocks and none is excepted');
+  assert(/val frame = frameSource\(request\.requestHeaders, page\)/.test(view) && /val from = if \(frame != null && type !in LOADED_BY_STYLESHEETS\) frame else source/.test(view), 'a cross-site frame\'s requests are judged against that frame');
+  assert(/"media" !in types && CnameUncloak\.eligible\(host, page\)/.test(view), 'a first-party video is not uncloaked into a third party');
   assert(/EMPTY_FRAME =[\s\S]*?background:transparent/.test(view), 'the frame page is transparent');
   const scripts = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticScripts.kt`);
   const bridge = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/CosmeticBridge.kt`);
   assert(scripts.includes('b.blockFrame') && bridge.includes('fun blockFrame'), 'refused iframes are collapsed through a yes/no bridge call');
   assert(scripts.includes('b.blockBeacon') && bridge.includes('fun blockBeacon'), 'beacons are checked through a yes/no bridge call');
   // A $redirect stub is still served as a 200 the page can load.
-  assert(/RedirectResponse\.responseFor\(url, source, type, method\) \?: failedLoad\(headers\)/.test(view), 'redirects first, then the failure');
+  assert(/val stub = types\.firstNotNullOfOrNull \{ RedirectResponse\.responseFor\(url, from, it, method\) \}\n[^\n]*\n\s*return stub \?: failedLoad\(headers\)/.test(view), 'redirects first, then the failure');
   const redirect = stripKotlinComments(read(`${BROWSER}/filters/RedirectResponse.kt`));
   assert(/200,\s*"OK"/.test(redirect), 'redirect resources are a 200');
   // The page counter moves once per blocked sub-resource, in the view's own check only.
@@ -216,7 +222,28 @@ check('page scan bridge exposes exactly one method and validates input', () => {
   assert(scan.includes('MAX_REPORT_CHARS') && scan.includes('"n"'), 'size cap and nonce');
   assert(scan.includes('requestMediaKeySystemAccess'), 'EME detection');
   assert(/addJavascriptInterface\(bridge, PageScan\.BRIDGE_NAME\)/.test(view), 'only the scan bridge is added');
-  assert.strictEqual((view.match(/addJavascriptInterface\(/g) || []).length, 1, 'no other JS interface');
+  // The one other interface is the file bridge (blob: and data: downloads). It takes a slice only for a job this side
+  // accepted after the tap rule, and every call that starts or reports a job carries the view's key.
+  assert(/addJavascriptInterface\(fileJobs\.bridge, PageFileJobs\.BRIDGE_NAME\)/.test(view), 'the file bridge is added by name');
+  assert.strictEqual((view.match(/addJavascriptInterface\(/g) || []).length, 2, 'no other JS interface');
+  const jobs = read(`${BROWSER}/PageFileJobs.kt`);
+  assert(jobs.includes('it.state == State.ACTIVE && it.secret == secret'), 'a slice is taken only for an accepted job, with its secret');
+  assert(jobs.includes('optString("k") == key'), 'a job starts only with the view key');
+  assert(jobs.includes('host.userAsked(true)'), 'the download hold rule decides before anything is copied');
+  assert(jobs.includes('MAX_BYTES') && jobs.includes('MAX_CHUNK_CHARS'), 'size caps');
+  assert(view.includes('fileJobs.abortAll()'), 'a copy in flight is dropped on navigation and on destroy');
+  // Blobs from script-made links: the hook is there before the page's scripts, keeps the blob (a revoked address cannot be
+  // read), also sees synthetic click events, and only acts in the top frame.
+  assert(/addDocumentStartJavaScript\(w, fileJobs\.script\(\)/.test(view), 'the file hook is a document-start script');
+  assert(jobs.includes('URL.createObjectURL = function') && jobs.includes('S.blobs[url]'), 'the blob is kept when its address is made');
+  assert(jobs.includes('EventTarget.prototype.dispatchEvent') && jobs.includes('HTMLAnchorElement.prototype.click'), 'both ways a script clicks a link are seen');
+  assert(jobs.includes('window.top !== window'), 'only the top frame is hooked');
+  assert(!/var B = window\.MaglevFileBridge/.test(jobs), 'the bridge is looked up at each call, not once at install');
+  // A failed phone check must be readable: pull request builds log each step of a page-built file, whether the hook and
+  // bridge are in the page after a load, and the page's own script errors. The released app writes none of it.
+  assert(/fun trace\(line: String\)/.test(jobs) && jobs.includes('blob reported by the page') && jobs.includes('blob refused: '), 'each step of a page-built file is traced');
+  assert(/override fun trace\(line: String\) \{\s*if \(prBuild\) Log\.i\(FILE_TAG, line\)/.test(view), 'tracing is for pull request builds only');
+  assert(/onConsoleMessage[\s\S]{0,160}if \(prBuild &&/.test(view) && view.includes('traceFileHook(view)'), 'page errors and the hook check are logged in pull request builds only');
 });
 
 check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s timeouts', () => {

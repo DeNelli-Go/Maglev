@@ -1,8 +1,10 @@
 // Video sites. Pure helpers: which links are video pages, and the quality list built from the format list the
 // native side reads from the page. Plain node can import this file.
 import { sizeLabel } from '../constants/format.ts';
+import { videoSitesCopy } from '../constants/copy.ts';
 import type { AudioCodec, AudioSource } from './audioLadder.ts';
 import { VIDEO_HOST_RULES } from '../constants/videoHosts.generated.ts';
+import { snapchatCopy } from '../constants/copy.ts';
 
 /**
  * Hosts whose links can be video pages, not files. A subdomain counts (m.youtube.com, www.instagram.com). The list is
@@ -145,6 +147,8 @@ export interface VideoSiteOption {
   label: string;
   /** The short edge of the picture, which is what the label shows (a 720x1280 phone video is 720p). Null for audio and unknown sizes. */
   height: number | null;
+  /** True for an HDR row ("2160p HDR"): a 10-bit picture that keeps its HDR colour. Always its own choice, never what a quality setting or a Quick card picks. */
+  hdr?: boolean;
   /** True for the audio-only row. */
   audioOnly: boolean;
   /** True when Audio only fetches a single combined video file and copies its sound track into `.m4a`. */
@@ -190,12 +194,36 @@ export interface VideoSiteInfo {
   postVideos: number | null;
   /** The page address yt-dlp settled on (`webpage_url`), so a site off the list can be named from it. Null when it gave none. */
   webpageUrl: string | null;
+  /** The post's photos in their order (Instagram), each the largest size the read gave. Empty for a video. */
+  photos: VideoSitePhoto[];
+  /** Where each video of a post with photos is (Instagram carousels): with `photos`, what All saves. Empty otherwise. */
+  videoItems: VideoSitePostVideo[];
+}
+
+/** One video of a post with photos: its place (1-based, counting the photos too), its picture and length when known. */
+export interface VideoSitePostVideo {
+  position: number;
+  thumbnail: string | null;
+  durationSec: number | null;
+}
+
+/**
+ * One photo of a post: the largest picture the read gave, its size when known, the file type from its link, and its
+ * place in the post (`position`, 1-based, counting the videos too). `preview` is a small size for a list row.
+ */
+export interface VideoSitePhoto {
+  url: string;
+  width: number | null;
+  height: number | null;
+  ext: string;
+  position: number;
+  preview: string;
 }
 
 export type VideoSiteErrorCode =
   | 'SITE_NOT_SUPPORTED' | 'SITE_NEEDS_LOGIN' | 'SITE_FAILED' | 'SITE_NO_VIDEO' | 'SITE_NO_FORMAT' | 'VIDEO_SITES_UNAVAILABLE'
   | 'VIDEO_SITES_OUTDATED' | 'SITE_STREAM_ONLY' | 'SITE_PROTECTED' | 'SITE_UNAVAILABLE' | 'SITE_UPCOMING' | 'STREAM_LIVE'
-  | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS'
+  | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS' | 'SITE_SNAPCHAT_DOWN' | 'SITE_SNAPCHAT_STORY'
   | 'SITE_SIGN_IN_REFUSED' | 'SITE_BLOCKED_WITH_SIGN_IN' | 'SITE_RATE_LIMITED' | 'SIGN_IN_PRIVATE'
   | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE';
 
@@ -240,6 +268,10 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   PLAYLIST_EMPTY: "It's empty, or every video in it is private or removed.",
   READ_TIMEOUT: "The site didn't answer in time. Try again.",
   LAN_ADDRESS: "Maglev doesn't read video from addresses on your own network.",
+  /** Snapchat's reader is broken until it updates itself: nothing to retry now, and the browser can't save it either. */
+  SITE_SNAPCHAT_DOWN: snapchatCopy.down,
+  /** A Snapchat story or profile: no reader saves these. */
+  SITE_SNAPCHAT_STORY: snapchatCopy.story,
   SITE_SIGN_IN_REFUSED: "Your account can't watch this video. It may be for members only or private.",
   SITE_BLOCKED_WITH_SIGN_IN: "YouTube blocked this video even with your account. Signing in again won't help. Try again later.",
   SITE_RATE_LIMITED: 'YouTube is limiting your account or connection for up to an hour. Try again later.',
@@ -288,6 +320,8 @@ export function videoSiteErrorAction(code: string | undefined): { primary: Video
       return { primary: 'browser', secondary: 'close' };
     case 'SITE_PROTECTED':
     case 'SITE_UPCOMING':
+    case 'SITE_SNAPCHAT_DOWN':
+    case 'SITE_SNAPCHAT_STORY':
     case 'LAN_ADDRESS':
     case 'VIDEO_SITES_UNAVAILABLE':
       return { primary: 'close', secondary: null };
@@ -300,6 +334,34 @@ export function videoSiteErrorAction(code: string | undefined): { primary: Video
     default:
       return { primary: 'retry', secondary: 'browser' };
   }
+}
+
+/** The one step a background job's notification and Transfers line offer (`VideoJob.action`). */
+export type VideoJobStep = 'open_browser' | 'try_again' | 'update' | 'open' | 'show' | 'storage';
+
+/**
+ * The job's step for a read or add error. Mirrors `VideoErrorSteps.jobAction` in QuickShareText.kt. Every code has one:
+ * the card's main step, or its second where the main is Close; where the card only closes, a video that may be out by
+ * now offers Try again and the rest Show (Transfers explains and can dismiss it). A download folder the engine can't
+ * write to opens Storage settings.
+ */
+export function videoJobAction(code: string | undefined): VideoJobStep {
+  switch (code) {
+    case 'SITE_UPCOMING':
+      return 'try_again';
+    case 'SITE_PROTECTED':
+    case 'LAN_ADDRESS':
+    case 'VIDEO_SITES_UNAVAILABLE':
+    case 'SITE_RATE_LIMITED':
+      return 'show';
+    case 'PERMISSION':
+    case 'DISK_FULL':
+      return 'storage';
+  }
+  const { primary, secondary } = videoSiteErrorAction(code);
+  const step = primary !== 'close' ? primary : secondary ?? 'close';
+  const wire: Record<VideoSiteErrorStep, VideoJobStep> = { browser: 'open_browser', retry: 'try_again', update: 'update', open: 'open', close: 'show' };
+  return wire[step];
 }
 
 /** The error's main action opens Maglev's browser instead of offering a retry. */
@@ -327,22 +389,38 @@ export function isVideoSiteErrorCode(code: string | undefined | null): code is V
  * one. Never the engine's own text; an unknown code reads as a failed read. `details` is `EngineResult.details` (or a
  * job's or queue entry's `site` and `source`). Mirrors `QuickShareText.errorBody`.
  */
-export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null): string {
+export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null, post = false): string {
   const known = (code ?? '') as VideoSiteErrorCode;
   const site = details?.site?.trim() || null;
   switch (known) {
     case 'SITE_NEEDS_LOGIN':
-      return `${site ?? 'This site'} only shows this video to people who are signed in.`;
+      return `${site ?? 'This site'} only shows this ${post ? 'post' : 'video'} to people who are signed in.`;
     case 'SITE_SIGN_IN_REFUSED':
-      return `Your ${site ? `${site} ` : ''}account can't watch this video. It may be for members only or private.`;
+      return post
+        ? `Your ${site ? `${site} ` : ''}account can't see this post. It may be for members only or private.`
+        : `Your ${site ? `${site} ` : ''}account can't watch this video. It may be for members only or private.`;
     case 'SIGN_IN_MISSING':
       return details?.source === 'file'
         ? `The cookies file you imported has nothing for ${site ?? 'this site'}.`
-        : `${site ?? 'This site'} only shows this video to people who are signed in.`;
-    default:
-      return VIDEO_SITE_MESSAGES[known] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
+        : `${site ?? 'This site'} only shows this ${post ? 'post' : 'video'} to people who are signed in.`;
+    default: {
+      const text = VIDEO_SITE_MESSAGES[known] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
+      // Only the general failure names the kind of page; every other message already says what is wrong.
+      return post && text === VIDEO_SITE_MESSAGES.SITE_FAILED ? POST_FAILED_MESSAGE : text;
+    }
   }
 }
+
+/** The sites whose links are posts of photos (and sometimes videos), so a failed read must not say "video". */
+const POST_SITE_NAMES = new Set(['Instagram', 'X', 'Bluesky', 'Pinterest', 'Tumblr', 'Flickr', 'Reddit', 'LinkedIn']);
+
+/** True for a link to one of the post sites above. */
+export function isPostLink(url: string): boolean {
+  const name = videoSiteName(url);
+  return name !== null && POST_SITE_NAMES.has(name);
+}
+
+const POST_FAILED_MESSAGE = "Couldn't read this post. Try again.";
 
 interface RawFormat {
   format_id?: string;
@@ -491,6 +569,33 @@ export function pictureJoins(f: { vcodec?: string | null; dynamic_range?: string
   if (parts[0] === 'av01') return parts.length < 4 || parts[3] === '08';
   if (parts[0] === 'hvc1' || parts[0] === 'hev1') return parts.length < 2 || parts[1] === '1';
   return true;
+}
+
+/** Shortest HDR picture offered: below 1080p an HDR copy is not worth a second row. */
+const HDR_MIN_HEIGHT = 1080;
+
+/** Most HDR rows offered, tallest first. */
+const MAX_HDR_ROWS = 3;
+
+/**
+ * Whether a picture-only stream is an HDR one the joiner can keep as HDR: the site calls it HDR10 or HLG, and it is
+ * VP9 profile 2 (yt-dlp names it `vp9.2` in WebM and `vp09.02.…` in mp4) or 10-bit AV1. Both go into an mp4 with their
+ * colour information (Kotlin `StreamMuxer.vp9Joinable`); HDR10+ and Dolby Vision are not offered. `pictureJoins` stays
+ * SDR-only, so no HDR picture can ever stand in for an SDR row.
+ */
+export function hdrPictureJoins(f: { vcodec?: string | null; dynamic_range?: string | null }): boolean {
+  const range = (f.dynamic_range ?? '').trim().toUpperCase();
+  if (range !== 'HDR10' && range !== 'HLG') return false;
+  const parts = (f.vcodec ?? '').trim().toLowerCase().split('.');
+  if (parts[0] === 'vp9') return parts[1] === '2';
+  if (parts[0] === 'vp09') return Number(parts[1]) === 2 && (parts.length < 4 || parts[3] === '10');
+  if (parts[0] === 'av01') return parts.length >= 4 && parts[3] === '10';
+  return false;
+}
+
+/** VP9 is tried before AV1 for HDR: more phones decode it in hardware. */
+function hdrCodecRank(vcodec: string | null | undefined): number {
+  return (vcodec ?? '').trim().toLowerCase().startsWith('av01') ? 1 : 0;
 }
 
 function part(f: RawFormat): VideoSitePart {
@@ -787,6 +892,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     return h !== null && h <= SMALL_SOUND_MAX_HEIGHT && smallAudio ? smallAudio : audio;
   };
   const videos = all.filter((c) => kindOf(c.fmt) === 'video' && pictureJoins(c.fmt) && shortEdge(c.fmt));
+  const hdrVideos = all.filter((c) => kindOf(c.fmt) === 'video' && hdrPictureJoins(c.fmt) && (shortEdge(c.fmt) ?? 0) >= HDR_MIN_HEIGHT);
   // A file with picture and sound together carries one language too. When the tracks are ranked, only one in the
   // chosen language is kept, so a dubbed single file can't stand in for the original at its height (and the
   // original's can't stand in for a dub you picked).
@@ -853,6 +959,38 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
       });
     }
   }
+  // HDR rows sit under the SDR row of the same height. They are extra: the ladder's height cap and count above do not apply.
+  const hdrHeights = [...new Set(hdrVideos.map((c) => shortEdge(c.fmt) as number))].filter((h) => h <= MAX_VIDEO_HEIGHT).sort((a, b) => b - a).slice(0, MAX_HDR_ROWS);
+  for (const h of hdrHeights) {
+    const sound = soundFor(h);
+    if (!sound) break;
+    const here = hdrVideos.filter((c) => shortEdge(c.fmt) === h);
+    const topRank = Math.min(...here.map((c) => hdrCodecRank(c.fmt.vcodec)));
+    const video = best(here.filter((c) => hdrCodecRank(c.fmt.vcodec) === topRank));
+    if (!video) continue;
+    const v = sizeOf(video.fmt);
+    const a = sizeOf(sound.fmt);
+    const est = v !== null && a !== null ? v + a : null;
+    const vExact = v !== null && isExactSize(video.fmt);
+    const exact = est !== null && vExact && isExactSize(sound.fmt);
+    options.push({
+      id: `${video.fmt.format_id ?? video.index}+${sound.fmt.format_id ?? sound.index}`,
+      label: labelFor(`${h}p HDR`, est, exact),
+      height: h,
+      hdr: true,
+      audioOnly: false,
+      videoEstBytes: v,
+      videoSizeExact: vExact,
+      ext: 'mp4',
+      estBytes: est,
+      sizeExact: exact,
+      video: part(video.fmt),
+      audio: part(sound.fmt),
+      sound: chosenTiers?.small && sound === chosenTiers.small ? 'small' : 'normal',
+    });
+  }
+  // Only picture rows are in the list here (the sound rows follow), so this orders just those: tallest first, HDR after its SDR twin.
+  options.sort((x, y) => (y.height ?? -1) - (x.height ?? -1) || Number(x.hdr === true) - Number(y.hdr === true));
   if (audio) {
     const sound = pick.quality === 'small' && smallAudio ? smallAudio : audio;
     const est = sizeOf(sound.fmt);
@@ -965,7 +1103,132 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     subtitles: subtitlesOf(r),
     postVideos: count,
     webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
+    photos: photosOf(r),
+    videoItems: videoItemsOf(r),
   };
+}
+
+/** The videos of a post with photos, from the trimmed read's `video_items`, in order. As `VideoSiteInfo.videoItemsOf` in Kotlin. */
+export function videoItemsOf(r: Record<string, unknown>): VideoSitePostVideo[] {
+  const arr = Array.isArray(r.video_items) ? r.video_items : [];
+  const out: VideoSitePostVideo[] = [];
+  const seen = new Set<number>();
+  for (const item of arr) {
+    const v = (item ?? {}) as Record<string, unknown>;
+    const position = typeof v.position === 'number' && Number.isInteger(v.position) ? v.position : 0;
+    if (position < 1 || seen.has(position)) continue;
+    seen.add(position);
+    const thumb = typeof v.thumbnail === 'string' && /^https:\/\//i.test(v.thumbnail.trim()) ? v.thumbnail.trim() : null;
+    const d = typeof v.duration === 'number' && v.duration > 0 ? v.duration : null;
+    out.push({ position, thumbnail: thumb, durationSec: d });
+  }
+  return out.sort((a, b) => a.position - b.position);
+}
+
+/** The file type a photo link names (`jpg` for `.jpeg`), `jpg` when it names none. As `VideoSiteInfo.photoExtOf` in Kotlin. */
+export function photoExtOf(url: string): string {
+  const path = (url ?? '').split('#')[0].split('?')[0];
+  // X names the type in its query (`?format=png&name=orig`) and a Bluesky original in its fragment (`#format=png`), instead of the path.
+  const m = /\.(jpe?g|png|webp|heic|heif|avif)$/i.exec(path) ?? /[?&#]format=(jpe?g|png|webp)(?:&|#|$)/i.exec(url ?? '');
+  if (!m) return 'jpg';
+  const ext = m[1].toLowerCase();
+  return ext === 'jpeg' ? 'jpg' : ext;
+}
+
+/**
+ * The post's photos from the trimmed read's `images` (Kotlin's `trim` keeps them for Instagram): per photo the largest
+ * size (width × height; a jpg wins a tie, since every gallery shows it; with no sizes at all, the last link, which
+ * yt-dlp ranks best). As `VideoSiteInfo.photosOf` in Kotlin.
+ */
+export function photosOf(r: Record<string, unknown>): VideoSitePhoto[] {
+  const arr = Array.isArray(r.images) ? r.images : [];
+  const out: VideoSitePhoto[] = [];
+  const seen = new Set<number>();
+  for (const item of arr) {
+    const img = (item ?? {}) as Record<string, unknown>;
+    const position = typeof img.position === 'number' && Number.isInteger(img.position) ? img.position : 0;
+    if (position < 1 || seen.has(position)) continue;
+    const list: { url: string; w: number; h: number }[] = [];
+    for (const c of Array.isArray(img.candidates) ? img.candidates : []) {
+      const cand = (c ?? {}) as Record<string, unknown>;
+      const u = typeof cand.url === 'string' ? cand.url.trim() : '';
+      if (!/^https:\/\//i.test(u)) continue;
+      const w = typeof cand.width === 'number' && cand.width > 0 ? Math.floor(cand.width) : 0;
+      const h = typeof cand.height === 'number' && cand.height > 0 ? Math.floor(cand.height) : 0;
+      list.push({ url: u, w, h });
+    }
+    if (list.length === 0) continue;
+    seen.add(position);
+    let best = list[list.length - 1];
+    for (const c of list) {
+      const area = c.w * c.h;
+      const top = best.w * best.h;
+      if (area > top || (area === top && area > 0 && photoExtOf(c.url) === 'jpg' && photoExtOf(best.url) !== 'jpg')) best = c;
+    }
+    const wide = list.filter((c) => c.w >= 150).sort((a, b) => a.w - b.w)[0];
+    out.push({ url: best.url, width: best.w || null, height: best.h || null, ext: photoExtOf(best.url), position, preview: wide?.url ?? best.url });
+  }
+  return out.sort((a, b) => a.position - b.position);
+}
+
+const IMG_INDEX = /([?&])img_index=([^&#]*)&?/;
+/** X's own link to one item of a post: `/status/<id>/photo/N` (or `/video/N`). As `VideoHosts.X_ITEM`. */
+const X_ITEM = /(\/status(?:es)?\/\d+)\/(?:photo|video)\/(\d+)\/?(?=$|[?#])/;
+
+function isXLink(url: string): boolean {
+  const h = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)/i.exec(url.trim())?.[1]?.toLowerCase() ?? '';
+  return h === 'x.com' || h.endsWith('.x.com') || h === 'twitter.com' || h.endsWith('.twitter.com');
+}
+
+/**
+ * A photo's place in its post (1-based), from Instagram's own `img_index` on the link, or null when it has none. Each
+ * photo of a carousel is saved with the post link plus its place, so it is read again by place, never by size.
+ * As `VideoHosts.photoPosition` in Kotlin.
+ */
+export function photoPosition(url: string | null | undefined): number | null {
+  const u = url ?? '';
+  const m = (isXLink(u) ? X_ITEM.exec(u.split('#')[0].split('?')[0]) : null) ?? IMG_INDEX.exec(u.split('#')[0]);
+  if (!m) return null;
+  const n = Number(m[2]);
+  return Number.isInteger(n) && n >= 1 && n <= 99 ? n : null;
+}
+
+/** The post link without its `img_index`. As `VideoHosts.postLink`. */
+export function postLink(url: string): string {
+  const hash = url.indexOf('#');
+  const body = hash >= 0 ? url.slice(0, hash) : url;
+  const tail = hash >= 0 ? url.slice(hash) : '';
+  const cut0 = body.replace(IMG_INDEX, (whole, sep: string) => (whole.endsWith('&') ? sep : ''));
+  const cut = isXLink(url) ? cut0.replace(X_ITEM, (_w, status: string) => status) : cut0;
+  return cut.replace(/[?&]$/, '') + tail;
+}
+
+/** The post link of the photo at `position`. As `VideoHosts.photoLink`. */
+export function photoLink(url: string, position: number): string {
+  const post = postLink(url);
+  const hash = post.indexOf('#');
+  const body = hash >= 0 ? post.slice(0, hash) : post;
+  // On X the place is in the path, where yt-dlp reads it too (a video picked this way is read alone).
+  if (isXLink(url)) {
+    const q = body.indexOf('?');
+    const path = (q >= 0 ? body.slice(0, q) : body).replace(/\/+$/, '');
+    return `${path}/photo/${position}${q >= 0 ? body.slice(q) : ''}`;
+  }
+  return `${body}${body.includes('?') ? '&' : '?'}img_index=${position}`;
+}
+
+/**
+ * The page link a photo is saved with: the post with its place when the post has more than one photo or the photo
+ * isn't its first item, else the post alone. As `QuickVideoFlow.photoPage` in Kotlin.
+ */
+export function photoPage(url: string, position: number, count: number): string {
+  return count > 1 || position > 1 ? photoLink(url, position) : postLink(url);
+}
+
+/** The photo of `info` the saved page link points at (its `img_index`, else the first place). Null when the post has none there. */
+export function photoAtPage(info: Pick<VideoSiteInfo, 'photos'>, pageUrl: string): VideoSitePhoto | null {
+  const position = photoPosition(pageUrl) ?? 1;
+  return info.photos.find((p) => p.position === position) ?? null;
 }
 
 /**
@@ -974,7 +1237,9 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
  * come last. Null when the video has no picture row.
  */
 export function defaultVideoOption(options: readonly VideoSiteOption[], quality: string): VideoSiteOption | null {
-  const videos = options.filter((o) => !o.audioOnly);
+  // An HDR row is a choice you make: no setting starts on one (unless the video has nothing else).
+  const pictures = options.filter((o) => !o.audioOnly);
+  const videos = pictures.some((o) => !o.hdr) ? pictures.filter((o) => !o.hdr) : pictures;
   if (videos.length === 0) return null;
   const cap = Number(quality);
   const tall = videos.filter((o) => o.height !== null);
@@ -1002,7 +1267,7 @@ export function applySoundQuality(info: VideoSiteInfo, tier: SoundQuality): Vide
       const aBytes = pickedAudio.estBytes;
       const estBytes = vBytes !== null && aBytes !== null ? vBytes + aBytes : null;
       const sizeExact = estBytes !== null && (o.videoSizeExact ?? false) && pickedAudio.sizeExact;
-      const prefix = o.height ? `${o.height}p` : 'Video';
+      const prefix = o.height ? `${o.height}p${o.hdr ? ' HDR' : ''}` : 'Video';
       return { ...o, audio: pickedAudio.part, estBytes, sizeExact, label: labelFor(prefix, estBytes, sizeExact), sound: pickedAudio.tier };
     }
     if (o.audioOnly && !o.extractAudio) {
@@ -1160,13 +1425,20 @@ export function cleanTitle(title: string): string {
     .replace(/^[\s._]+|[\s._]+$/g, '');
 }
 
-/** The file name without its extension: the cleaned title (else the site and id, else "Video"), then the height when there is one ("Title 1080p"). */
+/** The file name without its extension: the cleaned title (else the site and id, else "Video"), then the height when there is one ("Title 1080p"). A sound has none: its height only says which video it came from. */
 export function suggestedBaseName(info: VideoSiteInfo, option: VideoSiteOption): string {
   const site = cleanTitle(info.site);
   const fallback = cleanTitle(site && info.id ? `${site} ${info.id}` : site || info.id) || 'Video';
   const title = cleanTitle(info.title);
   const base = title && baseNameProblem(title) === null ? title : fallback;
-  return option.height ? `${base} ${option.height}p` : base;
+  return option.height && !option.audioOnly ? `${base} ${option.height}p${option.hdr ? ' HDR' : ''}` : base;
+}
+
+/** A photo's file name without its extension: the post's title, else the site, else "Photo". As `VideoSiteInfo.photoFileName`'s base. */
+export function photoBaseName(info: Pick<VideoSiteInfo, 'title' | 'site'>): string {
+  const title = cleanTitle(info.title);
+  if (title && baseNameProblem(title) === null) return title;
+  return cleanTitle(info.site) || 'Photo';
 }
 
 /** The headers the engine understands, taken from a part's own (the engine sends one set for both files). */
@@ -1187,4 +1459,14 @@ export function partsOption(option: VideoSiteOption): { video: { url: string; si
   if (!option.audio) return null;
   const side = (p: VideoSitePart) => (p.size ? { url: p.url, size: p.size } : { url: p.url });
   return { video: side(option.video), audio: side(option.audio) };
+}
+
+/**
+ * The caption under "When you share a link". With Download right away on it says when the card still opens: Ask each
+ * time for video (a quality is a promise to ask), or notifications off (a failure would have nowhere to show).
+ */
+export function shareActionCaption(action: 'card' | 'download', askForVideo: boolean, notificationsOn: boolean): string {
+  if (action === 'card') return videoSitesCopy.shareAction.captionCard;
+  if (!notificationsOn) return videoSitesCopy.shareAction.captionNoNotifications;
+  return askForVideo ? videoSitesCopy.shareAction.captionAsk : videoSitesCopy.shareAction.captionDownload;
 }

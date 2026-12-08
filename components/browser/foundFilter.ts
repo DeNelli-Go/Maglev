@@ -5,6 +5,7 @@
 import type { FoundItem, FoundKind } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { formatBytes } from '../../constants/format.ts';
 import { hostOf } from '../../utils/browserUrl.ts';
+import { foundStreamItemName, usablePageTitle } from './defaultName.ts';
 
 export type FoundFilter = 'all' | FoundKind;
 
@@ -47,9 +48,14 @@ export function mergeFound(existing: readonly FoundItem[], incoming: readonly Fo
       const userAgents = mergeUserAgents(item.userAgents, prev.userAgents);
       const userAgent = userAgents[0] ?? prev.userAgent ?? item.userAgent;
       const sameUas = (userAgents.length === 0 && !prev.userAgents) || (prev.userAgents?.length === userAgents.length && userAgents.every((u, k) => u === prev.userAgents![k]));
-      if (referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
+      // The native side turns an entry into a stream once a response proves it is a playlist; take its new type.
+      const promote = !!item.stream && !prev.stream;
+      if (promote || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
+        const base = promote
+          ? { ...prev, kind: item.kind, ext: item.ext, stream: item.stream, mime: item.mime ?? prev.mime, source: item.source, name: foundStreamItemName(item) }
+          : prev;
         next[idx] = {
-          ...prev,
+          ...base,
           ...(referer !== undefined ? { referer } : {}),
           ...(userAgent !== undefined ? { userAgent } : {}),
           ...(userAgents.length ? { userAgents } : {}),
@@ -58,7 +64,8 @@ export function mergeFound(existing: readonly FoundItem[], incoming: readonly Fo
       continue;
     }
     indexById.set(item.id, next.length);
-    next.push(item);
+    const name = foundStreamItemName(item);
+    next.push(name === item.name ? item : { ...item, name });
   }
   return next.length > MAX_FOUND ? next.slice(next.length - MAX_FOUND) : next;
 }
@@ -163,24 +170,46 @@ function hlsParts(url: string): { origin: string; dir: string; path: string } | 
 }
 
 /**
+ * What stays the same when a signed playlist address is renewed: the whole path, except that a last segment of
+ * the form "v1.<token>" counts as just "v1.". Any other last segment (a plain name) is kept whole.
+ */
+function renewalShape(path: string): string {
+  const cut = path.lastIndexOf('/') + 1;
+  const m = /^([^.]+\.)[A-Za-z0-9_-]{6,}$/.exec(path.slice(cut));
+  return m ? path.slice(0, cut) + m[1] : path;
+}
+
+/**
  * Hides HLS media playlists that sit next to their master. The probe gives no variant addresses,
  * so this is address-based: an HLS playlist is hidden only when an EARLIER HLS playlist from the same page and
  * origin lives in the same folder or above it (a player asks for the master first, then the variants).
+ * A page-named playlist (found by its response type, so it has no name of its own) that is a renewed address of an
+ * earlier one folds into one row too: the same path with another query, or the same folder and "v1.<token>" style
+ * name with another token. The row takes the NEWEST address, because the older token may have expired. Other paths
+ * stay separate rows, since two videos on one CDN can share a page title.
  * A lone HLS item is never hidden, the first one found always stays, and a playlist at the server root
  * hides nothing (it would otherwise cover every stream on that host).
  */
 export function hideVariantPlaylists(items: readonly FoundItem[]): FoundItem[] {
   const keep: FoundItem[] = [];
   const masters: { pageUrl: string; origin: string; dir: string; path: string }[] = [];
+  const renewed = new Map<string, number>();
   for (const item of items) {
     const hls = item.stream === 'hls' ? hlsParts(item.url) : null;
     if (!hls) {
       keep.push(item);
       continue;
     }
+    const key = /\.(?:m3u8|mpd)$/i.test(item.name) ? null : `${item.pageUrl}\n${hls.origin}\n${renewalShape(hls.path)}`;
+    const at = key === null ? undefined : renewed.get(key);
+    if (key !== null && at !== undefined) {
+      keep[at] = item;
+      continue;
+    }
     const covered = masters.some((m) => m.dir !== '/' && m.pageUrl === item.pageUrl && m.origin === hls.origin && m.path !== hls.path && hls.dir.startsWith(m.dir));
     if (covered) continue;
     masters.push({ pageUrl: item.pageUrl, ...hls });
+    if (key !== null) renewed.set(key, keep.length);
     keep.push(item);
   }
   return keep;
@@ -206,6 +235,44 @@ export function removeFound(items: readonly FoundItem[], id: string): FoundItem[
 function documentOf(url: string): string {
   const i = url.indexOf('#');
   return i < 0 ? url : url.slice(0, i);
+}
+
+/**
+ * Whether the page moved to another document. A #fragment change is the same document, and so is the gap during a
+ * load (an empty address or about:blank), so neither should forget what the user already cleared.
+ */
+export function isNewDocument(prevUrl: string | null | undefined, nextUrl: string): boolean {
+  if (!nextUrl || nextUrl.startsWith('about:')) return false;
+  return documentOf(prevUrl ?? '') !== documentOf(nextUrl);
+}
+
+/**
+ * Gives files found before the page's title arrived (or while it still read as an address) the title of the page they
+ * were found on, and renames a stream that was only named after the site. Only an item of this very document is touched, and one that already has a usable title keeps it, so a
+ * title never carries over from another page.
+ */
+export function fillPageTitle(items: readonly FoundItem[], pageUrl: string, title: string | null | undefined): FoundItem[] {
+  const usable = usablePageTitle(title, pageUrl);
+  if (!usable || !pageUrl) return items as FoundItem[];
+  const now = documentOf(pageUrl);
+  let changed = false;
+  const next = items.map((i) => {
+    if (documentOf(i.pageUrl) !== now || usablePageTitle(i.pageTitle, i.pageUrl)) return i;
+    changed = true;
+    const titled = { ...i, pageTitle: usable };
+    // A stream named after the site while its page had no title takes the real title; a real playlist name stays.
+    return { ...titled, name: foundStreamItemName(titled) };
+  });
+  return changed ? next : (items as FoundItem[]);
+}
+
+/**
+ * The host a stream is served from, for a row whose quality is still unknown: two playlists of one video look the same
+ * otherwise. Empty for files and for streams that already show a quality.
+ */
+export function streamHostLabel(item: Pick<FoundItem, 'stream' | 'url' | 'height'>): string {
+  if (!item.stream || item.height) return '';
+  return hostOf(item.url).replace(/^www\./, '');
 }
 
 /**

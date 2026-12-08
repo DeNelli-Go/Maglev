@@ -5,6 +5,7 @@ import android.util.Log
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import com.maglev.engine.service.DownloadNoticeModel
 
 /**
  * Video work that outlives a screen, kept on disk: the playlist queues ([PlaylistQueue]) and the Quick card's background
@@ -27,6 +28,9 @@ object VideoWork {
     /** [busy]'s answer until the next write: the service asks on every poll, and the files change far less often. */
     @Volatile private var busyCache: Boolean? = null
 
+    /** [readingJobs]'s answer until the next write, so the notification's poll never reads the disk. */
+    @Volatile private var readingCache: List<DownloadNoticeModel.Reading>? = null
+
     fun newId(prefix: String): String = "$prefix-${System.currentTimeMillis().toString(36)}-${(Math.random() * 1e6).toLong().toString(36)}"
 
     /** Writes [item] durably under its `id`. Call under [lock]. */
@@ -39,6 +43,7 @@ object VideoWork {
             out.fd.sync()
         }
         busyCache = null
+        readingCache = null
         if (!tmp.renameTo(f)) {
             tmp.delete()
             throw java.io.IOException("Couldn't save $id")
@@ -46,7 +51,7 @@ object VideoWork {
     }
 
     /** Ids are made by [newId]; anything with a path character in it is not one of ours. */
-    private fun safeId(id: String): Boolean = id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
+    fun safeId(id: String): Boolean = id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '-' || it == '_' }
 
     fun load(c: Context, id: String): JSONObject? = if (!safeId(id)) null else try {
         File(dir(c), "$id.json").takeIf { it.isFile }?.let { JSONObject(it.readText()) }
@@ -65,18 +70,42 @@ object VideoWork {
         if (!safeId(id)) return
         File(dir(c), "$id.json").delete()
         busyCache = null
+        readingCache = null
     }
 
     /** True while a queue runs or a job waits: the foreground service keeps running and a restart picks them up. */
     fun busy(c: Context): Boolean = busyCache ?: synchronized(lock) {
         // Under the lock every write takes, so a write can't land between reading the files and caching the answer.
         val now = try {
-            all(c).any { (it.optString("kind") == "queue" && it.optString("state") == "running") || (it.optString("kind") == "job" && it.optString("state") in setOf("waiting", "reading", "adding")) }
+            // `undoing` is live: the runner finishes an Undo's removes after a restart.
+            all(c).any { (it.optString("kind") == "queue" && it.optString("state") in setOf("running", "undoing")) || (it.optString("kind") == "job" && it.optString("state") in setOf("waiting", "reading", "adding")) }
         } catch (t: Throwable) {
             false
         }
         busyCache = now
         now
+    }
+
+    /**
+     * The video jobs still being read (`waiting` or `reading`), for the download notification's count and rows. A job
+     * in `adding` is left out: it is about to appear as a download, and counting both would count it twice.
+     */
+    fun readingJobs(c: Context): List<DownloadNoticeModel.Reading> = readingCache ?: synchronized(lock) {
+        val now = try {
+            all(c).filter { it.optString("kind") == "job" && it.optString("state") in setOf("waiting", "reading") }
+                .map { DownloadNoticeModel.Reading(it.optString("id"), hostOf(it.optString("url")), it.optLong("createdAt")) }
+        } catch (t: Throwable) {
+            emptyList()
+        }
+        readingCache = now
+        now
+    }
+
+    /** "youtube.com" from a page link; the whole link, cut, when it has no host. */
+    private fun hostOf(url: String): String = try {
+        java.net.URI(url).host?.removePrefix("www.")?.takeIf { it.isNotEmpty() } ?: url.take(40)
+    } catch (t: Throwable) {
+        url.take(40)
     }
 
     /** Starts the runners for whatever is on disk. Safe to call any number of times. */
@@ -140,7 +169,8 @@ object VideoWork {
     /** Forgets a finished queue or a failed job. A running queue or a waiting job is refused. */
     fun dismiss(c: Context, id: String): Map<String, Any?> = synchronized(lock) {
         val item = load(c, id) ?: return@synchronized mapOf("ok" to true)
-        val live = (item.optString("kind") == "queue" && item.optString("state") == "running") ||
+        // A batch that waits for Wi-Fi or is being undone is still work: Undo is never left half done by a dismiss.
+        val live = (item.optString("kind") == "queue" && item.optString("state") in setOf("running", "waitingNetwork", "undoing")) ||
             (item.optString("kind") == "job" && item.optString("state") != "failed")
         if (live) return@synchronized mapOf("ok" to false, "code" to "INVALID_STATE", "message" to "It's still running.")
         delete(c, id)

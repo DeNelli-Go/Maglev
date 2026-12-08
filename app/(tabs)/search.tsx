@@ -13,6 +13,8 @@ import { SKELETON_FIRST_COUNT, SKELETON_MORE_COUNT, SkeletonRows } from '../../c
 import { seenRowCount, stableOrder } from '../../components/search/stableOrder';
 import { prefetchAllowed } from '../../components/search/prefetch';
 import { magnetHash, metadataPrefetch } from '../../components/search/metadataCache';
+import { infoHashFromMagnet, withTorrentSource } from '../../utils/search/magnet';
+import { noteAddedFrom } from '../../utils/search/addedFrom';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { debridOn, effectiveDefault, peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 import { useTabPrefs } from '../../components/tabs/tabPrefsStore';
@@ -371,6 +373,8 @@ export default function SearchScreen() {
         const ready = cached ? { ...r, magnet: cached } : await resolveResult(r, wait.signal);
         if (!r.magnet && !cached && ready.magnet) resolvedMagnets.current.set(r.infoHash, ready.magnet);
         // Stats: remember which source this came from for when it finishes.
+        // A cached magnet comes with the stand-in key again, so the real hash is read from the magnet itself.
+        noteAddedFrom(infoHashFromMagnet(ready.magnet) ?? ready.infoHash, { pageUrl: r.detailUrl, torrentUrl: r.torrentUrl });
         noteOrigin(ready.magnet, { source: r.sources?.[0] ?? r.providerId, category: (r.category ?? category) === 'all' ? null : (r.category ?? category) });
         // With a debrid default (or one that can't be used now, or accounts not known yet) the one-tap add would reach
         // peers before the user chose: Add torrent makes that choice.
@@ -554,7 +558,7 @@ export default function SearchScreen() {
     [peersFirst, settings.network.wifiOnly, telemetry.torrents, downloads],
   );
   const top = shown[0];
-  const topMagnet = top && top.magnet && !isAdded(top.infoHash) ? top.magnet : null;
+  const topMagnet = top && top.magnet && !isAdded(top.infoHash) ? withTorrentSource(top.magnet, top.torrentUrl) : null;
   const topKey = topMagnet ? magnetHash(topMagnet) : null;
   useEffect(() => {
     if (!topKey || !topMagnet || !netOk) return;
@@ -701,8 +705,8 @@ export default function SearchScreen() {
       enabledCount === 0 ? (
         <EmptyBlock
           icon="search"
-          title={empty.search.noSource.title}
-          body={empty.search.noSource.body}
+          title={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).title}
+          body={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).body}
           primary={{ label: 'Change sources', onPress: openProviders }}
         />
       ) : (
@@ -732,8 +736,8 @@ export default function SearchScreen() {
     body = (
       <EmptyBlock
         icon="search"
-        title={empty.search.noSource.title}
-        body={empty.search.noSource.body}
+        title={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).title}
+        body={(enabledCount === 0 ? empty.search.noneOn : empty.search.noSource).body}
         primary={{ label: 'Change sources', onPress: openProviders }}
       />
     );
@@ -986,7 +990,8 @@ export default function SearchScreen() {
         onReset={() => {
           setSourceFilter(null);
           setSizeFilter({});
-          setHideNoShare(true);
+          updatePrefs({ sort: 'best', hideDead: true });
+          setRankTick((n) => n + 1);
         }}
       />
       <ResultPreviewSheet
@@ -1007,10 +1012,6 @@ export default function SearchScreen() {
         onClose={() => setPreview(null)}
         linkKind={preview ? (preview.directUrl && !preview.magnet ? 'file' : preview.magnet || PROVIDERS.find((p) => p.id === preview.providerId)?.resolveMagnet ? 'magnet' : null) : null}
         getLink={getShareLink}
-        onCopied={(kind) => {
-          setPreview(null);
-          show({ tone: 'success', title: kind === 'file' ? 'Link copied' : 'Magnet link copied' });
-        }}
         onAdd={() => {
           const r = preview;
           setPreview(null);

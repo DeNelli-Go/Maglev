@@ -119,6 +119,10 @@ pub struct Session {
     dht: Option<Dht>,
     pub(crate) connector: Arc<StreamConnector>,
     pub(crate) reqwest_client: reqwest::Client,
+    // MAGLEV PATCH: web seed URLs come from torrent files and magnet links nobody vetted, so the embedder can hand
+    // the workers a client of its own (public hosts only); None keeps `reqwest_client`.
+    pub(crate) web_seed_client: Option<reqwest::Client>,
+    pub(crate) web_seed_url_ok: Option<WebSeedUrlCheck>,
     udp_tracker_client: UdpTrackerClient,
     disable_trackers: bool,
     disable_web_seeds: bool,
@@ -424,6 +428,9 @@ impl SessionPersistenceConfig {
     }
 }
 
+/// MAGLEV PATCH: see `SessionOptions::web_seed_url_ok`.
+pub type WebSeedUrlCheck = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// Configuration for the DHT subsystem.
 /// Set to `None` in `SessionOptions::dht` to disable DHT entirely.
 pub struct DhtSessionConfig {
@@ -464,6 +471,14 @@ pub struct SessionOptions {
     /// Never contact web seeds (BEP 19), for any torrent of the session. They are still listed
     /// and persisted.
     pub disable_web_seeds: bool,
+
+    /// MAGLEV PATCH: the HTTP client the web seed workers use instead of the session's own. It must refuse local
+    /// addresses itself (resolver and redirects), because a seed URL is chosen by whoever made the torrent.
+    pub web_seed_client: Option<reqwest::Client>,
+
+    /// MAGLEV PATCH: asked before a worker requests anything from a web seed URL, including URLs restored from an
+    /// earlier run. An IP literal never reaches a resolver, so the client can't vet those itself.
+    pub web_seed_url_ok: Option<WebSeedUrlCheck>,
 
     /// Enable fastresume, to restore state quickly after restart.
     pub fastresume: bool,
@@ -531,6 +546,8 @@ impl Default for SessionOptions {
             bind_device_name: None,
             disable_trackers: false,
             disable_web_seeds: false,
+            web_seed_client: None,
+            web_seed_url_ok: None,
             fastresume: false,
             persistence: None,
             peer_id: None,
@@ -582,6 +599,8 @@ pub(crate) struct CheckedIncomingConnection {
     pub writer: BoxAsyncWrite,
     pub read_buf: ReadBuf,
     pub handshake: Handshake,
+    /// MAGLEV PATCH: the peer's handshake came over an encrypted stream.
+    pub maglev_encrypted: bool,
 }
 
 struct InternalAddResult {
@@ -779,6 +798,13 @@ impl Session {
                     utp_socket: listen_result.as_ref().and_then(|l| l.utp_socket.clone()),
                     bind_device: bind_device.clone(),
                     ipv4_only: opts.ipv4_only,
+                    // MAGLEV PATCH: peer connection encryption, one context per session.
+                    maglev_mse: Arc::new(crate::mse::MseContext::new(
+                        opts.connect
+                            .as_ref()
+                            .map(|c| c.maglev_encryption)
+                            .unwrap_or_default(),
+                    )),
                 })
                 .await
                 .context("error creating stream connector")?,
@@ -854,6 +880,8 @@ impl Session {
                 trackers: opts.trackers,
                 disable_trackers: opts.disable_trackers,
                 disable_web_seeds: opts.disable_web_seeds,
+                web_seed_client: opts.web_seed_client,
+                web_seed_url_ok: opts.web_seed_url_ok,
                 peer_limit: opts.peer_limit,
                 client_name_and_version,
 
@@ -961,7 +989,7 @@ impl Session {
         self: Arc<Self>,
         addr: SocketAddr,
         kind: ConnectionKind,
-        mut reader: BoxAsyncReadVectored,
+        reader: BoxAsyncReadVectored,
         writer: BoxAsyncWrite,
     ) -> anyhow::Result<(Arc<TorrentStateLive>, CheckedIncomingConnection)> {
         let rwtimeout = self
@@ -985,13 +1013,37 @@ impl Session {
             bail!("Incoming ip {incoming_ip} is not in allowlist");
         }
 
-        let mut read_buf = ReadBuf::new();
         // MAGLEV PATCH: count incoming connections and whether their first bytes were a BitTorrent handshake.
         self.maglev_incoming.accepted(kind);
-        let h = read_buf.read_handshake(&mut reader, rwtimeout).await;
+        // MAGLEV PATCH: the handshake is plain or encrypted, as the session's policy allows. The
+        // torrents' hashes are read only once an encrypted peer reaches the step that needs them.
+        let accepted = crate::mse::policy::accept_incoming(
+            self.connector.maglev_mse(),
+            reader,
+            writer,
+            rwtimeout,
+            || {
+                self.db
+                    .read()
+                    .torrents
+                    .values()
+                    .map(|t| t.info_hash().0)
+                    .collect()
+            },
+        )
+        .await;
         self.maglev_incoming
-            .handshake_result(&h.as_ref().map(|_| ()));
-        let h = h.context("error reading handshake")?;
+            .handshake_result(&accepted.as_ref().map(|_| ()));
+        let crate::mse::policy::Accepted {
+            handshake: h,
+            reader,
+            writer,
+            read_buf,
+            encrypted,
+        } = accepted.context("error reading handshake")?;
+        if encrypted {
+            self.maglev_incoming.encrypted();
+        }
         trace!("received handshake from {addr}: {:?}", h);
 
         if h.peer_id == self.peer_id {
@@ -1021,6 +1073,7 @@ impl Session {
                 kind,
                 handshake: h,
                 read_buf,
+                maglev_encrypted: encrypted,
             },
         ))
     }

@@ -8,6 +8,7 @@ import { addTorrentSpaceCopy } from '../../constants/copy';
 import { fileGlyph } from '../../utils/fileKind';
 import { PixelIcon } from '../PixelIcon';
 import { PressableScale } from '../ui';
+import { ArrivalSlide } from '../ui/ArrivalSlide';
 import { Checkbox } from '../detail/Checkbox';
 
 interface Props {
@@ -21,12 +22,16 @@ interface Props {
   onLongPress?: (index: number) => void;
   /** The selection does not fit, and unticking this file alone would fix that. */
   fitsIfUnticked?: boolean;
+  /** Set only while the list is arriving: this row's place in it. The first rows slide in one after another. */
+  arrivalIndex?: number;
 }
 
-function AddFileRowBase({ file, checked, first, onToggle, onLongPress, fitsIfUnticked = false }: Props) {
+function AddFileRowBase({ file, checked, first, onToggle, onLongPress, fitsIfUnticked = false, arrivalIndex }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  // Plays once, when the row mounts as the file list arrives: 3 hard steps, 150 ms, 20 ms after the row above.
   return (
+    <ArrivalSlide index={arrivalIndex}>
     <View style={[styles.row, !checked && styles.rowSkipped]}>
       <Checkbox
         checked={checked}
@@ -58,6 +63,7 @@ function AddFileRowBase({ file, checked, first, onToggle, onLongPress, fitsIfUnt
         ) : null}
       </PressableScale>
     </View>
+    </ArrivalSlide>
   );
 }
 

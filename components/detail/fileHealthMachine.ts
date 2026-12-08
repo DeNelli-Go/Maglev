@@ -3,21 +3,22 @@
 // Pure: no React, no IO. The detail screen runs the effects.
 // Anything not in the transition table is a no-op.
 
-export type HealthTagName = 'files_missing' | 'files_foreign' | 'files_changed' | 'storage_full' | 'storage_unavailable' | 'no_peers';
-export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck';
+import { banners, existingFilesCopy, longerFileCopy } from '../../constants/copy.ts';
+
+export type ResolveAction = 'stop' | 'again' | 'folder' | 'recheck' | 'skip_mismatch' | 'replace_mismatch';
 
 /**
- * `missing` and `foreign` are Needs your choice: files deleted outside Maglev, or files from an earlier install in the
- * torrent's folder. `picking` is Android's folder picker over the app, `working` an engine call.
+ * `missing`, `foreign` and `mismatch` are Needs your choice: files deleted outside Maglev, files from an earlier install in
+ * the torrent's folder, or files that were already there and match nothing in the torrent. `picking` is Android's folder picker over the app, `working` an engine call.
  */
-export type FileHealthKind = 'idle' | 'missing' | 'foreign' | 'changed' | 'picking' | 'working' | 'kept';
+export type FileHealthKind = 'idle' | 'missing' | 'foreign' | 'mismatch' | 'changed' | 'picking' | 'working' | 'kept';
 
 export interface FileHealthState {
   kind: FileHealthKind;
   /** Missing file indices while `missing`, `picking` or `working` on a missing set. */
   indices: number[];
   /** The banner state to return to when a pick is cancelled or a call fails. */
-  back?: 'missing' | 'changed' | 'foreign';
+  back?: 'missing' | 'changed' | 'foreign' | 'mismatch';
   error?: string;
   /** Shown on the busy button while `working`. */
   action?: ResolveAction;
@@ -33,6 +34,9 @@ export type FileHealthEvent =
   | { type: 'FOLDER_CANCELLED' }
   | { type: 'PICK_FAILED' }
   | { type: 'RECHECK' }
+  /** Files that were there and match nothing: leave them as they are, or delete them and download them again. */
+  | { type: 'SKIP_MISMATCH' }
+  | { type: 'REPLACE_MISMATCH' }
   | { type: 'STOP_SHARING' }
   | { type: 'RESULT_OK' }
   | { type: 'RESULT_ERR'; code: string; message: string };
@@ -86,6 +90,11 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
       if (state.kind === 'foreign') return same;
       return { state: { kind: 'foreign', indices: [] }, effects: [] };
     }
+    // Files of Maglev's own that were there and match nothing: the check has ended, nothing was written.
+    if (event.health === 'files_mismatch') {
+      if (state.kind === 'mismatch') return same;
+      return { state: { kind: 'mismatch', indices: [] }, effects: [] };
+    }
     if (event.health === 'files_changed') {
       if (state.kind === 'changed' || state.kind === 'kept') return same;
       return { state: { kind: 'changed', indices: [] }, effects: [] };
@@ -120,6 +129,23 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
       }
       return same;
     }
+    case 'mismatch': {
+      if (event.type === 'SKIP_MISMATCH' || event.type === 'REPLACE_MISMATCH') {
+        const action: ResolveAction = event.type === 'SKIP_MISMATCH' ? 'skip_mismatch' : 'replace_mismatch';
+        return {
+          state: { kind: 'working', indices: [], back: 'mismatch', action },
+          effects: [{ type: 'call', action, indices: [], dir: '' }],
+        };
+      }
+      // New folder: the same picker as for any held torrent; the engine adds the torrent there and checks it again.
+      if (event.type === 'PICK_FOLDER') {
+        return {
+          state: { kind: 'picking', indices: [], back: 'mismatch', action: 'folder' },
+          effects: [{ type: 'pickFolder' }],
+        };
+      }
+      return same;
+    }
     case 'changed': {
       if (event.type === 'RECHECK') {
         return {
@@ -132,7 +158,7 @@ export function fileHealthStep(state: FileHealthState, event: FileHealthEvent): 
       return same;
     }
     case 'picking': {
-      const back = state.back === 'foreign' ? 'foreign' : 'missing';
+      const back = state.back === 'foreign' ? 'foreign' : state.back === 'mismatch' ? 'mismatch' : 'missing';
       if (event.type === 'FOLDER_PICKED') {
         return {
           state: { ...state, kind: 'working', back, action: 'folder' },
@@ -169,11 +195,15 @@ export type BannerButtonId =
   | 'again'
   | 'folder'
   | 'recheck'
+  | 'skip'
+  | 'replace'
   | 'stopSharing'
   | 'freeSpace'
   | 'move'
   | 'keepTrying'
-  | 'remove';
+  | 'remove'
+  | 'openPage'
+  | 'tryTorrent';
 
 export interface BannerButton {
   id: BannerButtonId;
@@ -184,6 +214,8 @@ export interface BannerButton {
 export interface HealthBanner {
   tone: 'warning' | 'danger' | 'info';
   title: string;
+  /** A line under the title, when the banner has no error text of its own to show there. */
+  body?: string;
   buttons: BannerButton[];
 }
 
@@ -198,10 +230,24 @@ const FOREIGN_TITLE = 'Files from an earlier install are in this folder.';
 export const FOREIGN_REASON = "Android doesn't let this install of Maglev change files an earlier install made.";
 const MISSING_TITLE = 'Some files were deleted outside Maglev.';
 
+/** Why a `files_foreign` hold waits, from the snapshot: `longer` is a bigger file of the same name in the folder. */
+export type HoldReason = 'longer' | null | undefined;
+
 /** The file-health banner for the machine's state, or null when none shows. */
-export function fileHealthBanner(state: FileHealthState): HealthBanner | null {
+export function fileHealthBanner(state: FileHealthState, holdReason?: HoldReason, mismatchCount = 0): HealthBanner | null {
+  if (state.kind === 'mismatch' || ((state.kind === 'picking' || state.kind === 'working') && state.back === 'mismatch')) {
+    return {
+      tone: 'warning',
+      title: existingFilesCopy.differ.title(Math.max(1, mismatchCount)),
+      buttons: [
+        { id: 'skip', label: existingFilesCopy.buttons.skip, variant: 'primary' },
+        { id: 'replace', label: existingFilesCopy.buttons.replace, variant: 'secondary' },
+        { id: 'folder', label: existingFilesCopy.buttons.newFolder, variant: 'secondary' },
+      ],
+    };
+  }
   if (state.kind === 'foreign' || ((state.kind === 'picking' || state.kind === 'working') && state.back === 'foreign')) {
-    return { tone: 'warning', title: FOREIGN_TITLE, buttons: FOREIGN_BUTTONS };
+    return { tone: 'warning', title: holdReason === 'longer' ? longerFileCopy.title : FOREIGN_TITLE, buttons: FOREIGN_BUTTONS };
   }
   if (state.kind === 'missing' || (state.kind === 'picking') || (state.kind === 'working' && state.back === 'missing')) {
     const n = state.indices.length;
@@ -240,7 +286,11 @@ export interface FolderChoiceDialog {
  * the screen). The screen shows it only for something the person did there: adding, resuming or opening the torrent,
  * or tapping its Choose folder button. Background checks only change the row.
  */
-export function folderChoiceDialog(state: FileHealthState): FolderChoiceDialog | null {
+export function folderChoiceDialog(state: FileHealthState, holdReason?: HoldReason): FolderChoiceDialog | null {
+  if (state.kind === 'foreign' && holdReason === 'longer') {
+    // The same hold, but the file isn't an earlier install's: there's nothing Android refuses, only a file to keep.
+    return { title: longerFileCopy.title, body: longerFileCopy.body, buttons: FOREIGN_BUTTONS };
+  }
   if (state.kind === 'foreign') {
     return {
       title: FOREIGN_TITLE,
@@ -298,6 +348,7 @@ export function healthLabel(tag: string | null | undefined): string | undefined 
   switch (tag) {
     case 'files_missing':
     case 'files_foreign':
+    case 'files_mismatch':
       return 'Needs your choice';
     case 'files_changed':
       return 'Files changed';
@@ -322,7 +373,26 @@ export function formatElapsed(secs: number): string {
 
 /** The line while a magnet looks for its metadata. */
 export function resolvingLine(peersSeen: number | null, secs: number): string {
-  // No count when none was measured: "0 found" would claim a search that came up empty.
-  const found = peersSeen == null ? '' : ` · ${peersSeen} found`;
-  return `Looking for peers${found} · ${formatElapsed(secs)}`;
+  // These are addresses the network handed back, not peers known to have the torrent: a hash nobody shares
+  // can still return a few hundred. So they are called addresses, and no count shows until there is one.
+  const found = peersSeen ? ` · trying ${peersSeen} ${peersSeen === 1 ? 'address' : 'addresses'}` : '';
+  // After this long the usual wait is over: say so plainly instead of promising peers.
+  if (secs >= STUCK_MAGNET_SECS) return `No one has sent the file list${found} · ${formatElapsed(secs)}`;
+  return `Looking for people sharing it${found} · ${formatElapsed(secs)}`;
+}
+
+/** A magnet with no file list after this many seconds is called stuck. */
+export const STUCK_MAGNET_SECS = 120;
+
+/**
+ * The banner for a magnet that is stuck without a file list, with a way out when the add's page or `.torrent` link
+ * is known. Null before the wait is long enough. The banner shows even with no link, so the wait is explained.
+ */
+export function stuckMagnetBanner(i: { secs: number | null; pageUrl?: string; torrentUrl?: string }): HealthBanner | null {
+  if (i.secs == null || i.secs < STUCK_MAGNET_SECS) return null;
+  const c = banners.detail.noMetadata;
+  const buttons: BannerButton[] = [];
+  if (i.torrentUrl) buttons.push({ id: 'tryTorrent', label: c.tryTorrent, variant: 'primary' });
+  if (i.pageUrl) buttons.push({ id: 'openPage', label: c.openPage, variant: i.torrentUrl ? 'secondary' : 'primary' });
+  return { tone: 'info', title: c.title, body: c.body, buttons };
 }

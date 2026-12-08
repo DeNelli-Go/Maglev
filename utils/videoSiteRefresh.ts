@@ -2,23 +2,23 @@
 // in components/transfers/useVideoSiteRefresh.ts does the work. Plain node can import this file.
 import type { DownloadSnapshot } from 'maglev-engine';
 import { audioOptionFor, audioSaveOf, type AudioCodec, type AudioFormatPref, type AudioSource } from './audioLadder.ts';
-import { isVideoSiteUrl, type VideoSiteInfo, type VideoSiteOption } from './videoSites.ts';
+import { isVideoSiteUrl, photoAtPage, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto } from './videoSites.ts';
 
 /** One automatic try per download per hour. */
 export const REFRESH_COOLDOWN_MS = 60 * 60 * 1000;
 
 /**
- * What quality a download was saved at, from its name ("Title 1080p.mp4"). An audio file ends in .m4a, or has no
+ * What quality a download was saved at, from its name ("Title 1080p.mp4", "Title 2160p HDR.mp4"). An audio file ends in .m4a, or has no
  * height in its name. A video option without a known height (Instagram) is not audio, so only .m4a counts as audio.
  */
-export function qualityOfName(name: string): { height: number | null; audioOnly: boolean } {
+export function qualityOfName(name: string): { height: number | null; audioOnly: boolean; hdr: boolean } {
   const n = (name ?? '').trim();
   const stem = n.replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/ \(\d+\)$/, '');
-  const m = /(?:^|\s)(\d{3,4})p$/.exec(stem);
+  const m = /(?:^|\s)(\d{3,4})p( HDR)?$/.exec(stem);
   // A .webm is the site's own sound kept as it is (Original) only when the name has no height: a picture file saved as
   // "Title 720p.webm" is a video, and must be matched by its height, not handed a sound file.
   const audioOnly = /\.(m4a|aac|mp3|opus|ogg|flac|wav)$/i.test(n) || (/\.webm$/i.test(n) && !m);
-  return { height: !audioOnly && m ? Number(m[1]) : null, audioOnly };
+  return { height: !audioOnly && m ? Number(m[1]) : null, audioOnly, hdr: !audioOnly && !!m?.[2] };
 }
 
 /** What the saved extension says about the sound: the codec it came from (null for MP3, which any source makes) and the format that writes it. */
@@ -57,10 +57,24 @@ export function pickSameOption(info: VideoSiteInfo, name: string, bytes?: number
     if (kind && source) return audioOptionFor(info, source, audioSaveOf(source, kind.format, 'variable'), 'Audio only');
     return legacy;
   }
-  if (q.height !== null) return info.options.find((o) => o.height === q.height && o.ext !== 'm4a') ?? null;
+  // An HDR download is refreshed to its HDR row only: a silent drop to SDR would save a different file under the same name.
+  if (q.height !== null) return info.options.find((o) => o.height === q.height && (o.hdr === true) === q.hdr && o.ext !== 'm4a') ?? null;
   // No height in the name (Instagram): the one video without a height, if the page has exactly one.
   const plain = info.options.filter((o) => o.height === null && o.ext !== 'm4a');
   return plain.length === 1 ? plain[0] : null;
+}
+
+/** True for a download saved as a photo (a post's photo on Photo): its name ends in a picture type. */
+export function isPhotoName(name: string): boolean {
+  return /\.(jpe?g|png|webp|heic|heif|avif)$/i.test((name ?? '').trim());
+}
+
+/**
+ * The same photo in a fresh read: the one at the place its page link names (`img_index`, else the first). Never by
+ * size: a carousel's photos often share one size, and a fresh read gives the same place the same photo.
+ */
+export function pickSamePhoto(info: Pick<VideoSiteInfo, 'photos'>, pageUrl: string): VideoSitePhoto | null {
+  return photoAtPage(info, pageUrl);
 }
 
 /**

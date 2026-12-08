@@ -3,10 +3,12 @@ import { AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type La
 import { useSharedValue } from 'react-native-reanimated';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Pressable } from 'react-native-gesture-handler';
+import { Pressable as GesturePressable } from 'react-native-gesture-handler';
+import { withDebugPress } from '../components/ui/DebugPressable';
 import * as Clipboard from 'expo-clipboard';
 import {
   clearCookies,
+  getCookies,
   nameFromUrl,
   retainTabStates,
   type BrowserDownloadRequestEvent,
@@ -22,7 +24,7 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { bookmarkCopy } from '../constants/bookmarkCopy';
-import { addressCopy, banners, browserTabs, empty, findCopy, foundTray, historyCopy, notices, pageMenuCopy, RELINK, siteSheetCopy } from '../constants/copy';
+import { addressCopy, banners, browserTabs, empty, findCopy, foundTray, historyCopy, notices, pageMenuCopy, RELINK, siteSheetCopy, torrentLinkCopy } from '../constants/copy';
 import { PixelIcon } from '../components/PixelIcon';
 import { Banner, Button, Dialog, EmptyBlock, IconActionRow, IconButton, ListRow, PressableScale, ProgressBar, Sheet, TextField, type TextFieldRef, Toggle } from '../components/ui';
 import { FoundTray } from '../components/browser/FoundTray';
@@ -45,13 +47,17 @@ import { addWithNotice } from '../components/browser/bookmarkActions';
 import { BookmarkSheet } from '../components/browser/BookmarkSheet';
 import { findBookmark, useBookmarks } from '../utils/browser/bookmarks';
 import { StreamSheet } from '../components/browser/StreamSheet';
-import { isSameUrl } from '../components/browser/defaultName';
+import { isSameUrl, playlistKind } from '../components/browser/defaultName';
+import { isTorrentDownload } from '../components/browser/torrentLink';
+import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/torrentFile';
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
 import { useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
 import { runBatch } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
-import { isInstaller, mergeFound, pruneToPage } from '../components/browser/foundFilter';
+import { noteBlockedTotal } from '../utils/stats/blocker';
+import { browserTag, statsOption } from '../utils/stats/tag';
+import { fillPageTitle, isInstaller, isNewDocument, mergeFound, pruneToPage } from '../components/browser/foundFilter';
 import { activeLabel, activeSummary, matchTransfers } from '../components/browser/foundTransfers';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
@@ -59,9 +65,12 @@ import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } fr
 import { hostsToWipe } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
-import { isVideoPageUrl, isVideoSiteUrl } from '../utils/videoSites';
+import { isVideoPageUrl, isVideoSiteUrl, videoSiteName } from '../utils/videoSites';
 import { activeTab, backTarget, getTab, isBlank, liveTabs, switcherOrder } from '../utils/browser/tabs';
 import * as popupsApi from '../utils/browser/popups';
+import { redirectSiteKey, setRedirectBlock } from '../utils/browser/siteRules';
+import { appendBlockedRedirect, type BlockedRedirect } from '../utils/browser/blockedRedirects';
+import { redirectPair } from '../utils/browser/redirects';
 import {
   getPopups,
   getTabData,
@@ -81,16 +90,32 @@ import { hostAllowed, type PopupRequest, type PopupsState } from '../utils/brows
 import { hostOf, isAllowedHost, noticeAllowed, siteKey, toBrowserUrl, toggleAllowedHost } from '../utils/browserUrl';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';
 import { browserSettingsCopy } from '../constants/browserSettingsCopy';
+/** The top bar's bare pressables report to the debug actions in pull request builds; elsewhere this is the plain Pressable. */
+const Pressable = withDebugPress(GesturePressable);
+
 
 /** The site's pop-up choice in the ⋮ menu: Ask (neither list), Allow (allow list), Block (block list). */
 type PopupSiteMode = 'ask' | 'allow' | 'block';
 
-/** A quiet notice for these, at most one every 5 seconds. */
+/** A quiet notice for these, at most one every 5 seconds (the two missing-site notices are exempt). */
 const QUIET_NOTICE: Partial<Record<BrowserRefusalReason, string>> = {
   popup: notices.browser.popup,
   scheme: notices.browser.scheme,
   permission: notices.browser.permission,
+  notFound: notices.browser.notFound,
+  redirectNotFound: notices.browser.redirectNotFound,
 };
+
+/** The words for a note the page view raised. An unknown note falls back to the player note. */
+const PAGE_NOTE: Record<string, string> = {
+  drm: notices.browser.drm,
+  blob: notices.browser.blob,
+  fileBusy: notices.browser.fileBusy,
+  fileFailed: notices.browser.fileFailed,
+  fileTooBig: notices.browser.fileTooBig,
+  fileNoSpace: notices.browser.fileNoSpace,
+};
+const pageNoteMessage = (note: string): string => PAGE_NOTE[note] ?? notices.browser.blob;
 
 /** How long the Undo row stays after Remove, Clear or closing tabs. */
 const UNDO_MS = 5000;
@@ -99,6 +124,11 @@ const UNDO_MS = 5000;
 let mountedScreens = 0;
 
 /** A bare lower-case site name such as `vimeo.com`, or null. The route can carry anything, so nothing else gets a sign-in tab. */
+/** The Add screen tags a video as private (no site stored) when this goes along. */
+function privateParam(): { private?: string } {
+  return getBrowserPrefs().privateBrowsing ? { private: '1' } : {};
+}
+
 function normalSite(raw: string): string | null {
   const site = raw.trim().toLowerCase();
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(site) ? site : null;
@@ -144,6 +174,19 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     notifyTabData();
   }, []);
 
+  useEffect(() => {
+    let changed = false;
+    for (const data of tabData.values()) {
+      if (!data.blockedRedirects?.length) continue;
+      const remaining = data.blockedRedirects.filter((attempt) =>
+        prefs.redirectBlockHosts.includes(redirectSiteKey(attempt.sourceUrl)));
+      if (remaining.length === data.blockedRedirects.length) continue;
+      data.blockedRedirects = remaining;
+      changed = true;
+    }
+    if (changed) notifyTabData();
+  }, [prefs.redirectBlockHosts]);
+
   const tab = tabsState ? activeTab(tabsState) : null;
   const activeId = tab?.id ?? '';
   const activeIdRef = useRef(activeId);
@@ -170,16 +213,10 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const page = data.page;
   const hasPage = !!tab && !isBlank(tab);
   const view = useCallback((id?: string) => viewRefs.current.get(id ?? activeIdRef.current)?.current ?? null, []);
-  // "Blocking on this site" reloads the page once the new Allowed sites have reached the view, so the reload runs
-  // with the new switch. It also ends a "Reload without blocking" visit: the switch now says what you want.
-  const reloadAfterSiteSwitch = useRef<{ id: string; exempt: boolean } | null>(null);
-  useEffect(() => {
-    const r = reloadAfterSiteSwitch.current;
-    if (!r) return;
-    reloadAfterSiteSwitch.current = null;
-    if (r.exempt) view(r.id)?.setVisitExempt(false);
-    else view(r.id)?.reload();
-  }, [prefs.allowAdsHosts, view]);
+  // "Blocking on this site" takes effect with one reload when Site settings closes, so several switches can be changed
+  // in one visit to the sheet. By then the new Allowed sites have reached the view, so the reload runs with the new
+  // switch. It also ends a "Reload without blocking" visit: the switch now says what you want.
+  const reloadAfterSiteSwitch = useRef<{ id: string; exempt: boolean; wasAllowed: boolean } | null>(null);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -248,8 +285,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const scanUrl = page?.url ?? '';
   const scanTitle = page?.title ?? '';
   const found = useMemo(() => {
-    const list = visibleFound(foundAll, dismissed);
-    if (!isVideoPageUrl(scanUrl) || list.some((f) => f.kind === 'video')) return list;
+    // A video site's own embedded player is found as its /embed/ address, named by the bare video id. On that site's video
+    // page it is the page's video, so it takes the page's address and title, like the row built below.
+    const onVideoPage = isVideoPageUrl(scanUrl);
+    const list = visibleFound(foundAll, dismissed).map((f) =>
+      onVideoPage && f.kind === 'video' && !f.stream && !isVideoPageUrl(f.url) && videoSiteName(f.url) !== null && videoSiteName(f.url) === videoSiteName(scanUrl)
+        ? { ...f, url: scanUrl, name: scanTitle || f.name, pageUrl: scanUrl, pageTitle: scanTitle || f.pageTitle }
+        : f,
+    );
+    if (!onVideoPage || list.some((f) => f.kind === 'video')) return list;
     const id = `page-video:${scanUrl}`;
     if (dismissed.has(id)) return list;
     const own: FoundItem = { id, url: scanUrl, kind: 'video', mime: null, ext: null, name: scanTitle || 'Video on this page', size: null, width: null, height: null, source: 'page', stream: null, pageUrl: scanUrl, pageTitle: scanTitle };
@@ -409,6 +453,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       patch(id, (d) => {
         d.crashed = false;
         d.refused = null;
+        d.blockedRedirects = undefined;
       });
       if (isBlank(cur)) {
         if (fromLink) linkTabs.current.add(id);
@@ -437,6 +482,40 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const toAddTorrent = useCallback(
     (uri: string) => router.push({ pathname: '/add-torrent', params: { source: uri } }),
     [router],
+  );
+
+  // A .torrent link goes to Add torrent (same screen as a magnet) instead of being saved. The file is read into the app's
+  // cache with the page's cookie and referer; if that gives no torrent, the normal save sheet opens as before.
+  const pendingTorrent = useRef<AbortController | null>(null);
+  const openTarget = useCallback(
+    (t: DownloadTarget) => {
+      // A newer link replaces an older torrent read still loading, whatever kind it is: otherwise the old read could finish
+      // later and open Add torrent over (or in place of) this link's save sheet.
+      pendingTorrent.current?.abort();
+      pendingTorrent.current = null;
+      if (!isTorrentDownload(t)) {
+        setTarget(t);
+        return;
+      }
+      const ctl = new AbortController();
+      pendingTorrent.current = ctl;
+      showNotice({ message: torrentLinkCopy.opening }, 2500);
+      void fetchTorrentToCache(t, getCookies, ctl.signal).then((path) => {
+        if (pendingTorrent.current === ctl) pendingTorrent.current = null;
+        // The user left the browser (or tapped another link) while this was loading: do not pull them back, and
+        // do not leave the file behind.
+        if (ctl.signal.aborted) {
+          removeCachedTorrent(path);
+          return;
+        }
+        if (!path) {
+          setTarget(t);
+          return;
+        }
+        router.push({ pathname: '/add-torrent', params: { source: path } });
+      });
+    },
+    [router, showNotice],
   );
 
   const go = useCallback(
@@ -548,7 +627,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         view(id)
           ?.openApp(req.url)
           .then((r) => {
-            if (r.opened) return;
+            if (r.opened || r.fallbackBlocked) return;
             if (r.fallbackUrl) view(id)?.followRedirect(r.fallbackUrl).catch(() => {});
             else showNotice({ message: browserTabs.popup.noApp }, 4000);
           });
@@ -637,6 +716,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (!cur) return false;
     const next = backTarget(cur, activeId, !!page?.canGoBack);
     if (next === 'goBack') {
+      patch(activeId, (d) => { d.blockedRedirects = undefined; });
       view()?.goBack();
       return true;
     }
@@ -648,7 +728,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     }
     tabs.close(activeId);
     return true;
-  }, [editing, leaveEditing, findOpen, closeFind, switcherOpen, linkTarget, mediaHit, prompt, popupDismiss, tabs, activeId, page?.canGoBack, view]);
+  }, [editing, leaveEditing, findOpen, closeFind, switcherOpen, linkTarget, mediaHit, prompt, popupDismiss, tabs, activeId, page?.canGoBack, view, patch]);
   useFocusEffect(
     useCallback(() => {
       setViewOwner(instanceId);
@@ -658,6 +738,16 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         void flushTabs();
       };
     }, [handleBack, instanceId]),
+  );
+  // Leaving the browser (or closing it) drops a .torrent that is still loading.
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        pendingTorrent.current?.abort();
+        pendingTorrent.current = null;
+      },
+      [],
+    ),
   );
 
   // Private browsing: turning Private browsing off wipes private cookies and cache immediately, even while the Browse tab stays mounted.
@@ -739,6 +829,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     view()?.resetFound().catch(() => {});
   }, [patch, view]);
 
+  // A missing-site notice that arrived while this tab was in the background shows now.
+  useEffect(() => {
+    const d = activeId ? getData(activeId) : null;
+    if (!d?.missing) return;
+    const message = d.missing;
+    patch(activeId, (x) => void (x.missing = undefined));
+    showNotice({ message }, 3000);
+  }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ---- events from each tab's view (the id is the tab that raised it) ----
   const impl: TabHandlers = {
     onPage: (id, e) => {
@@ -759,14 +858,23 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // A blocked page is the empty page Maglev put in its place: what you were kept from doesn't belong in History.
         skipRecord = d.crashed || d.refused != null || d.blockedPage != null;
         if (e.url !== d.lastUrl) {
+          const movedDocument = isNewDocument(d.lastUrl, e.url);
+          if (d.lastUrl && e.url.split('#', 1)[0] !== d.lastUrl.split('#', 1)[0]) {
+            d.blockedRedirects = undefined;
+          }
           newDocument = true;
+          // The page went somewhere else, so a notice kept for the failed one no longer applies.
+          d.missing = undefined;
           d.lastUrl = e.url;
           d.notes.clear();
           d.hint = 'idle';
           // A new document starts a new list. Files already tagged with it (found before this event) stay.
           d.found = pruneToPage(d.found, e.url);
-          d.dismissed = new Set();
+          // Only a real move forgets what was cleared. A #fragment change (a player that rewrites it) is the same page.
+          if (movedDocument) d.dismissed = new Set();
         }
+        // A title that arrives after a file was found names that file's page, never another one.
+        if (e.loading === false && e.title) d.found = fillPageTitle(d.found, e.url, e.title);
       });
       // A new document drops the highlights with it, so the find bar closes.
       if (newDocument && id === findTab.current) closeFind();
@@ -792,8 +900,17 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) for (const it of e.items) privateSession.note(it.url);
       patch(id, (d) => void (d.found = mergeFound(d.found, e.items)));
     },
-    onBlockedCount: (id, e) => patch(id, (d) => void (d.blocked = e.page)),
+    onBlockedCount: (id, e) => {
+      // Private browsing is checked on the pref, not per tab: a block made while it was on is never counted later.
+      noteBlockedTotal(id, e.view, e.total, getBrowserPrefs().privateBrowsing);
+      patch(id, (d) => void (d.blocked = e.page));
+    },
     onBlockedPage: (id, e) => patch(id, (d) => void (d.blockedPage = e)),
+    onReloadState: (id, e) => {
+      if (e.state === 'start' && getData(id).blockedRedirects?.length) {
+        patch(id, (d) => { d.blockedRedirects = undefined; });
+      }
+    },
     onDownloadRequest: (id, e) => {
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
       const d = getData(id);
@@ -807,14 +924,22 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         }
         return;
       }
-      setTarget({
+      // A playlist is a video, not a text file: it goes to the stream sheet.
+      const streamKind = e.handed ? null : playlistKind(e.mime, e.url);
+      if (streamKind) {
+        openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, userAgent: e.userAgent || d.page?.userAgent || '' });
+        return;
+      }
+      openTarget({
         url: e.url,
         name: e.name || nameFromUrl(e.url),
         size: e.size,
+        mime: e.mime,
         pageUrl: e.referer || d.page?.url || '',
         // The page's title names the file only when the page is the file itself, not a page that links to it.
         pageTitle: isSameUrl(e.url, d.page?.url) ? d.page?.title ?? '' : '',
         userAgent: e.userAgent || d.page?.userAgent || '',
+        ...(e.handed ? { fromPage: true, installer: e.installer === true } : {}),
       });
     },
     onMagnet: (_id, e) => toAddTorrent(e.uri),
@@ -825,16 +950,25 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       }
       const message = QUIET_NOTICE[e.reason];
       const now = Date.now();
-      if (id !== activeIdRef.current || !message || !noticeAllowed(lastNoticeAt.current, now)) return;
-      lastNoticeAt.current = now;
+      // A missing site is the page's only explanation, so it is never dropped by the limit that quiets pop-up notices.
+      const explainsFailure = e.reason === 'notFound' || e.reason === 'redirectNotFound';
+      // A background tab keeps its explanation until you open it, since nothing else on the page says why it is empty.
+      if (explainsFailure && message && id !== activeIdRef.current) {
+        patch(id, (d) => void (d.missing = message));
+        return;
+      }
+      if (id !== activeIdRef.current || !message || (!explainsFailure && !noticeAllowed(lastNoticeAt.current, now))) return;
+      if (!explainsFailure) lastNoticeAt.current = now;
       showNotice({ message }, 3000);
     },
     onCrashed: (id) => patch(id, (d) => void (d.crashed = true)),
     onPageNote: (id, e) => {
       const d = getData(id);
-      if (id !== activeIdRef.current || d.notes.has(e.note)) return;
-      d.notes.add(e.note);
-      showNotice({ message: e.note === 'drm' ? notices.browser.drm : notices.browser.blob }, 5000);
+      // The two notes about the player show once per tab; a file the user just asked for always says how it went.
+      const once = e.note === 'drm' || e.note === 'blob';
+      if (id !== activeIdRef.current || (once && d.notes.has(e.note))) return;
+      if (once) d.notes.add(e.note);
+      showNotice({ message: pageNoteMessage(e.note) }, 5000);
     },
     onNewWindow: (id, e) => {
       // A window a sign-in tab opened on a tap ("Continue with Google") keeps the sign-in bar. Without a tap it is an
@@ -864,6 +998,14 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // The link and its source site go to the blocked pop-ups log (never in Private browsing). A pop-up refused
       // past the capture cap has no address yet: it is counted, but a row with no link would be useless.
       if (e.url) {
+        if (e.siteRedirect) {
+          const { url, sourceUrl, siteRedirect } = e;
+          if (getBrowserPrefs().redirectBlockHosts.includes(redirectSiteKey(sourceUrl))) {
+            const previous = getData(id).blockedRedirects;
+            const attempts = appendBlockedRedirect(previous ?? [], { url, sourceUrl, canOpenOnce: siteRedirect.canOpenOnce });
+            if (attempts !== previous) patch(id, (d) => { d.blockedRedirects = attempts; });
+          }
+        }
         recordPopupBlockStored({ sourceUrl: e.sourceUrl, url: e.url, kind: e.kind, at: Date.now() }, getBrowserPrefs().privateBrowsing);
       }
     },
@@ -903,13 +1045,21 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const downloadLink = useCallback(
     (url: string) => {
       const d = getData(activeIdRef.current);
-      setTarget({ url, name: nameFromUrl(url), size: null, pageUrl: d.page?.url ?? '', userAgent: d.page?.userAgent ?? '' });
+      openTarget({ url, name: nameFromUrl(url), size: null, pageUrl: d.page?.url ?? '', userAgent: d.page?.userAgent ?? '' });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [openTarget],
   );
   const notify = useCallback((message: string) => showNotice({ message }, 2500), [showNotice]);
   // A video manifest from the media menu goes through the same stream sheet as a found one.
+  // The request's referer (an iframe player) and user agent go with it: the host may check them, as the first probe did.
+  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash', from: { pageUrl: string; pageTitle: string; referer?: string | null; userAgent?: string }) => {
+    setStreamItem({
+      id: `media:${url}`, url, kind: 'video', mime: null, ext: kind === 'hls' ? 'm3u8' : 'mpd', name: nameFromUrl(url), size: null,
+      width: null, height: null, source: 'page', stream: kind, pageUrl: from.pageUrl, pageTitle: from.pageTitle,
+      ...(from.referer ? { referer: from.referer } : {}), ...(from.userAgent ? { userAgent: from.userAgent } : {}),
+    });
+  }, []);
   const streamFromHit = useCallback((hit: MediaHit, url: string, kind: 'hls' | 'dash') => {
     const d = getData(activeIdRef.current);
     setStreamItem({
@@ -958,7 +1108,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const deps = { headersFor: downloadHeaders, probeUrl, startDownload };
       const userAgent = page?.userAgent ?? '';
       const result = await runBatch(items, (item) =>
-        startFound(deps, { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer }),
+        startFound(deps, { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer }, statsOption(browserTag(getBrowserPrefs().privateBrowsing))),
       );
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
       showNotice(
@@ -984,10 +1134,10 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     // a file. The add sheet reads the page through Video sites and lists qualities, like long-press does (mediaHit.ts).
     const sitePage = isVideoSiteUrl(item.url) ? item.url : isVideoSiteUrl(item.pageUrl || page?.url || '') ? item.pageUrl || page?.url || '' : '';
     if (item.kind === 'video' && sitePage) {
-      router.push({ pathname: '/add-download', params: { url: sitePage } });
+      router.push({ pathname: '/add-download', params: { url: sitePage, ...privateParam() } });
       return;
     }
-    setTarget({
+    openTarget({
       url: item.url,
       name: item.name,
       size: item.size,
@@ -1012,9 +1162,43 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     }
   };
 
+  // The address bar's copy button shows its own check, so no toast.
+  const copyQuiet = async (text: string): Promise<boolean> => {
+    try {
+      await Clipboard.setStringAsync(text);
+      haptic('done');
+      return true;
+    } catch {
+      haptic('fail');
+      showNotice({ message: notices.browser.linkCopyFailed });
+      return false;
+    }
+  };
+
   const pageHost = page ? hostOf(page.url) : tab?.url ? hostOf(tab.url) : '';
   const idleText = page?.url || tab?.url ? pageHost : '';
   const allowedHere = isAllowedHost(prefs.allowAdsHosts, pageHost);
+  const redirectHost = redirectSiteKey(pageHost);
+  const redirectsBlockedHere = prefs.redirectBlockHosts.includes(redirectHost);
+  const currentRedirects = data.crashed || data.refused ? [] : (data.blockedRedirects ?? []).filter((attempt) =>
+    prefs.redirectBlockHosts.includes(redirectSiteKey(attempt.sourceUrl)));
+  const hasBlockedRedirect = currentRedirects.length > 0;
+  const openRedirect = (attempt: BlockedRedirect, save = false) => {
+    const current = getData(activeId);
+    if (activeIdRef.current !== activeId || current.crashed || current.refused ||
+        !attempt.canOpenOnce || !hostOf(attempt.url) || !current.blockedRedirects?.includes(attempt) ||
+        !getBrowserPrefs().redirectBlockHosts.includes(redirectSiteKey(attempt.sourceUrl))) return;
+    const nativeView = view(activeId);
+    if (!nativeView) return;
+    if (save) {
+      const pair = redirectPair(attempt.sourceUrl, attempt.url);
+      if (!pair || getBrowserPrefs().privateBrowsing) return;
+      updateBrowserPrefs((p) => ({ redirectAllowPairs: [...p.redirectAllowPairs, pair] }));
+    }
+    patch(activeId, (d) => { d.blockedRedirects = undefined; });
+    closeSiteSettings(false);
+    void nativeView.followRedirect(attempt.url).catch(() => {});
+  };
   const popupsAllowedHere = hostAllowed(pageHost, prefs.popupAllowHosts);
   const popupsBlockedAtSite = hostAllowed(pageHost, prefs.popupBlockHosts);
   const popupsBlockedHere = popupsApi.blockedOnPage(popups, activeId);
@@ -1062,17 +1246,41 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const toggleAds = () => {
     const key = siteKey(pageHost);
     const nowAllowed = !allowedHere;
-    reloadAfterSiteSwitch.current = { id: activeIdRef.current, exempt: visitExempt };
+    // Keep the state from before the first flip, so flipping back needs no reload.
+    reloadAfterSiteSwitch.current ??= { id: activeIdRef.current, exempt: visitExempt, wasAllowed: allowedHere };
     beforeSiteChoice(pageHost, prefs.privateBrowsing);
     updateBrowserPrefs((p) => ({ allowAdsHosts: toggleAllowedHost(p.allowAdsHosts, pageHost) }));
     haptic('select');
     setMenuOpen(false);
-    setSiteOpen(false);
     showNotice({ message: nowAllowed ? notices.browser.adsAllowed(key) : notices.browser.adsBlocked(key) }, 3000);
+  };
+
+  // Closing Site settings applies a changed ads switch with a single reload. Leaving the page another way (following a
+  // blocked redirect, clearing site data) drops it, as that already loads the page again.
+  const closeSiteSettings = (applyReload = true) => {
+    setSiteOpen(false);
+    const r = reloadAfterSiteSwitch.current;
+    reloadAfterSiteSwitch.current = null;
+    if (!r || !applyReload) return;
+    afterSheetCloses(() => {
+      if (isAllowedHost(getBrowserPrefs().allowAdsHosts, pageHost) === r.wasAllowed) return;
+      if (r.exempt) view(r.id)?.setVisitExempt(false);
+      else view(r.id)?.reload();
+    });
+  };
+
+  const setRedirectsBlocked = (blocked: boolean) => {
+    if (!redirectHost) return;
+    // Like the pop-up and ad switches: a private tab's choice is put back when the private session ends.
+    beforeSiteChoice(redirectHost, prefs.privateBrowsing);
+    updateBrowserPrefs((p) => ({
+      redirectBlockHosts: setRedirectBlock(p.redirectBlockHosts, redirectHost, blocked),
+    }));
   };
 
   // The site's pop-up choice. A site is in at most one of the two lists.
   const popupSiteMode: PopupSiteMode = popupsBlockedAtSite ? 'block' : popupsAllowedHere ? 'allow' : 'ask';
+  const effectivePopupMode = popupSiteMode === 'ask' ? prefs.popupPolicy : popupSiteMode;
   const pageUrl = page?.url ?? tab?.url ?? '';
   const pageTitle = page?.title ?? tab?.title ?? '';
   const isWebPage = /^https?:\/\//i.test(page?.url ?? '');
@@ -1081,7 +1289,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const blockedHereTotal = blocked + popupsBlockedHere;
   const siteSummary = [
     prefs.adBlock ? (allowedHere || visitExempt ? pageMenuCopy.adsAllowed : pageMenuCopy.adsBlocked) : null,
-    pageMenuCopy.popupsSummary(popupSiteMode === 'allow' ? 'Allow' : popupSiteMode === 'block' ? 'Block' : 'Ask'),
+    pageMenuCopy.popupsSummary(effectivePopupMode === 'allow' ? 'Allow' : effectivePopupMode === 'block' ? 'Block' : 'Ask'),
     blockedHereTotal > 0 ? pageMenuCopy.blockedHere(blockedHereTotal) : null,
   ]
     .filter(Boolean)
@@ -1226,18 +1434,27 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             </PressableScale>
           ) : null}
           {/* A still tap opens Site settings. Like the tab count and ⋮, it is a gesture-handler press, so a swipe that starts here still switches tabs. */}
-          {page?.url ? (
+          {page?.url || hasBlockedRedirect ? (
             <Pressable
               onPress={() => {
                 haptic('select');
                 setSiteOpen(true);
               }}
               accessibilityRole="button"
-              accessibilityLabel={`${siteSheetCopy.padlockLabel}, ${page.secure ? siteSheetCopy.secure : siteSheetCopy.notSecure}`}
+              accessibilityLabel={[
+                siteSheetCopy.padlockLabel,
+                page?.url ? (page.secure ? siteSheetCopy.secure : siteSheetCopy.notSecure) : null,
+                hasBlockedRedirect ? siteSheetCopy.redirectBlocked : null,
+              ].filter(Boolean).join(', ')}
               hitSlop={{ top: 0, bottom: 0, left: 10, right: 10 }}
-              style={styles.padlock}
+              style={[styles.padlock, hasBlockedRedirect && styles.redirectControl]}
             >
-              <PixelIcon name={page.secure ? 'lock' : 'warning'} size={16} color={page.secure ? colors.textMuted : colors.warning} />
+              <PixelIcon
+                name={page?.url ? (page.secure ? 'lock' : 'warning') : 'shield'}
+                size={16}
+                color={page?.url && !page.secure ? colors.warning : colors.textMuted}
+              />
+              {hasBlockedRedirect ? <Text style={styles.redirectLabel}>{siteSheetCopy.redirectBlocked}</Text> : null}
             </Pressable>
           ) : null}
           {/* Idle, the address is a plain label that can never take focus. AddressSwipe's tap calls startEditing. */}
@@ -1288,12 +1505,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     popupPolicy={prefs.popupPolicy}
                     popupAllowHosts={prefs.popupAllowHosts}
                     popupBlockHosts={prefs.popupBlockHosts}
+                    redirectBlockHosts={prefs.redirectBlockHosts}
+                    redirectAllowPairs={prefs.redirectAllowPairs}
                     blockThirdPartyCookies={prefs.blockThirdPartyCookies}
                     httpsFirst={prefs.httpsFirst}
                     globalPrivacyControl={prefs.globalPrivacyControl}
                     pullToRefresh
                     refreshColor={colors.accent}
                     refreshBackground={dark ? colors.surfaceRaised : colors.surface}
+                    appDark={dark}
                     darkPages={prefs.darkPages && dark}
                     handlers={handlers}
                     register={registerView}
@@ -1414,7 +1634,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               go(u);
             }}
             onFill={fillAddress}
-            onCopy={(u) => void copy(u)}
+            onCopy={copyQuiet}
             onShare={(u) => {
               Share.share({ message: u }).catch(() => {});
             }}
@@ -1427,7 +1647,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       <FoundTray visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} transfers={transfers} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); setStreamItem(item); }} />
       <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items) => void runBatchFor(items)} />
-      <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
+      <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, userAgent: t.userAgent }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
         item={streamItem}
@@ -1435,7 +1655,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         pageUrl={page?.url}
         userAgent={page?.userAgent}
         onClose={() => setStreamItem(null)}
-        onCopyLink={(u) => void copy(u)}
+        onCopyLink={copyQuiet}
       />
 
       <LinkMenu target={linkTarget} onClose={() => setLinkTarget(null)} openInTab={openLinkInTab} download={downloadLink} addTorrent={toAddTorrent} notify={notify} />
@@ -1450,7 +1670,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           Share.share({ message: u }).catch(() => {});
         }}
         onShowFound={() => setTrayOpen(true)}
-        onDownloadPage={(u) => router.push({ pathname: '/add-download', params: { url: u } })}
+        onDownloadPage={(u) => router.push({ pathname: '/add-download', params: { url: u, ...privateParam() } })}
         onLinkOptions={(href) => afterSheetCloses(() => setLinkTarget({ kind: 'link', url: href, imageUrl: null, text: null }))}
       />
       <PopupCard prompt={prompt} onAllowOnce={popupOpen} onBlock={popupBlock} onAlwaysAllow={popupAlways} onDismiss={popupDismiss} />
@@ -1515,6 +1735,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               disabled: !page?.canGoForward,
               onPress: () => {
                 setMenuOpen(false);
+                patch(activeId, (d) => { d.blockedRedirects = undefined; });
                 view()?.goForward();
               },
             },
@@ -1588,9 +1809,13 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       <SiteSettingsSheet
         visible={siteOpen}
-        onClose={() => setSiteOpen(false)}
-        host={pageHost}
-        secure={!!page?.secure}
+        onClose={() => closeSiteSettings()}
+        host={pageHost || hostOf(currentRedirects[0]?.sourceUrl ?? '')}
+        secure={page?.url ? !!page.secure : undefined}
+        tabId={activeId}
+        blockedRedirects={currentRedirects}
+        onOpenRedirect={openRedirect}
+        onAllowRedirect={prefs.privateBrowsing ? undefined : (attempt) => openRedirect(attempt, true)}
         adBlockOn={prefs.adBlock}
         adsAllowed={allowedHere}
         adsBlockedCount={blocked}
@@ -1598,10 +1823,12 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         popupMode={popupSiteMode}
         onPopupMode={setPopupSite}
         popupsBlockedCount={popupsBlockedHere}
+        redirectsBlocked={redirectsBlockedHere}
+        onToggleRedirects={redirectHost ? setRedirectsBlocked : undefined}
         onClear={
           isWebPage
             ? () => {
-                setSiteOpen(false);
+                closeSiteSettings(false);
                 afterSheetCloses(() => setClearSiteOpen(true));
               }
             : undefined
@@ -1661,6 +1888,8 @@ const makeStyles = (c: ThemeColors) =>
     },
     // A fixed 16×16 box centred in the bar, so the tappable icon lines up with the shield and lock beside it.
     padlock: { width: 24, height: touch.min, alignItems: 'center', justifyContent: 'center' },
+    redirectControl: { width: 'auto', flexDirection: 'row', gap: spacing.xs, paddingHorizontal: spacing.xs },
+    redirectLabel: { ...type.body, fontSize: type.size.xs, color: c.warning },
     savedIcon: { width: 16, height: 16, alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
     addressEditing: { borderColor: c.borderStrong },
     // While editing the bar is Back arrow, field, Clear: no tab count, no menu.

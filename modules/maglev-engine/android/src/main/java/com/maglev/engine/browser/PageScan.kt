@@ -159,6 +159,158 @@ object PageScan {
     }
 }
 
+/** One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), or a `blob:` video ([blob]). */
+data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean)
+
+/**
+ * Finds the playlists a player fetches in any frame, by the type the server answered with. The WebView only shows
+ * Maglev the request, never the response, and players on streaming sites hide playlists behind addresses like
+ * `/s/deeznuts.txt` or `/uwu/v1.<opaque>`. The page's own Resource Timing entries carry the response type, so this
+ * reads them with a `PerformanceObserver` (`buffered`, so a playlist fetched before the script ran still counts).
+ * It never wraps `fetch` or `XMLHttpRequest`: the page can't notice it, and a player that checks them still works.
+ *
+ * It runs at document start in every frame. In Maglev's isolated world the page can neither see [WORLD_OBJECT] nor
+ * send through it. A WebView without isolated worlds runs the same code in the page's world as [PAGE_SCRIPT]: the
+ * script copies the message object into its own closure and deletes the global before any page script runs. It also reports a `<video>` playing from a `blob:` address, which the main-frame page scan
+ * cannot see inside a cross-origin player frame.
+ */
+object StreamSniff {
+    /** The web-message object in the isolated world. */
+    const val WORLD_OBJECT = "maglevSniff"
+    /** The web-message object in the page's world. Not a name a page would look for; the script removes it at once. */
+    const val PAGE_OBJECT = "_mgq7Zk3x9"
+    /** Playlists one frame reports at most. A player that refetches with new tokens can't flood the bridge. */
+    const val MAX_PER_FRAME = 50
+    /** Addresses one frame asks about when the WebView can't tell the response type itself. */
+    const val MAX_PROBES = 40
+    /** Probes in flight at once. The rest wait, so a page that fires many fetches can't open dozens of connections. */
+    const val PROBE_CONCURRENCY = 3
+    /** A probe that has not answered by then is dropped, so a slow server can't hold a slot or a connection open. */
+    const val PROBE_TIMEOUT_MS = 4000
+    const val MAX_MESSAGE_CHARS = 8 * 1024
+
+    /** The script for the isolated world. */
+    val SCRIPT = script(WORLD_OBJECT)
+
+    /** The same script for a WebView that has no isolated worlds. */
+    val PAGE_SCRIPT = script(PAGE_OBJECT)
+
+    private fun script(obj: String) = """
+(function(){
+  try {
+    var h = window.$obj;
+    if (!h || window.__maglevSniff) return;
+    window.__maglevSniff = 1;
+    // Keep what the script needs now, before page code can change it: in the page's world the message object and
+    // the JSON functions are the page's to reach, so the object leaves the global and only this closure holds it.
+    var post = h.postMessage, J = JSON, stringify = J.stringify;
+    try { delete window.$obj; } catch (e) {}
+    try { if (window.$obj) window.$obj = undefined; } catch (e) {}
+    var TYPES = { 'application/vnd.apple.mpegurl': 1, 'application/x-mpegurl': 1, 'audio/mpegurl': 1, 'audio/x-mpegurl': 1, 'application/dash+xml': 1 };
+    var seen = {}, n = 0, probes = 0, blobSent = false;
+    // Older WebViews (before Chrome 145) leave contentType off resource timing, so there the type is read from a
+    // header-only fetch of the few requests that could be playlists (a script's own data fetches, not files with a known kind).
+    var HAS_TYPE = typeof PerformanceResourceTiming === 'function' && 'contentType' in PerformanceResourceTiming.prototype;
+    var NOT_LIST = /\.(?:m3u8|mpd|js|mjs|css|json|html?|wasm|woff2?|ttf|otf|ico|mp4|m4s|m4a|ts|aac|mp3|vtt|srt)$/i;
+    function send(o){ try { post.call(h, stringify.call(J, o)); } catch (e) {} }
+    function report(u, t){
+      if (!TYPES[t] || n >= $MAX_PER_FRAME) return;
+      n++;
+      send({ t: 'm', u: u, m: t });
+    }
+    var queue = [], inFlight = 0;
+    function probe(u){
+      if (probes >= $MAX_PROBES || typeof fetch !== 'function') return;
+      probes++;
+      queue.push(u);
+      pump();
+    }
+    function pump(){
+      while (inFlight < $PROBE_CONCURRENCY && queue.length) run(queue.shift());
+    }
+    function run(u){
+      inFlight++;
+      var c = typeof AbortController === 'function' ? new AbortController() : null, done = false, timer;
+      // Frees the slot once, whichever of answer, failure or timeout comes first.
+      function finish(){
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        if (c) c.abort();
+        inFlight--;
+        pump();
+      }
+      timer = setTimeout(finish, $PROBE_TIMEOUT_MS);
+      try {
+        fetch(u, c ? { signal: c.signal } : {}).then(function(r){
+          var t = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+          var live = !done;
+          finish();
+          if (live) report(u, t);
+        }).catch(finish);
+      } catch (e) { finish(); }
+    }
+    function check(list){
+      for (var i = 0; i < list.length; i++) {
+        var e = list[i], u = e.name;
+        if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || seen[u]) continue;
+        if (HAS_TYPE) {
+          var t = String(e.contentType || '').split(';')[0].trim().toLowerCase();
+          if (!TYPES[t]) continue;
+          seen[u] = 1;
+          report(u, t);
+        } else if ((e.initiatorType === 'fetch' || e.initiatorType === 'xmlhttprequest') && !NOT_LIST.test(u.split(/[?#]/)[0])) {
+          seen[u] = 1;
+          probe(u);
+        }
+      }
+    }
+    if (typeof PerformanceObserver === 'function') {
+      new PerformanceObserver(function(l){ check(l.getEntries()); }).observe({ type: 'resource', buffered: true });
+    }
+    function media(ev){
+      var v = ev.target;
+      if (blobSent || !v || v.tagName !== 'VIDEO') return;
+      if (/^blob:/i.test(String(v.currentSrc || v.src || ''))) { blobSent = true; send({ t: 'b' }); }
+    }
+    document.addEventListener('loadedmetadata', media, true);
+    document.addEventListener('play', media, true);
+  } catch (e) {}
+})();
+"""
+
+    /** Validates one message. Null when it is too big, not JSON or holds nothing usable. */
+    fun parse(data: String?): SniffMessage? {
+        if (data == null || data.length > MAX_MESSAGE_CHARS) return null
+        val o = try { JSONObject(data) } catch (_: Exception) { return null }
+        return when (o.optString("t")) {
+            "b" -> SniffMessage(null, null, true)
+            "m" -> {
+                val url = o.optString("u", "")
+                val mime = o.optString("m", "")
+                if (url.isEmpty() || url.length > PageScan.MAX_URL_CHARS || mime.isEmpty() || mime.length > 100) return null
+                if (FoundClassifier.classifyByMime(url, mime) == null) return null
+                SniffMessage(url, mime, false)
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * The Referer a found playlist is fetched with. When Maglev saw the playlist's own request ([seen] not null) it is
+     * exactly what that request carried, and null when it carried none (a no-referrer page): nothing is made up.
+     * Otherwise only the origin of the frame that fetched it ([senderOrigin], as the WebView reported it), never the
+     * frame's full address: the page's referrer policy is unknown here, and the origin is the least any policy
+     * but no-referrer sends. With no usable origin it is the page.
+     */
+    fun refererFor(seen: SeenHeaders?, senderOrigin: String?, pageUrl: String): String? {
+        if (seen != null) return seen.referer
+        val origin = senderOrigin?.trim()?.trimEnd('/')?.lowercase()?.takeIf { FoundClassifier.normalize(it) != null }
+            ?: return pageUrl
+        return "$origin/"
+    }
+}
+
 /**
  * The one object the page can call. It has ONE method that takes a JSON string and hands it to [sink]; the sink
  * validates it with [PageScan.parse]. Nothing else is exposed.

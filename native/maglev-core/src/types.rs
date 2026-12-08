@@ -48,6 +48,8 @@ pub struct Snapshot {
     pub peers_seen: Option<u32>,
     /// Connected peers that have the whole torrent. `None` while there are no live stats.
     pub seeds_live: Option<u32>,
+    /// Of `peers_live`, the extra peers reached over mobile data for Boost (download only).
+    pub peers_mobile: u32,
     /// Web seeds (BEP 19) configured for the torrent, from `url-list`, `ws=` or added later. 0 when none.
     pub web_seeds: u32,
     pub eta_secs: i64,
@@ -65,8 +67,34 @@ pub struct Snapshot {
     pub health: Option<String>,
     /// The folder a "Pick a folder" answer left the old files in, while it still exists; otherwise null.
     pub old_folder: Option<String>,
+    /// Why a `files_foreign` hold waits: `longer` when a file of the same name in its folder is bigger than the
+    /// torrent's file. Null for an earlier install's files, and whenever the torrent isn't held.
+    pub hold_reason: Option<String>,
+    /// What the torrent's folder already holds, for a torrent held for another app's files: the counts the
+    /// "files already here" sheet shows. Null otherwise.
+    pub existing: Option<ExistingFiles>,
+    /// Files that were already there and read as right once the check ended, out of the files it downloads.
+    /// Null when none were there. The card says "5 ready · 7 to go" from it.
+    pub ready_files: Option<ReadyFiles>,
+    /// While `files_mismatch` holds the torrent: the indices of the files that were there and don't match.
+    pub mismatch_files: Vec<u32>,
+    /// While the check of files that were already there hasn't ended: their indices, so the page can list them.
+    pub checking_files: Vec<u32>,
+    /// True while another app's files are being taken over (Continue): the card offers Cancel.
+    pub taking_over: bool,
+    /// Why the last take-over stopped, while the torrent waits again: the "Can't use these files" sheet.
+    pub take_over_failed: Option<crate::takeover::TakeoverFailed>,
+    /// Names Maglev's copies were saved under because a file came back at their own name during a take-over: the
+    /// question about that file says so.
+    pub kept_aside: Vec<String>,
+    /// True when some of its files were already on disk when it was added, false when none were, null until that
+    /// is known. Removing a batch's add with its files is safe only on false: the files were all written since.
+    pub files_were_there: Option<bool>,
     /// Sum of the lengths of the included, non-padding files. 0 until the metadata is known.
     pub included_bytes: u64,
+    /// True when the torrent has its file list and every file is skipped (all removed or unticked). It is stopped
+    /// with nothing to download, shows as `PAUSED` with no `pausedBy`, and is never finished or seeding.
+    pub all_skipped: bool,
     /// File name (last path part) of the largest included, non-padding file, so the list can
     /// show the file's kind. Null until the metadata is known.
     pub main_file: Option<String>,
@@ -91,6 +119,61 @@ pub struct Snapshot {
     pub sorted_into: Option<String>,
     /// True when Maglev fell back to the root download folder because the type folder wasn't writable.
     pub sort_fallback: bool,
+    /// What the Stats screen needs to know about where the item came from. Echoed as it was added.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stats: Option<StatsTag>,
+}
+
+/// Longest text a stats tag keeps for `via`, `format` and `batch`.
+const STATS_TEXT_MAX: usize = 24;
+/// Longest `site`: the longest host name there is.
+const STATS_SITE_MAX: usize = 253;
+/// A duration outside this many seconds (1 s to 48 h) is not a real video length, so it is not kept.
+const STATS_DURATION_MAX: u64 = 172_800;
+
+/// The origin of an add, tagged by the app and stored unchanged with the item. Older files and older builds
+/// never see it: every field is optional and an empty tag is not stored.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct StatsTag {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_seconds")]
+    pub duration_sec: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_site: bool,
+}
+
+/// Reads a length in seconds from any JSON value. A whole or fractional positive number is rounded; anything else
+/// (negative, not a number, too big for the type) reads as absent. A stray stats value must never fail an add.
+fn lenient_seconds<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_f64().filter(|f| f.is_finite() && *f >= 0.0 && *f < u64::MAX as f64).map(|f| f.round() as u64))
+}
+
+impl StatsTag {
+    /// The tag with every field that is too long or out of range dropped, or `None` when nothing is left.
+    /// Done where the tag comes in, so a stray value from any caller never reaches the saved record.
+    pub fn cleaned(self) -> Option<StatsTag> {
+        fn text(v: Option<String>, max: usize) -> Option<String> {
+            v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty() && s.chars().count() <= max)
+        }
+        let tag = StatsTag {
+            via: text(self.via, STATS_TEXT_MAX),
+            format: text(self.format, STATS_TEXT_MAX),
+            duration_sec: self.duration_sec.filter(|d| (1..=STATS_DURATION_MAX).contains(d)),
+            batch: text(self.batch, STATS_TEXT_MAX),
+            site: text(self.site, STATS_SITE_MAX),
+            no_site: self.no_site,
+        };
+        (tag != StatsTag::default()).then_some(tag)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -154,6 +237,8 @@ pub struct AddOptions {
     pub sort: Option<bool>,
     /// Optional category id or cleaned folder name when already previewed.
     pub category: Option<String>,
+    /// Where the add came from, for the Stats screen. Stored with the torrent as it is.
+    pub stats: Option<StatsTag>,
     /// Type folder names frozen when the add was made. Set by the engine, never read from JSON.
     #[serde(skip)]
     pub sort_folders: Option<crate::config::SortByTypeFolders>,
@@ -161,6 +246,14 @@ pub struct AddOptions {
     /// set by the engine for a held torrent whose folder the user chose.
     #[serde(skip)]
     pub folder_exact: bool,
+    /// Files of another app's that a take-over left in the folder because nothing in them matched: kept out of the
+    /// torrent and asked about. Never read from JSON.
+    #[serde(skip)]
+    pub foreign_left: Vec<u32>,
+    /// An included file that isn't in the folder yet is left missing at the add (librqbit makes it on its first write)
+    /// instead of being made empty at once. Kotlin sets it for a folder in staging mode: the user's own copy of the
+    /// file is read into staging after the add, and that read never writes over a file that is already there.
+    pub keep_missing_files: bool,
 }
 
 /// Folder name used under a custom output folder, so two multi-file torrents never mix files.
@@ -189,6 +282,93 @@ pub fn foreign_file_in(dir: &std::path::Path, rel_files: &[String], can_write: &
         let p = dir.join(rel);
         p.symlink_metadata().is_ok() && !can_write(&p)
     })
+}
+
+/// True when a file of the torrent already sits under `dir` and is longer than the torrent says it is.
+/// librqbit sets every included file to the torrent's length when it adds the torrent, before any piece is
+/// checked, so such a file would lose its end: most likely it is another file that only shares the name.
+/// A shorter or equal file is fine: growing a file loses nothing, and the pieces in it are checked.
+/// `files` holds the included files only, as `(relative path, length)`; skipped files are never opened.
+pub fn longer_file_in(dir: &std::path::Path, files: &[(String, u64)]) -> bool {
+    files.iter().any(|(rel, len)| {
+        // Followed like librqbit's open: a link to a longer file would be cut the same way.
+        std::fs::metadata(dir.join(rel)).is_ok_and(|m| m.is_file() && m.len() > *len)
+    })
+}
+
+/// What a torrent's folder already holds, counted from names and sizes alone: nothing is opened, so another
+/// app's files can be counted too. Only the torrent's included, non-padding files are looked at.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExistingFiles {
+    /// Included files already on disk with some bytes in them.
+    pub files: u32,
+    /// Files the torrent downloads.
+    pub of: u32,
+    /// Bytes in those files, each capped at the torrent's length for it.
+    pub bytes: u64,
+    /// Bytes of the files the torrent downloads.
+    pub of_bytes: u64,
+    /// Of `files`, those this install can't open for writing: another app's, or an earlier install's.
+    pub foreign: u32,
+    /// Of `files`, those longer than the torrent says.
+    pub longer: u32,
+}
+
+/// Files that were there before the add and read as right once its check ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadyFiles {
+    pub ready: u32,
+    pub of: u32,
+}
+
+/// The `stat` pass over a torrent's included files, as `(index, relative path, length)`. Also returns the
+/// indices of the files that are Maglev's own to check: there, not empty, writable and not longer than the
+/// torrent's file (a longer one is never opened by librqbit's check, see `longer_file_in`).
+pub fn existing_in(
+    dir: &std::path::Path,
+    files: &[(u32, String, u64)],
+    can_write: &dyn Fn(&std::path::Path) -> bool,
+) -> (ExistingFiles, Vec<u32>) {
+    let mut e = ExistingFiles { of: files.len() as u32, ..Default::default() };
+    let mut own = Vec::new();
+    for (idx, rel, len) in files {
+        e.of_bytes += len;
+        let p = dir.join(rel);
+        let Ok(meta) = std::fs::metadata(&p) else { continue };
+        if !meta.is_file() || meta.len() == 0 {
+            continue;
+        }
+        e.files += 1;
+        e.bytes += meta.len().min(*len);
+        let longer = meta.len() > *len;
+        let foreign = !can_write(&p);
+        e.longer += u32::from(longer);
+        e.foreign += u32::from(foreign);
+        if !longer && !foreign {
+            own.push(*idx);
+        }
+    }
+    (e, own)
+}
+
+/// True when the file holds only zero bytes (or nothing). A file a torrent made itself and never wrote to is
+/// all zeros; a file with any other byte is somebody's data. A file that can't be read isn't called blank, so
+/// it is asked about rather than written over.
+pub fn file_is_blank(p: &std::path::Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(p) else { return false };
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match f.read(&mut buf) {
+            Ok(0) => return true,
+            Ok(n) => {
+                if buf[..n].iter().any(|b| *b != 0) {
+                    return false;
+                }
+            }
+            Err(_) => return false,
+        }
+    }
 }
 
 /// The torrent's own folder for a folder the user picked. A torrent with several files gets
@@ -269,6 +449,65 @@ mod tests {
         // Real probe: an existing file we own is writable; a missing one is not.
         assert!(can_open_for_write(&dir.join("sub/a.srt")));
         assert!(!can_open_for_write(&PathBuf::from(dir.join("nope"))));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_a_longer_included_file_counts_as_longer() {
+        let root = std::env::temp_dir().join(format!("maglev-longer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("sub/a.srt"), b"12345").unwrap();
+        let f = |len: u64| vec![("sub/a.srt".to_string(), len), ("missing.bin".to_string(), 1)];
+        assert!(longer_file_in(&root, &f(4)), "bigger than the torrent says");
+        assert!(!longer_file_in(&root, &f(5)), "same length");
+        assert!(!longer_file_in(&root, &f(6)), "shorter");
+        // A file left out of the list (skipped) is never looked at.
+        assert!(!longer_file_in(&root, &[("missing.bin".to_string(), 0)]));
+        // A folder where a file should be is not a file to cut.
+        assert!(!longer_file_in(&root, &[("sub".to_string(), 0)]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_stat_pass_counts_what_is_there_without_opening_it() {
+        let root = std::env::temp_dir().join(format!("maglev-existing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.mkv"), vec![1u8; 10]).unwrap();
+        std::fs::write(root.join("b.mkv"), vec![1u8; 30]).unwrap(); // longer than its 20
+        std::fs::write(root.join("c.srt"), vec![1u8; 5]).unwrap(); // not writable below
+        std::fs::write(root.join("empty.nfo"), b"").unwrap(); // nothing in it: not there
+        let files = vec![
+            (0u32, "a.mkv".to_string(), 10u64),
+            (1, "b.mkv".to_string(), 20),
+            (2, "c.srt".to_string(), 8),
+            (3, "empty.nfo".to_string(), 4),
+            (4, "gone.mkv".to_string(), 100),
+        ];
+        let (e, own) = existing_in(&root, &files, &|p: &std::path::Path| !p.ends_with("c.srt"));
+        assert_eq!(
+            e,
+            ExistingFiles { files: 3, of: 5, bytes: 10 + 20 + 5, of_bytes: 142, foreign: 1, longer: 1 }
+        );
+        assert_eq!(own, vec![0], "only a writable file that is not longer is Maglev's to check");
+        let (none, own) = existing_in(&root, &[], &|_| true);
+        assert_eq!((none, own), (ExistingFiles::default(), vec![]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_of_zeros_is_blank_and_anything_else_is_somebody_s_data() {
+        let root = std::env::temp_dir().join(format!("maglev-blank-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("zeros"), vec![0u8; 200_000]).unwrap();
+        let mut late = vec![0u8; 200_000];
+        *late.last_mut().unwrap() = 1;
+        std::fs::write(root.join("late"), late).unwrap();
+        assert!(file_is_blank(&root.join("zeros")));
+        assert!(!file_is_blank(&root.join("late")), "a byte past the first read still counts");
+        assert!(!file_is_blank(&root.join("missing")), "a file that can't be read is asked about");
         let _ = std::fs::remove_dir_all(&root);
     }
 

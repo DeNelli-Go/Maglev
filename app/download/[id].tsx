@@ -30,6 +30,7 @@ import {
   sourceHost,
 } from '../../utils/downloadCopy';
 import { friendlyPath, formatLimit } from '../../components/settings/SettingsParts';
+import { useFollowToggle } from '../../utils/useFollowToggle';
 import { DownloadMoreSheet } from '../../components/detail/DownloadMoreSheet';
 import { SpeedLimitSheet } from '../../components/detail/SpeedLimitSheet';
 import { Banner, Button, EmptyBlock, IconButton, ListRow, LongName, Screen, Sheet, type ProgressTone } from '../../components/ui';
@@ -41,7 +42,7 @@ import { useFlowClock } from '../../components/transfers/useStatusOpts';
 import { useSettings } from '../../context/SettingsContext';
 import { WhyHeld } from '../../components/transfers/WhyHeld';
 import { TimeRows } from '../../components/detail/TimeRows';
-import { DownloadStats } from '../../components/transfers/DownloadStats';
+import { DownloadStats, OneConnectionNote } from '../../components/transfers/DownloadStats';
 import { useDownloadActions } from '../../components/transfers/useDownloadActions';
 import { SubtitleSheet } from '../../components/subtitles/SubtitleSheet';
 import { SubtitlesRow } from '../../components/subtitles/SubtitlesRow';
@@ -56,6 +57,7 @@ import { dismissClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReason, relinkOutcome, SLOW_MS } from '../../components/transfers/relink';
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
+import { ExistingDownloadSheet } from '../../components/detail/ExistingFilesSheet';
 import { LinkFields } from '../../components/transfers/LinkFields';
 import { debridErrorCopy } from '../../utils/debridCopy';
 
@@ -122,6 +124,11 @@ export default function DownloadScreen() {
 
   // An id that is not in the list (removed, or a stale link) shows the missing state below.
   const d = useMemo(() => downloads.find((x) => x.id === id) ?? null, [downloads, id]);
+  // Show in notifications only makes sense until the download is done or has stopped for good.
+  // One per download gives every download its own notification, so the switch has nothing to do there.
+  const canFollow =
+    settings.notifications.downloads !== 'each' && d != null && d.state !== 'finished' && d.state !== 'error' && d.state !== 'needs_link';
+  const [followed, setFollowed] = useFollowToggle(d ? `d:${d.id}` : null, moreOpen && canFollow);
 
   // A new page for another download starts with a clean field.
   useEffect(() => {
@@ -298,19 +305,23 @@ export default function DownloadScreen() {
   }, []);
 
   // Copy link: the address goes to the clipboard and the app's one notice toast says so, as the browser does.
-  const copyLink = useCallback(async () => {
-    if (!d) return;
+  // `quiet` is the Change link sheet's Copy button, which shows a check instead of the success toast.
+  // The private-link and failure notices carry news the check cannot, so they always show. Resolves true when copied.
+  const copyLink = useCallback(async (quiet = false): Promise<boolean> => {
+    if (!d) return false;
     if (d.secretLink || d.debridJobId) {
       showNotice({ message: LINK_PRIVATE_TEXT }, 2500);
-      return;
+      return false;
     }
     try {
       dismissClip(d.urlDisplay);
       await Clipboard.setStringAsync(d.urlDisplay);
       haptic('done');
-      showNotice({ message: LINK_COPIED_TEXT }, 2500);
+      if (!quiet) showNotice({ message: LINK_COPIED_TEXT }, 2500);
+      return true;
     } catch {
       showNotice({ message: notices.browser.linkCopyFailed });
+      return false;
     }
   }, [d, showNotice]);
 
@@ -344,6 +355,8 @@ export default function DownloadScreen() {
   // A file that belongs to a debrid job takes its service name and, when the job stopped, the job's own words.
   const owner = d.debridJobId ? debridJobs.find((j) => j.id === d.debridJobId) ?? null : null;
   const ownerStop = owner && (owner.phase === 'limit' || owner.phase === 'sign_in' || owner.phase === 'failed') ? debridErrorCopy(owner.error?.code ?? '', owner.service).title : null;
+  // Bytes are arriving through a debrid service or Boost: the bar and the speed wear the same flow as the list card.
+  const barFlow = d.state === 'downloading' && d.downBps > 0 ? (owner ? 'debrid' : (d.segmentsMobile ?? 0) > 0 ? 'boost' : null) : null;
   const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf, debrid: owner ? { service: owner.service, stoppedTitle: ownerStop } : null });
   const situation = linkSituation(d, flow);
   const whyModel =
@@ -416,11 +429,12 @@ export default function DownloadScreen() {
         progress={frac}
         indeterminate={isIndeterminate(d)}
         tone={barTone(d)}
+        flow={barFlow}
         barLabel="Download progress"
         accessibilityLabel={`${status.lead}, ${unknownSize ? downloadProgressLabel(d) : percent}`}
       >
         {/* Compact, downloading: "↓ speed · time left" under the bar; no line in any other state. */}
-        {compact && d.state === 'downloading' ? <CompactLine down={d.downBps} etaSecs={d.eta >= 0 ? d.eta : undefined} /> : null}
+        {compact && d.state === 'downloading' ? <CompactLine down={d.downBps} etaSecs={d.eta >= 0 ? d.eta : undefined} bolt={barFlow != null} /> : null}
         {/* Slow or stalled for a while: one text button that opens Change link. Never shown while the speed is normal. */}
         {showSlow ? <Button label={RELINK.slowHint} variant="ghost" onPress={() => void startChangeLink()} testID="slow-try-another" /> : null}
       </ProgressCard>
@@ -528,7 +542,11 @@ export default function DownloadScreen() {
         <View style={styles.block}>
           <DownloadStats download={d} />
         </View>
-      ) : null}
+      ) : (
+        <View style={styles.block}>
+          <OneConnectionNote boostOff={d.boostOff} />
+        </View>
+      )}
 
       {/* Rows */}
       <View style={[styles.block, styles.stack]}>
@@ -587,6 +605,9 @@ export default function DownloadScreen() {
         ) : null}
       </View>
 
+      {/* A file already in the folder: the answer comes before anything is fetched. */}
+      {d.existing ? <ExistingDownloadSheet download={d} /> : null}
+
       {/* Change link: one sheet for the whole job, so the page never grows. */}
       <ChangeLinkSheet
         visible={linkOpen}
@@ -604,7 +625,7 @@ export default function DownloadScreen() {
         onPaste={() => void pasteLink()}
         onUse={() => void applyLink(link)}
         onFromPage={linkFromPage}
-        onCopy={() => void copyLink()}
+        onCopy={() => copyLink(true)}
         onStartOver={() => void startOver()}
       />
 
@@ -613,6 +634,7 @@ export default function DownloadScreen() {
         visible={moreOpen}
         onClose={() => setMoreOpen(false)}
         title={d.name}
+        follow={canFollow ? { on: followed, onChange: setFollowed } : undefined}
         onOpenFolder={d.folder ? () => { setMoreOpen(false); actions.openFolder(d.id); } : undefined}
         onShare={fileThere ? () => { setMoreOpen(false); actions.share(d.id); } : undefined}
         onCopyLink={() => {

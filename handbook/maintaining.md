@@ -25,7 +25,7 @@ Commit messages follow Conventional Commits: `feat(browser): …`, `fix(search):
 
 Add the job **Models** (`CI / Models`) as a required status check for `dev` in branch protection. **PR evidence** stays optional because it only warns.
 
-Models no longer holds up the other jobs: it runs next to them, so the APK build starts at once. Being required is what keeps a failing model from merging. On a pull request into `dev` it checks the must-pass models and every spec folder that changed; on a pull request into `main` it checks every model (see [testing.md](testing.md#what-ci-runs)). A nightly CI run (02:17 UTC) checks every model and builds every ABI on `dev`'s tree. GitHub runs scheduled workflows only on the default branch, `main`, so the run appears under `main` with the event `schedule`, and its jobs check out `dev`. It only reads the build caches (Gradle, Cargo, C++, npm); only pushes to `dev` and `main` write them, each push then deletes the older copies (job Prune old caches), and a closed pull request's caches are deleted by `cache-cleanup.yml`.
+Models no longer holds up the other jobs: it runs next to them, so the APK build starts at once. Being required is what keeps a failing model from merging. On a pull request into `dev` it checks only the models whose inputs changed; on a pull request into `main` it checks every model (see [testing.md](testing.md#what-ci-runs)). A nightly CI run (02:17 UTC) checks every model and builds every ABI on `dev`'s tree. GitHub runs scheduled workflows only on the default branch, `main`, so the run appears under `main` with the event `schedule`, and its jobs check out `dev`. It writes the Gradle, C++ and npm caches into `main`'s scope, which is what a pull request into `main` reads; pushes to `dev` and `main` and runs by hand on them write them too (the Cargo caches only on pushes, to stay under GitHub's 10 GB cap), and each of these runs then deletes the older copies (job Prune old caches), and a closed pull request's caches are deleted by `cache-cleanup.yml`.
 
 ## Versions
 
@@ -79,6 +79,18 @@ What the release workflow does:
 When the release workflow finishes, `.github/workflows/pages.yml` rebuilds the website and the self-hosted F-Droid repo from the release APKs.
 
 A pull request that touches versioning, the ABI split, the updater or these scripts runs the job **Legacy updaters still reach the next release** in `ci.yml`: it simulates this version, the next patch and the next minor (`check-updater-reach.js --simulate <tag>`).
+
+## Updater rules
+
+Every updater we shipped is still installed somewhere and can't be changed, so these rules hold for every release. AGENTS.md keeps a short list of the nevers.
+
+**Versions and tags.** Release tags are `v<major>.<minor>` or `v<major>.<minor>.<patch>` (1.0 onward; 0.x releases were tagged `v0.x-beta`); the release workflow refuses a tag that doesn't match `app.json`. A fix release needs `release-notes/<x.y.z>.md`. The in-app updater reads the 20 most recent releases and offers the highest one it can install, so a draft, a prerelease or a tag it can't read never hides a good one. Apps from 1.1 on understand patch tags; 1.0 reads only `v<major>.<minor>`, which is why the fixes after 1.0 shipped as 1.1. Apps up to 1.0 read only GitHub's latest release, so a patch tag is published without the latest mark and the latest release is always a `v<major>.<minor>` tag. Before building, the release workflow runs `node scripts/check-updater-reach.js <tag>`. It loads the updater from the previous release tag and fails the release if apps on that version wouldn't be offered the new one. For a `v<major>.<minor>` tag it also checks every earlier updater that reads only the latest release (0.23 to 1.0). Override only on purpose, by running the workflow by hand with `allow_unreachable`.
+
+**Never strand an installed app.** Every updater we shipped is still installed somewhere and can't be changed. A release is *legacy-visible* when 0.23 to 1.1.2 can see it: a plain tag (`v<major>.<minor>` or `v<major>.<minor>.<patch>`, minor and patch at most 99), not a draft, not a prerelease. Every legacy-visible release keeps these absolute limits, never compared with the previous release: every APK's minSdk at most 24 (none of those updaters checks minSdk); every APK at most 150 MB (the download cap in all of them); `Maglev-<tag>-universal.apk`, `-arm64-v8a.apk`, `-armeabi-v7a.apk` and `-x86_64.apk` each present with a GitHub `digest`. Every release, whatever its tag: the versionCode of every APK is above every earlier release's. The latest mark goes only on a plain `v<major>.<minor>`, normal release (0.23 to 1.0 read nothing else): pass `make_latest` explicitly on every publish, `false` for any other tag, also when a draft is published; after every publish and pull, `GET /releases/latest` must return the intended plain tag; never tick "Set as latest release" in the web UI for a release whose tag isn't plain. The 20 newest releases an unauthenticated list shows always hold a plain, normal, unpulled release within these limits (1.1 to 1.1.2 read the 20 newest; prereleases take a place, drafts don't). The rolling `beta` prerelease, once it exists, takes one of those places for good, so count 19; never draft it, mark it latest or pull it. To pull a broken release, mark it a prerelease: every updater from 1.1 skips it, and a prerelease can't be the latest. Never delete the newest release that some Android version can still install. Changing any of this needs a design first: [designs/updater-never-strand.md](designs/updater-never-strand.md).
+
+**Signed update manifest.** Every release carries `maglev-update.json` and `maglev-update.json.sig`, built by `scripts/update-manifest.js` from the final release-signed APKs and signed with the update key (secret `MAGLEV_UPDATE_KEY` in `release-signing`, ECDSA P-256; never committed, never a file in the repo). The release workflow refuses a release without one, publishes it as a draft first, checks every file against the manifest, then publishes. Manifest fields are only added, never renamed or removed. A release old updaters must not see (minSdk above 24, an APK over 150 MB, a new tag scheme) gets a tag none of 0.23 to 1.1.2 reads and no latest mark.
+
+**Pulls.** Pull a broken release only with the workflow **Pull a release** (`pull-release.yml`). A pull is never undone: release a new version instead. Never pull or draft the stepping stone or the newest release for a given minSdk; the workflow refuses both unless a replacement is named. The `beta` prerelease is never drafted, never marked latest, never pulled, and takes one of 1.1.2's 20 places, so the window check counts 19. Drafting superseded releases stays off (repository variable `UPDATER_DRAFT_SUPERSEDED`) until the fork test in the design passes.
 
 ## Pulling a release
 
@@ -158,6 +170,13 @@ One file per version in `release-notes/`, named after `expo.version` (`1.1.md`, 
 ```
 
 Each section is a list of `- ` lines for people who use the app: what they can do now and where to find it, not how it was built. Don't claim anything the code doesn't do.
+
+**Keep them short.** Someone should read a whole release's notes in under a minute.
+- At most 8 lines per section, each one sentence about one thing people notice.
+- Start each line with a short bold name, then the outcome: `- **Boost:** link and video downloads use Wi-Fi and mobile data together.`
+- Put related changes on one line: every photo site together, every browser download fix together.
+- Leave out how it works: list names, part counts, engine or library names, every setting path. Name one place to find a feature at most.
+- Small things go on a last `- **Also:** …` line, or are left out. The full detail belongs in the README, the site and the handbook, not here.
 
 - `npm test` checks the notes through `scripts/test-release-notes.js`, which fails when the file for the current version is missing or uses another heading. `node scripts/release-notes.js check [version]` runs the same version check alone.
 - `node scripts/release-notes.js draft` lists the commits since the last tag, sorted into the three sections, as a starting point.

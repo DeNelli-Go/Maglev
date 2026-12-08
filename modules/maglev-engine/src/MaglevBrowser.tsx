@@ -24,7 +24,8 @@ export type FoundItem = {
   size: number | null;
   width: number | null;
   height: number | null;
-  source: 'network' | 'page' | 'download';
+  /** `stream-sniff`: a playlist the page fetched, found by the type the server sent rather than by its address. */
+  source: 'network' | 'page' | 'download' | 'stream-sniff';
   stream: null | 'hls' | 'dash';
   pageUrl: string;
   pageTitle: string;
@@ -42,7 +43,7 @@ export type FoundItem = {
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };
 
-export type BrowserRefusalReason = 'popup' | 'scheme' | 'ssl' | 'permission' | 'local';
+export type BrowserRefusalReason = 'popup' | 'scheme' | 'ssl' | 'permission' | 'local' | 'notFound' | 'redirectNotFound';
 
 export type BrowserPageEvent = {
   url: string;
@@ -70,7 +71,7 @@ export type BrowserBlockedPageEvent = { url: string; reason: 'list' | 'couldntSt
 
 export type BrowserFoundEvent = { items: FoundItem[] };
 /** `page` is the count for this page load; `total` is the count since the browser opened. */
-export type BrowserBlockedCountEvent = { page: number; total: number };
+export type BrowserBlockedCountEvent = { page: number; total: number; view: string };
 /** `tapped`: the user typed or tapped to get this file. A download the page starts on its own has `tapped: false` and only joins the Files list. */
 export type BrowserDownloadRequestEvent = {
   tapped: boolean;
@@ -80,11 +81,18 @@ export type BrowserDownloadRequestEvent = {
   name: string | null;
   userAgent: string;
   referer: string | null;
+  /** The page built this file itself (a blob or data link): `url` is a one-off address on this phone for the finished copy. */
+  handed?: boolean;
+  /** The file is an installer or script, so the save sheet warns. Set for page-built files only. */
+  installer?: boolean;
 };
 export type BrowserMagnetEvent = { uri: string };
 export type BrowserRefusedEvent = { url: string; reason: BrowserRefusalReason };
-/** `drm`: the page uses protected video. `blob`: the player streams in a way Maglev can't save. */
-export type BrowserNoteEvent = { note: 'drm' | 'blob' };
+/**
+ * `drm`: the page uses protected video. `blob`: the player streams in a way Maglev can't save.
+ * `fileBusy`, `fileFailed`, `fileTooBig`, `fileNoSpace`: copying a file the page built itself (it is working, couldn't, is over the size limit, doesn't fit).
+ */
+export type BrowserNoteEvent = { note: 'drm' | 'blob' | 'fileBusy' | 'fileFailed' | 'fileTooBig' | 'fileNoSpace' };
 
 export type PopupKind = 'window' | 'redirect' | 'app';
 /** Open `url` in a new foreground tab with this tab as its opener. `gesture` is true for a tapped link or `window.open`. */
@@ -99,7 +107,13 @@ export type BrowserPopupRequestEvent = { url: string; kind: PopupKind; sourceUrl
  * Refused under `block`, by the block list, or by the always-refuse rules. Count it and log it; never show a notice here.
  * `sourceUrl` is the page that tried to open `url`. `url` is '' when the view could not learn it.
  */
-export type BrowserPopupBlockedEvent = { url: string; kind: PopupKind; sourceUrl: string };
+export type BrowserPopupBlockedEvent = {
+  url: string;
+  kind: PopupKind;
+  sourceUrl: string;
+  /** Present when an opted-in site rule blocked the current-tab redirect. */
+  siteRedirect?: { canOpenOnce: boolean };
+};
 /** A long press on a link or an image. `url` is an absolute http(s) address or `magnet:`; `imageUrl` an absolute http(s) address. */
 export type BrowserLongPressEvent = {
   kind: 'link' | 'image' | 'imageLink';
@@ -113,7 +127,7 @@ export type BrowserMediaHitEvent = { json: string };
 export type BrowserReloadStateEvent = { state: 'start' | 'end' };
 /** `active` is 0-based. `total` is 0 when nothing matches. `done` is false while the page is still being counted. */
 export type BrowserFindResultEvent = { active: number; total: number; done: boolean };
-export type OpenAppResult = { opened: boolean; fallbackUrl: string | null };
+export type OpenAppResult = { opened: boolean; fallbackUrl: string | null; fallbackBlocked?: boolean };
 
 export type MaglevBrowserProps = {
   url?: string;
@@ -134,6 +148,9 @@ export type MaglevBrowserProps = {
   popupAllowHosts?: string[];
   /** Sites whose untapped pop-ups, redirects and app hand-offs are always refused. A tapped window still opens. */
   popupBlockHosts?: string[];
+  /** Sites blocked from sending automatic redirects to other sites. */
+  redirectBlockHosts?: string[];
+  redirectAllowPairs?: [string, string][];
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;
@@ -152,6 +169,8 @@ export type MaglevBrowserProps = {
   /** Spinner colours for pull to reload (hex). */
   refreshColor?: string;
   refreshBackground?: string;
+  /** Maglev's resolved look (light, dark, OLED, or the phone's when on System). The page view takes its light or dark from this, not from the phone. */
+  appDark?: boolean;
   /** Allow algorithmic darkening of light-only pages. The app passes true when Maglev is dark and "Dark pages" is on. */
   darkPages?: boolean;
   /** The script that finds media under a long press (`mediaHitScript()` in utils/browser/mediaHitScript.ts). */
@@ -216,6 +235,8 @@ type NativeProps = {
   popupPolicy?: 'ask' | 'block' | 'allow';
   popupAllowHosts?: string[];
   popupBlockHosts?: string[];
+  redirectBlockHosts?: string[];
+  redirectAllowPairs?: [string, string][];
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;
@@ -228,6 +249,7 @@ type NativeProps = {
   globalPrivacyControl?: boolean;
   refreshColor?: string;
   refreshBackground?: string;
+  appDark?: boolean;
   darkPages?: boolean;
   mediaHitScript?: string;
   style?: StyleProp<ViewStyle>;

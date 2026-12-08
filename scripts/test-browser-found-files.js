@@ -53,6 +53,105 @@ async function main() {
     check('premise: the variant is hidden behind its master', f.hideVariantPlaylists(all).length === 1);
     check('removing a master does not surface its variants', f.removeFound(all, 'm').length === 0);
   }
+  console.log('playlists found by type');
+  {
+    const sniff = (id, url, over = {}) => mk(id, {
+      url, name: url.split('?')[0].split('/').pop(), kind: 'video', mime: 'application/vnd.apple.mpegurl', ext: 'm3u8', stream: 'hls',
+      source: 'stream-sniff', pageUrl: 'https://animex.test/watch/dandadan-1', pageTitle: 'Dandadan Episode 1 - AnimeX', ...over,
+    });
+    const megaMaster = sniff('mm', 'https://s-91.megavid.test/i/a/b/s/deeznuts.txt');
+    const megaVariant = sniff('mv', 'https://s-91.megavid.test/i/a/b/s/1080p/nut-1.txt');
+    const opaque = sniff('cx', 'https://cdnx.test/uwu/v1.FuVKDycOKxSMSkIRF6xJFDEISycpGjupGjVOKSgsQxuSKkV');
+    const merged = f.mergeFound([], [megaMaster, megaVariant, opaque]);
+    check('a fake-extension playlist is named from the page title', merged[0].name === 'Dandadan Episode 1 - AnimeX', merged[0].name);
+    check('an opaque v1.<token> playlist is named from the page title', merged[2].name === 'Dandadan Episode 1 - AnimeX', merged[2].name);
+    check('master and variant on one player show as one video', f.hideVariantPlaylists(merged).map((i) => i.id).join() === 'mm,cx');
+    {
+      const tok = sniff;
+      const renew = f.mergeFound([], [tok('a', 'https://cdnx.test/uwu/v1.AAAAAAAA'), tok('b', 'https://cdnx.test/uwu/v1.BBBBBBBB'), tok('c', 'https://cdnx.test/s/x.txt?t=1'), tok('d', 'https://cdnx.test/s/x.txt?t=2')]);
+      check('a renewed playlist address folds into one row with the newest address', f.hideVariantPlaylists(renew).map((i) => i.id).join() === 'b,d');
+      check('removing the renewed row does not bring the old address back', f.removeFound(renew, 'b').every((i) => i.id !== 'a'));
+      const apart = f.mergeFound([], [tok('a', 'https://cdnx.test/video-a/TOKENAAAAAAA'), tok('b', 'https://cdnx.test/video-b/TOKENBBBBBBB')]);
+      check('different paths on one CDN stay two videos', f.hideVariantPlaylists(apart).length === 2);
+      const two = f.mergeFound([], [tok('a', 'https://cdnx.test/v1.AAAAAAAA'), tok('b', 'https://cdnx.test/v1.BBBBBBBB', { pageUrl: 'https://animex.test/watch/other', pageTitle: 'Other Show' })]);
+      check('another page keeps its own row', f.hideVariantPlaylists(two).length === 2);
+      const named = [mk('p', { url: 'https://cdn.test/a.m3u8', stream: 'hls', ext: 'm3u8', name: 'a.m3u8' }), mk('q', { url: 'https://cdn.test2/a.m3u8', stream: 'hls', ext: 'm3u8', name: 'a.m3u8' })];
+      check('playlists with their own name on other hosts stay', f.hideVariantPlaylists(named).length === 2);
+    }
+    check('a real playlist name is kept', f.mergeFound([], [sniff('r', 'https://cdn.test/v/master.m3u8')])[0].name === 'master.m3u8');
+    check('no usable title falls back to the site, not the token', f.mergeFound([], [sniff('t', 'https://cdnx.test/uwu/v1.abc', { pageTitle: 'https://animex.test/watch/dandadan-1' })])[0].name === 'animex.test');
+    check('files are never renamed', f.mergeFound([], [mk('plain')])[0].name === 'plain.mp4');
+    {
+      const link = mk('cx', { url: 'https://cdnx.test/s/deeznuts.txt', kind: 'document', ext: 'txt', mime: null, name: 'deeznuts.txt', source: 'page' });
+      const up = f.mergeFound([link], [sniff('cx', 'https://cdnx.test/s/deeznuts.txt')]);
+      check('a playlist response turns an earlier file row into a named stream', up.length === 1 && up[0].kind === 'video' && up[0].stream === 'hls' && up[0].name === 'Dandadan Episode 1 - AnimeX');
+      check('a later file hit never turns a stream back into a file', f.mergeFound(up, [link])[0].stream === 'hls');
+    }
+    check('the found name feeds the stream sheet default', d.preferredStreamName({ itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1 - AnimeX');
+  }
+  {
+    const scanKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
+    const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
+    const sniffJs = /private fun script\(obj: String\) = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+    check('the sniff reads resource timing, buffered, and never wraps fetch or XHR',
+      /new PerformanceObserver\(/.test(sniffJs) && /buffered: true/.test(sniffJs) && /contentType/.test(sniffJs)
+        && !/window\.fetch\s*=|XMLHttpRequest\.prototype/.test(sniffJs));
+    check('the sniff caps what one frame sends', /n >= \$MAX_PER_FRAME/.test(sniffJs));
+    {
+      // Runs the real script against a fake page whose WebView leaves contentType off resource timing, so every
+      // fetched address is probed with a header-only fetch.
+      const run = async (typeFor, hang, objName = 'maglevSniff') => {
+        const sent = [];
+        let observer = null, started = 0, live = 0, peak = 0;
+        const timers = [];
+        class Observer { constructor(cb) { observer = cb; } observe() {} }
+        function Timing() {}
+        const fetchFake = (u, init) => new Promise((resolve, reject) => {
+          started++; live++; peak = Math.max(peak, live);
+          const end = () => { live--; };
+          if (hang) { init.signal.addEventListener('abort', () => { end(); reject(new Error('aborted')); }); return; }
+          end();
+          resolve({ headers: { get: () => typeFor(u) } });
+        });
+        class Abort { constructor() { const l = []; this.signal = { addEventListener: (_, f) => l.push(f) }; this.abort = () => l.splice(0).forEach((f) => f()); } }
+        const win = { [objName]: { postMessage: (m) => sent.push(JSON.parse(m)) } };
+        const doc = { addEventListener() {} };
+        const fakeTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+        const body = sniffJs.replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
+          .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
+        new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', body)(
+          win, doc, Observer, Timing, fetchFake, Abort, fakeTimeout, () => {});
+        return { win, sent, timers, started: () => started, peak: () => peak, feed: (names) => observer(({ getEntries: () => names.map((name) => ({ name, initiatorType: 'fetch' })) })) };
+      };
+      const one = await run((u) => (u.endsWith('.txt') ? 'application/vnd.apple.mpegurl; charset=utf-8' : 'text/plain'), false);
+      one.feed(['https://cdnx.test/s/deeznuts.txt', 'https://cdnx.test/s/other.bin']);
+      await new Promise((r) => setTimeout(r, 0));
+      check('without resource-timing types, a .txt answering as a playlist is reported once',
+        one.sent.length === 1 && one.sent[0].u === 'https://cdnx.test/s/deeznuts.txt' && one.sent[0].m === 'application/vnd.apple.mpegurl');
+      {
+        // The page-world copy: the script takes the message object into its closure and removes the global, so
+        // page code that runs later finds nothing to call, and the script still reports.
+        const page = await run((u) => 'application/vnd.apple.mpegurl', false, '_mgq7Zk3x9');
+        check('the page-world script removes its message object from the global', page.win._mgq7Zk3x9 === undefined);
+        page.feed(['https://cdnx.test/s/deeznuts.txt']);
+        await new Promise((r) => setTimeout(r, 0));
+        check('the page-world script still reports after the global is removed', page.sent.length === 1 && page.sent[0].u === 'https://cdnx.test/s/deeznuts.txt');
+      }
+      const slow = await run(() => '', true);
+      slow.feed(Array.from({ length: 10 }, (_, i) => 'https://cdnx.test/s/' + i));
+      check('at most 3 probes are in flight at once', slow.started() === 3 && slow.peak() === 3);
+      slow.timers.splice(0, 3).forEach((t) => t.fn());
+      await new Promise((r) => setTimeout(r, 0));
+      check('a probe that never answers is aborted after its timeout and the next one starts', slow.started() === 6 && slow.timers.every((t) => t.ms === 4000));
+    }
+    check('the sniff runs in every frame: in the isolated world where it exists, else in the page world with a document-start script',
+      /JS_INJECTION_IN_FRAME_AND_WORLD/.test(viewKt) && /addJavaScriptOnEvent\(w, StreamSniff\.SCRIPT, WebViewCompat\.INJECTION_EVENT_DOCUMENT_START, rules, world\)/.test(viewKt)
+        && /addWebMessageListener\(w, StreamSniff\.WORLD_OBJECT, rules, world\)/.test(viewKt)
+        && /WEB_MESSAGE_LISTENER/.test(viewKt) && /addWebMessageListener\(w, StreamSniff\.PAGE_OBJECT, rules\)/.test(viewKt)
+        && /addDocumentStartJavaScript\(w, StreamSniff\.PAGE_SCRIPT, rules\)/.test(viewKt));
+    check('sniffed items are tagged and logged without their query', /"stream-sniff"/.test(viewKt) && /FoundClassifier\.forLog\(url\)/.test(viewKt));
+  }
+
   {
     const tray = read('components/browser/FoundTray.tsx');
     const br = read('app/browser.tsx');
@@ -73,6 +172,38 @@ async function main() {
   {
     const br = read('app/browser.tsx');
     check('the screen prunes on page change', /pruneToPage\(/.test(br));
+    check('Clear survives a #fragment change', f.isNewDocument('https://site.test/a', 'https://site.test/a#t=5') === false);
+    check('Clear survives the blank gap during a load', f.isNewDocument('https://site.test/a', 'about:blank') === false && f.isNewDocument('https://site.test/a', '') === false);
+    check('another path or query is a new document', f.isNewDocument('https://site.test/a', 'https://site.test/b') && f.isNewDocument('https://site.test/a', 'https://site.test/a?ep=2'));
+    check('the screen forgets cleared files only on a new document', /if \(movedDocument\) d\.dismissed = new Set\(\)/.test(br));
+  }
+
+  console.log('page titles');
+  {
+    const direct = mk('pl', { stream: 'hls', ext: 'm3u8', name: 'x.m3u8', url: 'https://mux.test/x/x.m3u8', pageUrl: 'https://mux.test/x/x.m3u8', pageTitle: '' });
+    const other = mk('o', { pageUrl: 'https://old.test/ep2', pageTitle: 'Old Episode 2' });
+    const filled = f.fillPageTitle([direct, other], 'https://mux.test/x/x.m3u8', 'Mux test stream');
+    check('a late title names the files of that page', filled[0].pageTitle === 'Mux test stream');
+    const sn = f.mergeFound([], [mk('sn', { stream: 'hls', ext: 'txt', name: 'deeznuts.txt', kind: 'video', url: 'https://cdnx.test/s/deeznuts.txt', pageUrl: 'https://animex.test/watch/1', pageTitle: '', source: 'stream-sniff' })]);
+    check('a stream named after the site takes the title when it arrives', sn[0].name === 'animex.test' && f.fillPageTitle(sn, 'https://animex.test/watch/1', 'Dandadan Episode 3 - AnimeX')[0].name === 'Dandadan Episode 3 - AnimeX');
+    check('a real playlist name survives a late title', f.fillPageTitle([direct], direct.pageUrl, 'Mux test stream')[0].name === 'x.m3u8');
+    check('another page\'s files keep their own title', filled[1].pageTitle === 'Old Episode 2');
+    check('a title never replaces a usable one', f.fillPageTitle([other], 'https://old.test/ep2', 'Something else')[0].pageTitle === 'Old Episode 2');
+    check('an address-like title is not used', f.fillPageTitle([direct], direct.pageUrl, direct.pageUrl)[0].pageTitle === '');
+    const same = [other];
+    check('nothing to fill returns the same list', f.fillPageTitle(same, 'https://old.test/ep2', 'x y') === same);
+    check('the screen fills titles when a load ends', /fillPageTitle\(/.test(read('app/browser.tsx')));
+    const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
+    check('a playlist opened directly is its own page, with no inherited title', /val pageUrl = if \(mainFrame\) url else curUrl/.test(kt) && /val pageTitle = if \(mainFrame\) "" else curTitle/.test(kt));
+    check('the old page\'s title is not used until the new one arrives', /curTitle = if \(titleStale\) "" else liveTitle/.test(kt));
+  }
+
+  console.log('rows that look alike');
+  {
+    const hls = (over) => mk('h', { stream: 'hls', ext: 'm3u8', url: 'https://cdnx.test/uwu/v1.abc', height: null, ...over });
+    check('an unknown-quality stream shows its host', f.streamHostLabel(hls({})) === 'cdnx.test');
+    check('a stream with a quality does not', f.streamHostLabel(hls({ height: 1080 })) === '');
+    check('a file never shows a host', f.streamHostLabel(mk('m', { url: 'https://cdn.test/a.mp4' })) === '');
   }
 
   console.log('size probe');
@@ -200,6 +331,28 @@ async function main() {
       && found({ pageTitle: 'Annual Report', itemName: 'download', mime: 'application/pdf; charset=binary' }) === 'Annual Report.pdf',
   );
   check(
+    'a bare name that is kept takes the type\'s extension, never a second one',
+    found({ probeName: 'video', mime: 'video/mp2t' }) === 'video.ts'
+      && found({ probeName: 'abc123', mime: 'video/quicktime' }) === 'abc123.mov'
+      && found({ probeName: '動画', mime: 'audio/aac' }) === '動画.aac'
+      && found({ probeName: 'song', mime: 'audio/wav; x=1' }) === 'song.wav'
+      && found({ probeName: 'a8f3k2', mime: 'image/avif' }) === 'a8f3k2.avif'
+      && found({ probeName: 'video.mp4', mime: 'video/webm' }) === 'video.mp4'
+      && found({ probeName: 'video', mime: 'application/octet-stream' }) === 'video'
+      && found({ probeName: 'clip', mime: 'text/plain' }) === 'clip'
+      && found({ probeName: 'clip', mime: 'Text/CSV; charset=utf-8' }) === 'clip'
+      && found({ probeName: 'video', itemName: 'clip.mp4' }) === 'clip.mp4',
+  );
+  check(
+    'playlists are found by type or by the end of the path',
+    d.playlistKind('application/vnd.apple.mpegurl', 'https://a.test/x') === 'hls'
+      && d.playlistKind('application/x-mpegURL; charset=utf-8', null) === 'hls'
+      && d.playlistKind('application/dash+xml', 'https://a.test/x') === 'dash'
+      && d.playlistKind(null, 'https://a.test/hls/master.m3u8?t=1') === 'hls'
+      && d.playlistKind('text/plain', 'https://a.test/v/manifest.mpd#x') === 'dash'
+      && d.playlistKind('video/mp4', 'https://a.test/a.mp4') === null,
+  );
+  check(
     'a junk title keeps the file\'s own name',
     found({ pageTitle: 'Just a moment...', itemName: 'download.mp4' }) === 'download.mp4'
       && found({ pageTitle: 'https://site.test/v/1', probeName: 'video.mp4' }) === 'video.mp4',
@@ -208,6 +361,40 @@ async function main() {
     'isSameUrl ignores scheme, www, query and a trailing slash only',
     d.isSameUrl('https://www.a.test/f.zip/', 'http://a.test/f.zip?x=1') && !d.isSameUrl('https://a.test/1.zip', 'https://a.test/') && !d.isSameUrl('', ''),
   );
+
+  console.log('torrent links');
+  {
+    const t = await import('../components/browser/torrentLink.ts');
+    check(
+      'a torrent is found by address, file name or type',
+      t.isTorrentDownload({ url: 'https://a.test/x.iso.torrent?k=1' })
+        && t.isTorrentDownload({ url: 'https://a.test/get?id=7', name: 'Ubuntu.TORRENT' })
+        && t.isTorrentDownload({ url: 'https://a.test/get?id=7', mime: 'application/x-bittorrent; charset=binary' })
+        && !t.isTorrentDownload({ url: 'https://a.test/page?f=x.torrent', mime: 'text/html' })
+        && !t.isTorrentDownload({ url: 'https://a.test/a.zip', name: 'a.zip', mime: 'application/zip' }),
+    );
+    check('a sign-in page is not taken for a torrent', t.looksLikeTorrentFile(new TextEncoder().encode('d8:announce3:abce')) && !t.looksLikeTorrentFile(new TextEncoder().encode('<html>')));
+    const h = t.torrentFetchHeaders({ Cookie: 'a=1', Referer: 'https://a.test/', 'User-Agent': 'UA' });
+    check('the fetch carries the page cookie, referer and agent', h.Cookie === 'a=1' && h.Referer === 'https://a.test/' && h['User-Agent'] === 'UA');
+    const b = read('app/browser.tsx');
+    const a = read('app/add-torrent.tsx');
+    check(
+      'a tapped torrent opens Add torrent, falling back to the save sheet',
+      /isTorrentDownload\(t\)/.test(b) && /pathname: '\/add-torrent'/.test(b) && /if \(!path\) \{\s*setTarget\(t\)/.test(b),
+    );
+    check(
+      'Add torrent removes the cached file and offers to keep the .torrent',
+      /removeCachedTorrent\(p\)/.test(a) && /torrentLinkCopy\.saveFile/.test(a),
+    );
+    check('the cache handoff is not in the route (no file path ownership from a link)', !/tempFile/.test(a) && !/tempFile/.test(b));
+    check('leaving the browser cancels a pending torrent read and drops its file', /pendingTorrent\.current\?\.abort\(\)/.test(b) && /ctl\.signal\.aborted/.test(b) && /removeCachedTorrent\(path\)/.test(b));
+    const enc = (u8) => new Uint8Array(u8);
+    const stream = (chunks) => ({ body: { getReader() { let i = 0; return { read: async () => (i < chunks.length ? { done: false, value: chunks[i++] } : { done: true }), cancel: async () => { i = chunks.length; } }; } } });
+    check('a body under the cap is read whole', (await t.readCappedBody(stream([enc([100, 1]), enc([2, 3])]), 8)).length === 4);
+    check('a body over the cap is dropped without a length header', (await t.readCappedBody(stream([enc(5), enc(5)]), 8)) === null);
+    check('a body that cannot be streamed is refused', (await t.readCappedBody({ body: null }, 8)) === null);
+    check('only files inside the cache folder count', t.isInsideDir('/c/cache/a.torrent', '/c/cache/') && !t.isInsideDir('/c/cache/../x/a.torrent', '/c/cache') && !t.isInsideDir('/c/cache', '/c/cache') && !t.isInsideDir('/other/a', '/c/cache'));
+  }
 
   if (failed) {
     console.error(`\n${failed} failed`);
