@@ -45,6 +45,8 @@ object FileActions {
         data class Failed(val message: String) : OpenResult()
         /** The file may well be there, but Maglev can't read the folder it is in: the grant was revoked or the folder moved. */
         data class NoAccess(val message: String) : OpenResult()
+        /** The system refused the hand-off to the other app. Says nothing about Maglev's folder access. */
+        object Refused : OpenResult()
     }
 
     fun open(context: Context, outputFolder: String, relPath: String, altSafPath: String? = null, treeExact: Boolean = false, treeUri: String? = null): OpenResult {
@@ -80,8 +82,8 @@ object FileActions {
             OpenResult.Opened
         } catch (_: ActivityNotFoundException) {
             OpenResult.NoApp
-        } catch (e: SecurityException) {
-            OpenResult.NoAccess(e.message ?: "Access denied")
+        } catch (_: SecurityException) {
+            OpenResult.Refused
         }
     }
 

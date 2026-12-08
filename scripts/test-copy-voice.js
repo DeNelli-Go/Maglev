@@ -232,7 +232,6 @@ async function main() {
     'components/detail/DoneActions.tsx': 'Rust message of a file action',
     'components/detail/sheets.tsx': 'Rust message of a file action',
     'components/detail/playActions.ts': 'Rust message of a play action',
-    'utils/openFile.ts': 'engine message of a file action that has no code of its own',
     'components/detail/useTorrentDetail.ts': 'Rust message of a detail action',
   };
   const tsFiles = [...walk(path.join(root, 'app')), ...walk(path.join(root, 'components')), ...walk(path.join(root, 'context')), ...walk(path.join(root, 'utils'))];

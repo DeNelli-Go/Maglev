@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { maglevEngine, type DetailFile, type PausedBy, type TorrentState } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { Banner, Button, ListRow, Sheet } from '../ui';
-import { isApk, openLabel } from '../../utils/fileKind';
+import { openLabel } from '../../utils/fileKind';
 import { openWithHelp } from '../../utils/openFile';
 import { fileName, isStreamable, streamReadiness } from './torrentLabels';
 import { banners, notices } from '../../constants/copy';
@@ -133,6 +133,9 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
   // The button under the error, when Open can say what to do next (Show in folder, Pick folder again).
   const [errorAction, setErrorAction] = useState<{ label: string; run: () => void } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Open can take a while (the installer, a slow provider). Only close if the same file is still the open sheet then.
+  const openIndex = useRef<number | null>(null);
+  openIndex.current = file ? file.index : null;
 
   useEffect(() => {
     setError(null);
@@ -201,11 +204,11 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
         <>
           <ListRow
             title={openLabel(file.path)}
-            icon={isApk(file.path) ? 'file-app' : 'file'}
+            icon={openLabel(file.path) === 'Install' ? 'file-app' : 'file'}
             onPress={() => void openWithHelp(() => maglevEngine.openFile(id, file.index), { showNotice: (n) => {
                   setError(n.message);
                   setErrorAction(n.actionLabel && n.onAction ? { label: n.actionLabel, run: n.onAction } : null);
-                }, showFolder: () => maglevEngine.openFolder(id) }).then((ok) => ok && onClose())}
+                }, showFolder: () => maglevEngine.openFolder(id) }).then((ok) => ok && openIndex.current === file.index && onClose())}
           />
           <ListRow title="Share" icon="share" onPress={() => run(maglevEngine.shareFile(id, file.index), 'Sharing failed.')} />
         </>

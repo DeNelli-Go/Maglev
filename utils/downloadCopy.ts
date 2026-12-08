@@ -10,6 +10,7 @@ import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reas
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
 import { isApk } from './fileKind.ts';
+import { canInstallApks } from './installFlag.ts';
 import { audioCopy, existingFile, sortByTypeCopy } from '../constants/copy.ts';
 import { debridRowCopy } from './debridCopy.ts';
 import type { DebridService } from 'maglev-engine';
@@ -60,7 +61,9 @@ const AUTH_REQUIRED_TEXT = 'This link needs you to sign in again. Paste the link
 const NO_APP_TEXT = 'No app on this phone can open this file.';
 /** Open on a file in a folder Maglev can't read any more (the grant was withdrawn or the folder moved). */
 export const FOLDER_UNREADABLE_TEXT = "Maglev can't open that folder any more.";
-export const NO_APP_HELP_TEXT = 'No app on this phone can open this file. You can find it in the folder or share it.';
+export const NO_APP_HELP_TEXT = 'No app on this phone can open this file.';
+/** Open on a file whose folder lost its grant, when picking the download folder again would not bring it back. */
+export const FOLDER_ACCESS_LOST_TEXT = "Maglev lost access to the folder this file is in.";
 /** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */
 export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
 /** A finished download whose move into the chosen folder failed. The file is safe in app storage and the move is tried again. */
@@ -487,7 +490,7 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       return offersFreshLink(d) ? [A.freshLink, A.newLink] : [A.newLink];
     case 'finished':
       // Open needs the file. When a check found it gone, offer what the torrent banner offers for a deleted file.
-      return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [isApk(d.name) ? A.install : A.open];
+      return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [isApk(d.name) && canInstallApks() ? A.install : A.open];
     case 'error':
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
         case 'fileChanged':
@@ -540,13 +543,13 @@ export function allowDeviceFailureText(code: string | undefined, message?: strin
   return message || "Couldn't allow that device.";
 }
 
-/** What to tell the user when Open fails. */
-export function openFailureText(code: string | undefined, message?: string): string {
+/** What to tell the user when Open fails. The engine's own text never reaches the screen: an unknown code gets the plain line. */
+export function openFailureText(code: string | undefined): string {
   const c = (code ?? '').toUpperCase();
   if (c === 'NO_APP') return NO_APP_TEXT;
   if (c === 'PERMISSION') return FOLDER_UNREADABLE_TEXT;
   if (c === 'NOT_FOUND') return "That file isn't there any more.";
-  return message || "Couldn't open that file.";
+  return "Couldn't open that file.";
 }
 
 /** The card's one button, or null when nothing can be done now. */

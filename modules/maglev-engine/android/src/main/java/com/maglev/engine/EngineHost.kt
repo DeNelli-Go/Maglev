@@ -3540,6 +3540,7 @@ object EngineHost {
         FileActions.OpenResult.Opened -> linkedMapOf("ok" to true)
         FileActions.OpenResult.NoApp -> Json.failure("NO_APP", "No app on this phone can open this file")
         is FileActions.OpenResult.NoAccess -> Json.failure("PERMISSION", r.message)
+        FileActions.OpenResult.Refused -> Json.failure("OPEN_FAILED", "The other app wouldn't take the file")
         is FileActions.OpenResult.Failed -> Json.failure("NOT_FOUND", r.message)
     }
     fun shareFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact, tree -> FileActions.shareFile(c, f, r, alt, exact, tree) }

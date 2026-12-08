@@ -26,7 +26,7 @@ export async function playFile(
     const plan = playPlan(file, torrent);
     if (plan.kind === 'open') {
       const res = await maglevEngine.openFile(id, file.index);
-      return res.ok ? { ok: true } : { ok: false, message: openFailureText(res.code, res.debugMessage || notices.inline.openFileFailed) };
+      return res.ok ? { ok: true } : { ok: false, message: openFailureText(res.code) };
     }
     if (plan.kind === 'blocked') return { ok: false, message: plan.reason === 'storageFull' ? playCopy.storageFull : playCopy.needsResume };
     if (plan.resumeFirst && !(await resume())) return { ok: false, message: notices.inline.resumeFailed };

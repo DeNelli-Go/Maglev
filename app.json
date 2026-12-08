@@ -1,7 +1,8 @@
 {
   "expo": {
     "extra": {
-      "homepage": "https://harshdayal.dev/maglev"
+      "homepage": "https://harshdayal.dev/maglev",
+      "canInstallApks": true
     },
     "name": "Maglev",
     "slug": "maglev",
