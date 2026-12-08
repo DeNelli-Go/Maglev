@@ -380,6 +380,7 @@ impl MaglevEngine {
         let indices: Vec<u32> = serde_json::from_str(indices_json)
             .map_err(|_| EngineError::internal("The file selection couldn't be read"))?;
         let set: HashSet<usize> = indices.into_iter().map(|i| i as usize).collect();
+        let was_finished = h.stats().finished;
         self.run(OP_TIMEOUT, async {
             self.session.update_only_files(&h, &set).await.map_err(|e| {
                 let raw = format!("{e:#}");
@@ -391,6 +392,7 @@ impl MaglevEngine {
             })
         })??;
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
+        self.reannounce_if_reopened(&id, &h, was_finished);
         Ok(())
     }
 
@@ -455,6 +457,7 @@ impl MaglevEngine {
         let plan = plan_priorities(&entries, &valid, file_count)?;
 
         let current = h.only_files();
+        let was_finished = h.stats().finished;
         if include_set_changed(current.as_deref(), &valid, &plan.included) {
             self.run(OP_TIMEOUT, async {
                 self.session
@@ -479,6 +482,7 @@ impl MaglevEngine {
         h.set_file_priority_order(plan.order);
         self.remember_first_files(&id, plan.first);
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
+        self.reannounce_if_reopened(&id, &h, was_finished);
         Ok(())
     }
 

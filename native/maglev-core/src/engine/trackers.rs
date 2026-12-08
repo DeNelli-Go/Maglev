@@ -98,6 +98,24 @@ impl MaglevEngine {
         outcome
     }
 
+    /// A file ticked back on in a torrent that had finished. Its trackers were last told it had nothing left to
+    /// fetch (`left=0`); many trackers answer that with no seeds and wait out their whole interval (often 30 minutes)
+    /// before the next announce. A torrent that finished before a restart never met its seeds in this session, so
+    /// the file crawled along on the few peers that came anyway. A fresh announce reports the bytes left and brings
+    /// the seeds. Shares Find more peers' once-a-minute limit; nothing happens when the torrent isn't running.
+    pub(super) fn reannounce_if_reopened(&self, id: &str, h: &Handle20, was_finished: bool) {
+        if !reopened(was_finished, h.stats().finished) {
+            return;
+        }
+        if self.reannounce_limiter.lock().try_acquire(id, Instant::now()).is_err() {
+            return;
+        }
+        let outcome = self.run(OP_TIMEOUT, self.restart_peer_sources(id, h)).and_then(|r| r);
+        if outcome.is_err() {
+            self.reannounce_limiter.lock().release(id);
+        }
+    }
+
     // ---- trackers and .torrent export ---------------------------------------
 
     fn save_trackers(&self, change: impl FnOnce(&mut TrackerStore)) {
@@ -290,4 +308,9 @@ impl MaglevEngine {
             trackers: trackers.len(),
         })
     }
+}
+
+/// True when a change to the file selection turned a finished torrent back into one with something to fetch.
+pub(super) fn reopened(was_finished: bool, now_finished: bool) -> bool {
+    was_finished && !now_finished
 }
