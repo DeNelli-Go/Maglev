@@ -126,6 +126,8 @@ object PlaylistQueue {
                 .put("result", "waiting")
             // In a queue of a post's photos and videos ("All"): a photo is saved as the photo whatever the queue's quality, and a video under its own title.
             (e["kind"] as? String)?.takeIf { it == "photo" || it == "video" }?.let { entry.put("kind", it) }
+            // The position in the playlist as the screen wrote it ("01"): the file is named "01 - Title". Digits only.
+            (e["number"] as? String)?.takeIf { Regex("^[0-9]{1,6}$").matches(it) }?.let { entry.put("number", it) }
             arr.put(entry)
         }
         if (arr.length() == 0) return Json.failure("INVALID_ARGUMENT", "Pick at least one video.")
@@ -146,6 +148,9 @@ object PlaylistQueue {
         // `audio` object in the spec wins; a value missing from it or not known takes the current setting.
         if (quality == "audio") q.put("audio", audioSnapshot(c, spec))
         (spec["folder"] as? String)?.takeIf { it.isNotBlank() }?.let { q.put("folder", it) }
+        // The playlist's or album's own folder, kept with the queue so every entry (and a Try again) saves into it. The
+        // engine cleans the name again where it makes the folder.
+        (spec["subfolder"] as? String)?.trim()?.take(200)?.takeIf { it.isNotEmpty() }?.let { q.put("subfolder", it) }
         // Restore: every download this queue adds waits paused. Saved with the queue, so Android closing Maglev keeps it.
         if (spec["paused"] == true) q.put("paused", true)
         // The grant first, then the queue (a grant after it could be lost to Android closing Maglev in between, and the queue
@@ -767,6 +772,14 @@ object PlaylistQueue {
 
     private fun folderOf(q: JSONObject): String? = q.optString("folder").ifEmpty { null }
 
+    /** What a playlist queue adds to every download's options: its folder, and the entry's number as a name prefix. */
+    private fun playlistExtra(q: JSONObject, e: JSONObject): Map<String, Any?> {
+        val out = LinkedHashMap<String, Any?>()
+        q.optString("subfolder").ifEmpty { null }?.let { out["subfolder"] = it }
+        e.optString("number").ifEmpty { null }?.let { out["namePrefix"] = "$it - " }
+        return out
+    }
+
     /** Writes an add's answer on entry [x]. True when the disk is full. */
     private fun settle(x: JSONObject, res: Map<String, Any?>, batch: Boolean, mark: String, recovering: Boolean = false, knownId: String? = null): Boolean {
         when {
@@ -1072,7 +1085,7 @@ object PlaylistQueue {
         if (!marked) return
         // The picture is fetched before the lock Stop takes, so a slow thumbnail never delays a Stop.
         val cover = if (audio?.wantsCover == true) CoverFetch.fetch(c, info.thumbnail) else null
-        val extra = batchExtra(q, qid, eid)
+        val extra = batchExtra(q, qid, eid) + playlistExtra(q, e)
         val folder = folderOf(q)
         var full: Boolean? = null
         try {
@@ -1230,6 +1243,7 @@ object PlaylistQueue {
                     "url" to e.optString("url"),
                     // What an All queue's entry is (photo or video), so a Try again sends it back the same way.
                     "kind" to (if (e.has("kind")) e.optString("kind") else null),
+                    "number" to (if (e.has("number")) e.optString("number") else null),
                     "result" to e.optString("result"),
                     "code" to (if (e.has("code")) e.optString("code") else null),
                     "site" to (if (e.has("site")) e.optString("site") else null),
@@ -1252,6 +1266,8 @@ object PlaylistQueue {
             "quality" to q.optString("quality", "720p"),
             "signIn" to q.optString("signIn", VideoSites.SIGN_IN_AUTO),
             "folder" to (if (q.has("folder")) q.optString("folder") else null),
+            // The playlist's own folder, kept so a Try again saves into the same one.
+            "subfolder" to (if (q.has("subfolder")) q.optString("subfolder") else null),
             // The Audio settings the queue runs with, kept so a Try again keeps them.
             "audio" to q.optJSONObject("audio")?.let { a -> linkedMapOf("audioFormat" to a.optString("audioFormat"), "audioQuality" to a.optString("audioQuality"), "mp3Bitrate" to a.optString("mp3Bitrate")) },
         )

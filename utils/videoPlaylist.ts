@@ -150,6 +150,14 @@ export function formatPlaylistDuration(sec: number | null): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
+/**
+ * A playlist position as the digits a file name starts with ("01 - Title"): two digits at least, and as wide as the
+ * playlist is long, so the files sort in playlist order in any file manager.
+ */
+export function playlistNumber(position: number, total: number): string {
+  return String(position).padStart(Math.max(2, String(Math.max(total, position)).length), '0');
+}
+
 /** The 1-based range `from`..`to` as entry indexes (0-based), or null when it isn't a valid range of `count` entries. */
 export function rangeIndexes(fromText: string, toText: string, count: number): number[] | null {
   const from = Number(fromText.trim());

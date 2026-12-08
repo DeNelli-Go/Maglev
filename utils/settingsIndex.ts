@@ -2781,6 +2781,22 @@ const ALL_SETTINGS: SettingEntry[] = [
     undefined,
   ),
   e(
+    "video-sites-playlist-folders",
+    "Playlists get their own folder",
+    "video-sites",
+    "Video sites",
+    ["playlist", "album", "folder", "subfolder", "own folder", "youtube playlist", "jiosaavn", "music album", "organize", "group"],
+    undefined,
+  ),
+  e(
+    "video-sites-playlist-numbering",
+    "Number files in playlist order",
+    "video-sites",
+    "Video sites",
+    ["playlist", "album", "number", "numbered", "order", "track number", "01", "file names", "sort by position"],
+    undefined,
+  ),
+  e(
     "video-sites-sign-in",
     "Sites that use your account",
     "video-sites",

@@ -16,7 +16,7 @@ import { useBrowserPrefs } from '../utils/prefs/browser';
 import { isVideoSiteErrorCode, videoSiteErrorMessage, type VideoSiteErrorDetails } from '../utils/videoSites';
 import {
   PLAYLIST_QUALITIES, addedCount, buildVideoPlaylistInfo, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
-  rangeIndexes, retryableEntries, type PlaylistQuality, type VideoPlaylistEntry,
+  playlistNumber, rangeIndexes, retryableEntries, type PlaylistQuality, type VideoPlaylistEntry,
 } from '../utils/videoPlaylist';
 import { batchDone, listStoppedLine } from '../components/transfers/VideoWorkBanners';
 
@@ -261,14 +261,18 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     setStarting(true);
     setStartError('');
     // One add takes at most `addLimit` videos; the screen says so before the tap (`capNote`).
+    // A file's number is its place in the whole list, not among the picked ones, so a later add of the rest carries on from it.
+    const width = Math.max(total ?? 0, entries.length);
     const list = entries
-      .filter((e) => picked.has(e.url))
+      .map((e, i) => ({ e, position: i + 1 }))
+      .filter(({ e }) => picked.has(e.url))
       .slice(0, C.addLimit)
-      .map((e) => ({ id: e.id, title: e.title, url: e.url }));
+      .map(({ e, position }) => ({ id: e.id, title: e.title, url: e.url, ...(prefs.playlistNumbering ? { number: playlistNumber(position, width) } : {}) }));
     const res = await maglevEngine.videoQueueStart({
       title,
       pageUrl: url,
       quality: chosen,
+      ...(prefs.playlistFolders && title.trim() ? { subfolder: title.trim() } : {}),
       // The audio settings are snapshotted now, so a change in Settings mid-queue doesn't change later videos.
       ...(chosen === 'audio' ? { audio: { audioFormat: prefs.audioFormat, audioQuality: prefs.audioQuality, mp3Bitrate: prefs.mp3Bitrate } } : {}),
       entries: list,
@@ -548,7 +552,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       await retryFailedHere();
       return;
     }
-    const again = retryableEntries(queue.entries, queue.state).map((e) => ({ id: e.id, title: e.title, url: e.url, ...(e.kind === 'photo' || e.kind === 'video' ? { kind: e.kind } : {}) }));
+    const again = retryableEntries(queue.entries, queue.state).map((e) => ({ id: e.id, title: e.title, url: e.url, ...(e.kind === 'photo' || e.kind === 'video' ? { kind: e.kind } : {}), ...(e.number ? { number: e.number } : {}) }));
     if (again.length === 0) return;
     setBusy(true);
     // The queue hands back what it started with; the Video quality setting only covers a queue that predates that.
@@ -558,6 +562,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       quality: queue.quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType, queue.pageUrl),
       ...(queue.audio ? { audio: queue.audio } : {}),
       ...(queue.folder ? { folder: queue.folder } : {}),
+      ...(queue.subfolder ? { subfolder: queue.subfolder } : {}),
       signIn: queue.signIn ?? 'auto',
       usedSite: queue.usedSite ?? null,
       ...(queue.noSite ? { noSite: true } : {}),

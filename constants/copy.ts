@@ -2048,6 +2048,12 @@ export const videoSitesCopy = {
     captionNoNotifications: "Maglev needs notifications to tell you when a download can't start, so the card still opens.",
     turnOnNotifications: 'Turn on notifications',
   },
+  playlist: {
+    folders: 'Playlists get their own folder',
+    foldersSubtitle: 'A playlist or album is saved in a folder with its name.',
+    numbering: 'Number files in playlist order',
+    numberingSubtitle: 'Files start with their place in the list, like 01 - Title.',
+  },
 } as const;
 
 /** Needs your choice when a bigger file with the same name is already in the torrent's folder. Adding it there would cut that file short. */
