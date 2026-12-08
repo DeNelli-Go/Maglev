@@ -3516,13 +3516,33 @@ object EngineHost {
         return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 
-    fun openFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact, tree -> FileActions.openFile(c, f, r, alt, exact, tree) }
+    /**
+     * Opens one torrent file with the app the phone picks (an APK goes to the system installer).
+     * Errors: NOT_FOUND (the file is gone), NO_APP (no app handles its type), INSTALL_NOT_ALLOWED (an APK, and
+     * Maglev may not install apps yet: the app opens that settings screen and calls again).
+     */
+    fun openFile(id: String, fileIndex: Int): Map<String, Any?> {
+        val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        val loc = fileLocation(id, fileIndex) ?: return Json.failure("NOT_FOUND", "File not found")
+        val recorded = StorageManager.copiedFiles(c, id)
+        val sortedRel = if (recorded != null) recorded[loc.second]
+            else safRelCandidates(c, id, loc.second, loc.third).firstOrNull { it != loc.second }
+        return openOutcome(FileActions.open(c, loc.first, loc.second, sortedRel, recorded != null, StorageManager.copiedFilesTree(c, id)))
+    }
+
+    private fun openOutcome(r: FileActions.OpenResult): Map<String, Any?> = when (r) {
+        FileActions.OpenResult.Opened -> linkedMapOf("ok" to true)
+        FileActions.OpenResult.NoApp -> Json.failure("NO_APP", "No app on this phone can open this file")
+        FileActions.OpenResult.InstallNotAllowed -> Json.failure("INSTALL_NOT_ALLOWED", "Maglev isn't allowed to install apps yet")
+        is FileActions.OpenResult.Failed -> Json.failure("NOT_FOUND", r.message)
+    }
     fun shareFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact, tree -> FileActions.shareFile(c, f, r, alt, exact, tree) }
 
     /**
      * Opens a finished link download with the app the phone picks. Same file resolution as
      * [openFile]: FileProvider for a POSIX path, else the SAF tree once the staged copy was moved there.
-     * Errors: NOT_FOUND (unknown id, or the file is gone), INVALID_STATE (not finished), NO_APP.
+     * Errors: NOT_FOUND (unknown id, or the file is gone), INVALID_STATE (not finished), NO_APP,
+     * INSTALL_NOT_ALLOWED (an APK, and Maglev may not install apps yet).
      */
     fun openDownload(id: String): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
@@ -3542,11 +3562,7 @@ object EngineHost {
         } else {
             FileActions.open(c, folder, name)
         }
-        return when (val r = result) {
-            FileActions.OpenResult.Opened -> linkedMapOf("ok" to true)
-            FileActions.OpenResult.NoApp -> Json.failure("NO_APP", "No app on this phone can open this file")
-            is FileActions.OpenResult.Failed -> Json.failure("NOT_FOUND", r.message)
-        }
+        return openOutcome(result)
     }
 
 

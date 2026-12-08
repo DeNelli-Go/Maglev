@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
 import java.io.File
@@ -12,6 +13,7 @@ import java.io.File
 /** Open, share and reveal files through FileProvider (POSIX paths) or document URIs (SAF). */
 object FileActions {
     private const val EXTERNAL_DOCS = "com.android.externalstorage.documents"
+    private const val APK_MIME = "application/vnd.android.package-archive"
 
     fun authority(context: Context) = context.packageName + ".maglev.fileprovider"
 
@@ -41,29 +43,35 @@ object FileActions {
         object Opened : OpenResult()
         /** The file is fine but no installed app handles its type. */
         object NoApp : OpenResult()
+        /** An APK, and Maglev isn't yet allowed to install apps (Android 8+, "Install unknown apps"). */
+        object InstallNotAllowed : OpenResult()
         /** The file is missing or access was refused; [message] is plain English. */
         data class Failed(val message: String) : OpenResult()
     }
 
     fun open(context: Context, outputFolder: String, relPath: String, altSafPath: String? = null, treeExact: Boolean = false, treeUri: String? = null): OpenResult {
         val uri = resolveUri(context, outputFolder, relPath, altSafPath, treeExact, treeUri) ?: return OpenResult.Failed("File not found")
-        val intent = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, SafStorageManager.mimeFor(relPath))
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
-            context.startActivity(intent)
-            OpenResult.Opened
-        } catch (_: ActivityNotFoundException) {
-            OpenResult.NoApp
-        } catch (e: SecurityException) {
-            OpenResult.Failed(e.message ?: "Access denied")
-        }
+        return view(context, uri, relPath)
     }
 
     /** Opens a document by its URI (the copy Maglev made in the user's folder). */
-    fun openUri(context: Context, uri: Uri, name: String): OpenResult {
+    fun openUri(context: Context, uri: Uri, name: String): OpenResult = view(context, uri, name)
+
+    /**
+     * ACTION_VIEW with the file's own type and a read grant, so the system picks the app. An APK with this type
+     * opens the system installer, which shows its own confirm screen: nothing installs silently.
+     * https://developer.android.com/reference/android/content/Intent#ACTION_VIEW
+     * From Android 8 the installer refuses a source that isn't allowed to install apps, so that is checked first
+     * and reported as [OpenResult.InstallNotAllowed]; the app then sends the user to the system screen for it.
+     * https://developer.android.com/reference/android/content/pm/PackageManager#canRequestPackageInstalls()
+     */
+    private fun view(context: Context, uri: Uri, name: String): OpenResult {
+        val mime = SafStorageManager.mimeFor(name)
+        if (mime == APK_MIME && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            return OpenResult.InstallNotAllowed
+        }
         val intent = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, SafStorageManager.mimeFor(name))
+            .setDataAndType(uri, mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             context.startActivity(intent)
@@ -74,14 +82,6 @@ object FileActions {
             OpenResult.Failed(e.message ?: "Access denied")
         }
     }
-
-    /** Returns null on success or a plain-English error. */
-    fun openFile(context: Context, outputFolder: String, relPath: String, altSafPath: String? = null, treeExact: Boolean = false, treeUri: String? = null): String? =
-        when (val r = open(context, outputFolder, relPath, altSafPath, treeExact, treeUri)) {
-            OpenResult.Opened -> null
-            OpenResult.NoApp -> "No app can open this file"
-            is OpenResult.Failed -> r.message
-        }
 
     fun shareFile(context: Context, outputFolder: String, relPath: String, altSafPath: String? = null, treeExact: Boolean = false, treeUri: String? = null): String? {
         val uri = resolveUri(context, outputFolder, relPath, altSafPath, treeExact, treeUri) ?: return "File not found"
