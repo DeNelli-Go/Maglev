@@ -114,6 +114,8 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
   const [rerender, setRerender] = useState(0);
   const live = useRef<Set<string>>(new Set());
   const busyQueues = useRef(false);
+  /** Queues seen removing what Undo took back: "Removed" is told only when one is seen finishing. */
+  const removing = useRef<Set<string>>(new Set());
   const onAllAddedRef = useRef(onAllAdded);
   onAllAddedRef.current = onAllAdded;
   const { showNotice } = useEngineActions();
@@ -134,6 +136,8 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
     live.current = new Set(res.queues.filter(queueLive).map((q) => q.id));
     busyQueues.current = res.queues.some((q) => q.state === 'running' || q.state === 'undoing');
     for (const q of res.queues) {
+      if (q.state === 'undoing') removing.current.add(q.id);
+      else if (q.state === 'undone' && removing.current.delete(q.id)) showNotice({ message: linkBatchCopy.summaryUndone });
       if (told.has(q.id) || !queueAllAdded(q)) continue;
       told.add(q.id);
       // An Undo says "Removed …" itself; only a real "everything went in" is told.
@@ -141,7 +145,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
     }
     setQueues(res.queues);
     setJobs(res.jobs);
-  }, []);
+  }, [showNotice]);
 
   useFocusEffect(
     useCallback(() => {
@@ -228,19 +232,17 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
         await maglevEngine.videoQueueStop(id);
         await load();
       }), [load, withBusy]);
-  // Undo always ends on something the person can see: "Removed …", or why it didn't happen with Try again. The batch's
-  // downloads keep running after a failed Undo, so a silent one would leave them believing the links were removed.
+  // Undo always ends on something the person can see. An accepted request only starts the removal on the native side
+  // (the bar shows "Removing…"), so "Removed …" is told by load() when the batch is seen done; a refused request says
+  // why, with Try again, since the batch's downloads keep running after a failed Undo.
   const undoRef = useRef<(id: string) => Promise<void>>(async () => {});
   const undo = useCallback(
     (id: string) =>
       withBusy(id, async () => {
         const res = await maglevEngine.linkQueueUndo(id).catch(() => ({ ok: false as const }));
+        if (res.ok) removing.current.add(id);
         await load();
-        showNotice(
-          res.ok
-            ? { message: linkBatchCopy.summaryUndone }
-            : { message: messageBarCopy.notices.undoFailed, actionLabel: messageBarCopy.tryAgain, onAction: () => void undoRef.current(id) },
-        );
+        if (!res.ok) showNotice({ message: messageBarCopy.notices.undoFailed, actionLabel: messageBarCopy.tryAgain, onAction: () => void undoRef.current(id) });
       }),
     [load, withBusy, showNotice],
   );

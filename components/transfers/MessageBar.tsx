@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -23,6 +23,8 @@ const STAGGER_MS = 40;
 const PAD_TOP = spacing.sm;
 const PAD_BOTTOM = spacing.xs;
 const BORDER = 1;
+/** The opened items scroll inside this share of the screen's height, so the transfers below never get pushed off. */
+const OPEN_MAX_SHARE = 0.4;
 /** Past this share of the bar's width a swipe hides it; short of it the bar springs back. */
 const DISMISS_SHARE = 1 / 3;
 
@@ -52,6 +54,7 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const reduce = useReduceMotion();
+  const { height: windowH } = useWindowDimensions();
   const [open, setOpen] = useState(false);
   const [width, setWidth] = useState(0);
   const [contentH, setContentH] = useState(0);
@@ -190,8 +193,9 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
                   </Animated.View>
                 ) : null}
               </Pressable>
-              {open
-                ? view.items.map((item, i) => (
+              {open ? (
+                <ScrollView style={{ maxHeight: Math.round(windowH * OPEN_MAX_SHARE) }} nestedScrollEnabled>
+                  {view.items.map((item, i) => (
                     <Animated.View
                       key={item.key}
                       style={styles.item}
@@ -207,8 +211,9 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
                         </View>
                       ) : null}
                     </Animated.View>
-                  ))
-                : null}
+                  ))}
+                </ScrollView>
+              ) : null}
             </View>
             {fill !== null ? (
               <View style={styles.track} pointerEvents="none">

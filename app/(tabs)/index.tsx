@@ -37,7 +37,7 @@ import { lowSpaceWarning, usableFreeOf, type LowSpaceWarning } from '../../compo
 import { MessageBar, type Arrival } from '../../components/transfers/MessageBar';
 import { useMessageBar } from '../../components/transfers/useMessageBar';
 import { batchCanUndo, useVideoWork } from '../../components/transfers/useVideoWork';
-import { WorkRows, filterRows, useWorkRows } from '../../components/transfers/WorkRows';
+import { WorkRows, filterRows, rowShown, useWorkRows } from '../../components/transfers/WorkRows';
 import { TRAIN_MS } from '../../components/brand/BarTrain';
 import { batchUndoWindowMs } from '../../utils/undoWindow';
 import { BlockContextProvider, queueLimitOf, useActiveBlocks } from '../../utils/blocks/useActiveBlocks';
@@ -228,7 +228,6 @@ export default function TransfersScreen() {
   const finished = useMemo(() => finishedTransfers(all, plainDownloads, debridRows), [all, plainDownloads, debridRows]);
   const finishedCount = finished.torrents.length + finished.downloads.length + finished.debrid.length;
 
-  const counts = useMemo(() => countByFilter(all, plainDownloads, debridRows), [all, plainDownloads, debridRows]);
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = all.filter((t) => matchesFilter(t, filter) && (!q || t.name.toLowerCase().includes(q)));
@@ -301,6 +300,12 @@ export default function TransfersScreen() {
   undoRef.current = work.undo;
   const allWorkRows = useWorkRows(work);
   const workRows = useMemo(() => filterRows(allWorkRows, filter, query), [allWorkRows, filter, query]);
+  // The pills count the work rows too, so a failed shared video under Errors shows in that count and in All.
+  const counts = useMemo(() => {
+    const c = countByFilter(all, plainDownloads, debridRows);
+    for (const f of FILTERS) c[f.id] += allWorkRows.filter((r) => rowShown(r.working, f.id)).length;
+    return c;
+  }, [all, plainDownloads, debridRows, allWorkRows]);
 
   const nothingHere = all.length === 0 && downloads.length === 0 && debridRows.length === 0 && allWorkRows.length === 0;
   const noTransfers = all.length === 0 && downloads.length === 0 && debridRows.length === 0;
