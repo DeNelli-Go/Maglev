@@ -979,7 +979,9 @@ object EngineHost {
     private fun withFileMissing(res: Map<String, Any?>): Map<String, Any?> {
         val c = ctx
         val hasFb = c != null && StorageManager.hasAnySortFallback(c)
-        if (missingDownloads.isEmpty() && !hasFb && copyFailedAt.isEmpty()) return res
+        // A custom folder in staging mode: a finished download is not in the person's folder until its copy lands.
+        val stagingTree = c?.let { StorageManager.customUri(it) }
+        if (missingDownloads.isEmpty() && !hasFb && copyFailedAt.isEmpty() && stagingTree == null) return res
         val out = LinkedHashMap(res)
         if (res["downloads"] != null) {
             out["downloads"] = Json.list(res["downloads"]).map { d ->
@@ -988,11 +990,16 @@ object EngineHost {
                 val fallback = hasFb && id != null && c != null && StorageManager.hasSortFallback(c, DL_PREFIX + id)
                 // The file finished but the move into the chosen folder failed; it waits in app storage for a retry.
                 val copyFailed = d["state"] == "finished" && id != null && copyFailedAt.containsKey(DL_PREFIX + id)
-                if (missing || fallback || copyFailed) {
+                // Finished in app storage, the move into the folder not done yet. Without this the row reads Done for the
+                // seconds the copy takes, and then flips to "Couldn't save" when the copy fails.
+                val copyPending = !copyFailed && d["state"] == "finished" && id != null && c != null && stagingTree != null &&
+                    (d["folder"] as? String)?.let { StorageManager.isStagingPath(c, it) && !StorageManager.isCopied(c, DL_PREFIX + id, it, stagingTree) } == true
+                if (missing || fallback || copyFailed || copyPending) {
                     LinkedHashMap(d).also {
                         if (missing) it["file_missing"] = true
                         if (fallback) it["sort_fallback"] = true
                         if (copyFailed) it["copy_failed"] = true
+                        if (copyPending) it["copy_pending"] = true
                     }
                 } else {
                     d

@@ -188,6 +188,7 @@ function same(a: DownloadCardProps, b: DownloadCardProps): boolean {
     !!x.audioConvert === !!y.audioConvert &&
     x.fileMissing === y.fileMissing &&
     x.copyFailed === y.copyFailed &&
+    x.copyPending === y.copyPending &&
     x.activeSecs === y.activeSecs &&
     x.finishedAt === y.finishedAt
   );
