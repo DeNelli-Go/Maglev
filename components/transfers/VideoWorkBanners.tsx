@@ -6,7 +6,7 @@ import { spacing } from '../../constants/theme';
 import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy } from '../../constants/copy';
 import { Banner, Button } from '../ui';
 import { addedCount, canTryWithAccount, needAccountCount, retryableEntries } from '../../utils/videoPlaylist';
-import { videoSiteErrorMessage } from '../../utils/videoSites';
+import { isPostLink, videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { batchUndoWindowMs } from '../../utils/undoWindow';
@@ -350,7 +350,7 @@ export function VideoWorkBanners() {
         // reads like an alert ("Please don't buy a new phone !!") is never mistaken for one from Maglev or the phone.
         // A download folder the engine can't write to is not the video's fault: say what to fix instead.
         const storage = j.action === 'storage';
-        const reason = storage ? quickShareCopy.video.storageBody : videoSiteErrorMessage(j.code ?? undefined, j);
+        const reason = storage ? quickShareCopy.video.storageBody : videoSiteErrorMessage(j.code ?? undefined, j, isPostLink(j.url));
         return (
           <Banner
             key={j.id}
