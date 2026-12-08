@@ -7,9 +7,9 @@ import { useSyncExternalStore } from 'react';
 import { setHistoryWipeOnClose } from 'maglev-engine';
 import { getBrowserPrefs, subscribeBrowserPrefs } from '../prefs/browser';
 import { openHistoryDb } from './db';
-import { createHistoryStore, type HistoryEntry, type HistoryRange, type HistoryStore, type RecordResult, type TabRow } from './store';
+import { createHistoryStore, type GroupRow, type HistoryEntry, type HistoryRange, type HistoryStore, type RecordResult, type TabRow } from './store';
 
-export type { HistoryEntry, HistoryRange, RecordResult, TabRow };
+export type { GroupRow, HistoryEntry, HistoryRange, RecordResult, TabRow };
 
 let store: HistoryStore | null = null;
 let opening: Promise<HistoryStore> | null = null;
@@ -118,15 +118,15 @@ export function useHistoryVersion(): number {
 // ---- tabs ----
 
 const TABS_DELAY_MS = 500;
-let pendingTabs: { rows: TabRow[]; activeId: string | null } | null = null;
+let pendingTabs: { rows: TabRow[]; activeId: string | null; groups: GroupRow[] } | null = null;
 let tabsTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** The saved tabs, or none when the table is missing or history can't open. Never throws. */
-export async function loadTabs(): Promise<{ tabs: TabRow[]; activeId: string | null }> {
+/** The saved tabs and groups, or none when the table is missing or history can't open. Never throws. */
+export async function loadTabs(): Promise<{ tabs: TabRow[]; activeId: string | null; groups: GroupRow[] }> {
   try {
     return await (await ensure()).loadTabs();
   } catch {
-    return { tabs: [], activeId: null };
+    return { tabs: [], activeId: null, groups: [] };
   }
 }
 
@@ -144,18 +144,18 @@ export async function deleteSavedTabs(): Promise<void> {
   }
 }
 
-/** Saves now. Resolves false when it couldn't. Never throws. */
-export async function saveTabs(rows: TabRow[], activeId: string | null): Promise<boolean> {
+/** Saves now, tabs and groups in one transaction. Resolves false when it couldn't. Never throws. */
+export async function saveTabs(rows: TabRow[], activeId: string | null, groups: GroupRow[] = []): Promise<boolean> {
   try {
-    return await (await ensure()).saveTabs(rows, activeId);
+    return await (await ensure()).saveTabs(rows, activeId, groups);
   } catch {
     return false;
   }
 }
 
 /** Saves 500 ms after the last call. Only the latest rows are written. */
-export function scheduleSaveTabs(rows: TabRow[], activeId: string | null): void {
-  pendingTabs = { rows, activeId };
+export function scheduleSaveTabs(rows: TabRow[], activeId: string | null, groups: GroupRow[] = []): void {
+  pendingTabs = { rows, activeId, groups };
   if (tabsTimer) clearTimeout(tabsTimer);
   tabsTimer = setTimeout(() => {
     tabsTimer = null;
@@ -171,5 +171,14 @@ export async function flushTabs(): Promise<void> {
   }
   const p = pendingTabs;
   pendingTabs = null;
-  if (p) await saveTabs(p.rows, p.activeId);
+  if (p) await saveTabs(p.rows, p.activeId, p.groups);
+}
+
+/**
+ * Saves at once, dropping the wait: a change to groups is on disk before Android can close Maglev, so a deleted group
+ * never comes back. Never throws.
+ */
+export async function saveTabsNow(rows: TabRow[], activeId: string | null, groups: GroupRow[] = []): Promise<void> {
+  pendingTabs = { rows, activeId, groups };
+  await flushTabs();
 }
