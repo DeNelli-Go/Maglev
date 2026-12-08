@@ -1,8 +1,8 @@
 # Torrents
 
-Torrents move between downloading, queued, seeding, completed, paused, moving, and file-health states. Rust's pure planner (`scheduler.rs`) assigns download slots and seed slots in `added_at` order, enforces seed ratio/time limits unless the user waived them by resuming, keeps health-tagged torrents stopped without overwriting a user pause, and leaves moving torrents alone.
+Torrents move between downloading, queued, seeding, completed, paused, moving, and file-health states. Rust's pure planner (`scheduler.rs`) assigns download slots and seed slots in `added_at` order, enforces seed ratio/time limits unless the user waived them by resuming, keeps health-tagged torrents stopped without overwriting a user pause, and leaves moving torrents alone. When you answer missing files with a download (Recheck or Use same folder), the tag goes in the same step as the torrent is let go: the pause the tag left and a seed-limit stop are lifted (the seed limit waived only until the torrent is finished again), and a pause by you stays.
 
-The model checks two torrents competing for 1 download slot and 1 seed slot across completion, seed limits, user pauses/resumes, health tags, and storage moves.
+The model checks two torrents competing for 1 download slot and 1 seed slot across completion, seed limits, user pauses/resumes, health tags, download answers to missing files, and storage moves.
 
 Check it:
 
@@ -41,6 +41,8 @@ stateDiagram-v2
   Downloading --> HealthPaused: missing/changed files
   Seeding --> HealthPaused: missing/changed files
   HealthPaused --> Downloading: recheck/relocate clears tag
+  HealthPaused --> Downloading: Recheck or Use same folder (seed limit waived until finished)
+  HealthPaused --> UserPaused: Recheck or Use same folder [you had paused it]
   Downloading --> Moving: move storage
   Seeding --> Moving: move storage
   Moving --> Downloading: move finishes
@@ -57,7 +59,9 @@ Each rule is an invariant in `Torrents.tla`. TLC checks it in every state it can
 | `FinishedNeverQueued` | A finished torrent without a seed slot is parked as **Completed**, never shown as **Queued**. |
 | `HealthNeverRuns` | A torrent with a file-health tag never runs until the tag is cleared. |
 | `UserPauseWins` | A torrent you paused never runs and is never queued, even when slots open or health tags appear. |
-| `WaivedNeverSeedLimited` | Once you resume a torrent past its seed limit, the planner never pauses it for seed limits again. |
+| `WaivedNeverSeedLimited` | While a torrent's seed limit is waived, the planner never pauses it for seed limits. |
+| `NeverReleasedWhileTagged` | A torrent a health tag holds keeps a pause, is not queued and does not run: a download answer clears the tag in the same step as it lets the torrent go. |
+| `WaiverEndsAtFinish` | A waiver given by a download answer lasts only while the torrent is unfinished: once it is finished again, the seed limits apply. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
 ## Designs tried
@@ -66,10 +70,11 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 
 | Design | What it did | Result |
 |---|---|---|
-| `Torrents.cfg` | Shipped design (`scheduler.rs` + `engine.rs`): separate download/seed slots, `Action::Park` for finished torrents without a seed slot, health checked before candidates, and `limits_waived` on resume. | All rules hold in all 784 reachable states. |
+| `Torrents.cfg` | Shipped design (`scheduler.rs` + `engine.rs` + `file_health.rs`): separate download/seed slots, `Action::Park` for finished torrents without a seed slot, health checked before candidates, `limits_waived` on resume, and a download answer's waiver ended at finished. | All rules hold in all 1,936 reachable states. |
 | `QueueFinished.cfg` | Sent finished torrents without a seed slot to `Action::Queue` instead of `Action::Park`. | `FinishedNeverQueued` breaks in 2 steps: `"a"` finishes and takes the seed slot, `"b"` finishes and lands in `QUEUED` instead of `COMPLETED`. |
 | `HealthIgnored.cfg` | Planner skipped the health check before assigning slots. | `HealthNeverRuns` breaks in 1 step: missing files trigger on the running torrent and it keeps running. |
 | `NoLimitsWaived.cfg` | Planner ignored `limits_waived` after the user resumed a seed-limited torrent. | `WaivedNeverSeedLimited` breaks in 4 steps: `"a"` finishes, hits its seed limit, you resume it, and the planner pauses it for `seed_limit` again. |
+| `WaiverKept.cfg` | A download answer's seed-limit waiver never ended. | `WaiverEndsAtFinish` breaks in 5 steps: `"a"` finishes, hits its seed limit, loses a file, you answer with a download, and it finishes again still waived, so it would seed forever. |
 
 ## Actions and the code they stand for
 
@@ -80,6 +85,8 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 | `YouPause` | `engine.rs` `pause` (`reject_if_moving`, sets `paused_by = "user"`). |
 | `YouResume` | `engine.rs` `resume_with` (`reject_if_moving`, rejects health tags, sets `limits_waived = true` when resuming from `seed_limit`). |
 | `HealthTriggers`, `HealthClears` | `engine.rs` health check / `set_health` / recheck (`scheduler.rs` health-first branch). |
+| `YouRedownload` | Recheck: `engine/control.rs` `recheck` with `user` true → `recheck_async` → `file_health.rs` `start_missing_recheck`. Use same folder: `engine/add.rs` `resolve_files` `"again"`. Both call `file_health.rs` `release_for_download` in the same meta update that clears the tag. |
+| `DownloadFinishes` (waiver end) | `engine/tick.rs` → `file_health.rs` `end_download_waiver` on a checked, finished torrent. |
 | `MoveStarts`, `MoveFinishes` | `engine.rs` `move_storage` (`TorrentState::Moving`, hidden from planner). |
 
 ## What the model leaves out
