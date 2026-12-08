@@ -314,6 +314,14 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const tail = M[code].slice(-40).replace(/"/g, '\\"');
     check(`QuickShareText has the body of ${code}`, quickText.includes(`"${code}"`) && quickText.includes(tail), M[code]);
   }
+  // A post link says "post" on the card and in the notification too: Kotlin's post hosts are exactly the post sites' hosts in the shared list.
+  {
+    const hostsKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
+    const hosts = JSON.parse(read('constants/videoHosts.json')).hosts.map((x) => x.host);
+    const postHosts = hosts.filter((h) => V.isPostLink(`https://${h}/x`));
+    check('Kotlin names every post site host', postHosts.length > 0 && postHosts.every((h) => hostsKt.includes(`"${h}"`)), postHosts.join(' '));
+    check('QuickShareText says post for a post link', quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false)') && quickText.includes('Couldn\'t read this post. Try again.') && quickText.includes('else "Couldn\'t read this post"'));
+  }
   const Q = await import('../constants/copy.ts');
   const titles = Q.quickShareCopy.video.errorTitles;
   for (const [code, title] of Object.entries(titles)) check(`QuickShareText has the card title of ${code}`, quickText.includes(`\"${title}\"`) || quickText.includes(`"${title}"`), title);
