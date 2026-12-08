@@ -306,7 +306,8 @@ export function VideoWorkBanners() {
               : C.summary.done(added, q.total, retryableEntries(q.entries, q.state).length);
         const need = needAccountCount(q);
         // Only a finished list runs its failed videos again where it is; a stopped or full one is started over from its screen.
-        const failedCount = retryableEntries(q.entries, q.state).length;
+        // Only the videos that failed or took too long: the ones the list never reached are not counted as failed.
+        const failedCount = q.entries.filter((e) => e.result === 'failed' || e.result === 'timeout').length;
         const canRetryFailed = q.state === 'done' && failedCount > 0;
         const lines = [
           q.title,

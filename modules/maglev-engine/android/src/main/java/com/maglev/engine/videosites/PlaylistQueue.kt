@@ -17,6 +17,7 @@ import com.maglev.engine.videosites.signin.SignInGrants
 import com.maglev.engine.videosites.signin.SignInSites
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -80,6 +81,8 @@ object PlaylistQueue {
     private const val METADATA_MS = 30_000L
 
     private val RUNNING = setOf("running")
+    /** A queue's states once it has stopped running: its grant and notice are settled then, and only then. */
+    private val ENDED = setOf("done", "stopped", "full")
     private val UNDOING = setOf("undoing")
     private val KINDS = setOf("video", "torrent", "file", "stream", "link")
 
@@ -142,6 +145,8 @@ object PlaylistQueue {
             .put("createdAt", System.currentTimeMillis())
             .put("entries", arr)
         if (usedSite != null) q.put("usedSite", usedSite)
+        // Kept so a Try again on the finished queue gives the account its yes again (the grant ends with the queue).
+        if (useAccount) q.put("useAccount", true)
         // Saved with the queue so every entry's add (and a Try again) keeps the host out of Stats for a post opened from private browsing.
         if (spec["noSite"] == true) q.put("noSite", true)
         // The Audio settings at the moment the queue starts, so changing them later doesn't change a running queue. An
@@ -166,7 +171,7 @@ object PlaylistQueue {
             synchronized(VideoWork.lock) { VideoWork.save(c, q) }
         } catch (t: Throwable) {
             if (useAccount) SignInGrants.revokeQueue(c, id)
-            return Json.failure("DISK_FULL", "Couldn't save the list of videos.")
+            return saveFailure(t, "videos")
         }
         // The app is on screen, so Android lets the service start; it keeps running while the queue has work.
         BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
@@ -228,7 +233,7 @@ object PlaylistQueue {
         try {
             synchronized(VideoWork.lock) { VideoWork.save(c, q) }
         } catch (t: Throwable) {
-            return Json.failure("DISK_FULL", "Couldn't save the list of links.")
+            return saveFailure(t, "links")
         }
         BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
         kick(c)
@@ -259,7 +264,7 @@ object PlaylistQueue {
                 entries(q).mapNotNull { resumeTarget(it) }
             }
         } catch (t: Throwable) {
-            return Json.failure("DISK_FULL", "Couldn't save the list of videos.")
+            return saveFailure(t, "videos")
         }
         var started = 0
         for ((torrent, d) in ids) if ((if (torrent) EngineHost.resumeTorrent(d) else EngineHost.resumeDownload(d))["ok"] == true) started++
@@ -268,21 +273,52 @@ object PlaylistQueue {
 
     /**
      * `videoQueueRetryFailed` (`YouRetryFailed`): Try again on a playlist queue that is done. Under [VideoWork.lock] the entries
-     * that failed or took too long (only [entryId] when one is named) go back to waiting and the queue runs again; the entries that
-     * were added stay as they are, so nothing is read or added twice. Without [entryId] the entries the list stopped itself before
-     * reaching run again too, and the stop's reason is cleared once none is left. `INVALID_STATE` for a batch, a queue that isn't done
-     * or an entry that didn't fail. A stopped or full queue is started over from the screen instead.
+     * that failed or took too long (only [entryId] when one is named, and then only an entry that failed or took too long) go
+     * back to waiting and the queue runs again; the entries that were added stay as they are, so nothing is read or added twice.
+     * Without [entryId] the entries the list stopped itself before reaching run again too, unless it stopped for a reason a
+     * retry can't fix (a rate limit and the like: then only the failed and timed out ones run). Entries that need your account
+     * run again only when the queue was started with it (its grant is written again first); otherwise they are left to
+     * Try these with my account. `INVALID_STATE` for a batch, a queue that isn't done or has nothing to run. A queue that is
+     * already running again (a second tap) answers ok. A stopped or full queue is started over from the screen instead.
+     * One retry at a time ([retryLock]), like the retry with your account.
      */
-    fun retryFailed(c: Context, id: String, entryId: String?): Map<String, Any?> {
+    fun retryFailed(c: Context, id: String, entryId: String?): Map<String, Any?> = synchronized(retryLock) { retryFailedLocked(c, id, entryId) }
+
+    private fun retryFailedLocked(c: Context, id: String, entryId: String?): Map<String, Any?> {
+        val refused = Json.failure("INVALID_STATE", "These can't be run again.")
+        val q0 = try {
+            synchronized(VideoWork.lock) { VideoWork.load(c, id) }
+        } catch (t: Throwable) {
+            return saveFailure(t, "videos")
+        } ?: return refused
+        if (q0.optString("kind") != "queue" || q0.optBoolean("batch")) return refused
+        // A second tap finds the first one's run already going: that is what it asked for.
+        if (q0.optString("state") == "running") return mapOf("ok" to true)
+        if (q0.optString("state") != "done") return refused
+        // The grant ended with the queue; a queue that ran with your account runs its retry with it too. Written first,
+        // with no VideoWork lock held (SignInFiles.lock, then VideoWork.lock, as the model).
+        val site = if (q0.optBoolean("useAccount")) q0.optString("usedSite").ifEmpty { null } else null
+        if (site != null) {
+            try {
+                SignInGrants.grant(c, id, site)
+            } catch (e: SignInException) {
+                return Json.failure(e.code, e.code, mapOf("site" to (e.site ?: "")))
+            }
+        }
+        val withAccount = site != null
         val ok = try {
             synchronized(VideoWork.lock) {
                 val q = VideoWork.load(c, id) ?: return@synchronized false
                 if (q.optString("kind") != "queue" || q.optBoolean("batch") || q.optString("state") != "done") return@synchronized false
                 val list = entries(q)
+                val why = q.optString("stoppedWhy")
                 val again = list.filter { x ->
                     val r = x.optString("result")
+                    val needsAccount = r == "failed" && x.optString("code") in NEEDS_ACCOUNT
                     if (entryId != null) x.optString("id") == entryId && (r == "failed" || r == "timeout")
-                    else r == "failed" || r == "timeout" || r == "listStopped"
+                    else if (r == "failed" || r == "timeout") withAccount || !needsAccount
+                    // Entries the list never reached run again unless the stop is one a retry can't fix.
+                    else r == "listStopped" && why != "other" && (withAccount || why != "account")
                 }
                 if (again.isEmpty()) return@synchronized false
                 for (x in again) {
@@ -292,18 +328,46 @@ object PlaylistQueue {
                 if (list.none { it.optString("result") == "listStopped" }) {
                     q.remove("listStoppedBy"); q.remove("listStoppedSite"); q.remove("stoppedWhy")
                 }
+                if (withAccount) q.put("signIn", VideoSites.SIGN_IN_AUTO)
                 q.put("state", "running")
                 VideoWork.save(c, q)
                 true
             }
         } catch (t: Throwable) {
-            return Json.failure("DISK_FULL", "Couldn't save the list of videos.")
+            if (withAccount) SignInGrants.revokeQueue(c, id)
+            return saveFailure(t, "videos")
         }
-        if (!ok) return Json.failure("INVALID_STATE", "These can't be run again.")
+        if (!ok) {
+            // Refused after the grant: it belongs to a queue that doesn't run, so it goes now.
+            if (withAccount) SignInGrants.revokeQueue(c, id)
+            return refused
+        }
         VideoNotices.cancel(c, id)
         BackgroundStart.start(c, MaglevTorrentService.ACTION_START)
         kick(c)
         return mapOf("ok" to true)
+    }
+
+    /**
+     * What a failed save of a queue file answers: a full disk (an `IOException`) is `DISK_FULL`; anything else is logged by
+     * its class name only and answered as a plain failure, so it is never mistaken for a full disk.
+     */
+    private fun saveFailure(t: Throwable, what: String): Map<String, Any?> {
+        if (t is IOException) return Json.failure("DISK_FULL", "Couldn't save the list of $what.")
+        Log.w(TAG, "queue save failed: ${t.javaClass.simpleName}")
+        return Json.failure("INTERNAL", "Couldn't update the list. Try again.")
+    }
+
+    /**
+     * The end of a queue's run: its grant goes and its notice is posted, but only while the queue is still ended. A Try again
+     * can start it between the write of its end and here, and must not lose its grant to the end it replaced. Under
+     * [retryLock], the lock every retry holds from its first read to its write.
+     */
+    private fun closeOut(c: Context, qid: String) = synchronized(retryLock) {
+        val q = synchronized(VideoWork.lock) { VideoWork.load(c, qid) }
+        if (q != null && q.optString("state") !in ENDED) return@synchronized
+        SignInGrants.revokeQueue(c, qid)
+        if (q != null) VideoNotices.queueEnded(c, q)
     }
 
     /** What Start all resumes for an added entry: its id, and whether it is a torrent (resumed as a torrent). Null when it was not added or has no id. */
@@ -322,8 +386,7 @@ object PlaylistQueue {
         }
         if (currentQueue == id) currentHolder?.let { VideoSites.cancel(it) }
         // After the VideoWork step: the queue's grant ends with it.
-        SignInGrants.revokeQueue(c, id)
-        VideoNotices.queueEnded(c, VideoWork.load(c, id) ?: return mapOf("ok" to true))
+        closeOut(c, id)
         EngineHost.pollNow()
         return mapOf("ok" to true)
     }
@@ -431,8 +494,7 @@ object PlaylistQueue {
             q.put("state", "full")
             VideoWork.save(c, q)
         }
-        SignInGrants.revokeQueue(c, qid)
-        VideoWork.load(c, qid)?.let { VideoNotices.queueEnded(c, it) }
+        closeOut(c, qid)
     }
 
     /**
@@ -459,8 +521,7 @@ object PlaylistQueue {
             true
         }
         if (!ended) return
-        SignInGrants.revokeQueue(c, qid)
-        VideoWork.load(c, qid)?.let { VideoNotices.queueEnded(c, it) }
+        closeOut(c, qid)
         EngineHost.pollNow()
     }
 
@@ -691,8 +752,7 @@ object PlaylistQueue {
                     }
                 }
                 // After the VideoWork step: the queue's grant ends with it.
-                SignInGrants.revokeQueue(c, qid)
-                VideoWork.load(c, qid)?.let { VideoNotices.queueEnded(c, it) }
+                closeOut(c, qid)
                 continue
             }
             // Probes and reads use data: with Wi-Fi only on and no Wi-Fi the batch waits, and is not busy while it does.
@@ -772,11 +832,15 @@ object PlaylistQueue {
 
     private fun folderOf(q: JSONObject): String? = q.optString("folder").ifEmpty { null }
 
-    /** What a playlist queue adds to every download's options: its folder, and the entry's number as a name prefix. */
+    /**
+     * What a playlist queue adds to every download's options: its folder, and the entry's number as a name prefix. An entry of
+     * a post's photos and videos (All) carries a kind and is named by a title that already ends with its place in the post,
+     * so it gets the folder only: a number in front would count it twice.
+     */
     private fun playlistExtra(q: JSONObject, e: JSONObject): Map<String, Any?> {
         val out = LinkedHashMap<String, Any?>()
         q.optString("subfolder").ifEmpty { null }?.let { out["subfolder"] = it }
-        e.optString("number").ifEmpty { null }?.let { out["namePrefix"] = "$it - " }
+        if (!e.has("kind")) e.optString("number").ifEmpty { null }?.let { out["namePrefix"] = "$it - " }
         return out
     }
 
@@ -929,6 +993,7 @@ object PlaylistQueue {
         opts.putAll(signIn)
         (probe["name"] as? String)?.takeIf { it.isNotBlank() }?.let { opts["name"] = it }
         folderOf(q)?.let { opts["folder"] = it }
+        opts.putAll(playlistExtra(q, e))
         val full = commit(c, qid, eid) { fresh -> EngineHost.addDownload(url, opts + holdOf(fresh)) }
         if (full == true) storageFull(c, qid)
     }
@@ -1211,7 +1276,7 @@ object PlaylistQueue {
             val fresh = VideoWork.load(c, qid) ?: return
             if (fresh.optString("state") != "running") return
             val folder = q.optString("folder").ifEmpty { null }
-            val res = EngineHost.addDownload(photo.url, VideoSiteInfo.photoAddOptions(photo, url, name, folder, fresh.optBoolean("noSite", false)) + holdOf(fresh))
+            val res = EngineHost.addDownload(photo.url, VideoSiteInfo.photoAddOptions(photo, url, name, folder, fresh.optBoolean("noSite", false)) + playlistExtra(q, e) + holdOf(fresh))
             val x = entries(fresh).first { it.optString("id") == eid }
             when {
                 res["ok"] == true -> { x.put("result", "added"); (res["id"] as? String)?.let { x.put("downloadId", it) } }
