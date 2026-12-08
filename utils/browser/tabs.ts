@@ -86,8 +86,6 @@ export function createTabsState(env: TabsEnv, priv = false): TabsState {
 /** The groups of a state (an older state built without groups has none). */
 export const groupsOf = (s: TabsState): TabGroup[] => s.groups ?? [];
 export const getGroup = (s: TabsState, id: string | null | undefined): TabGroup | undefined => (id ? groupsOf(s).find((g) => g.id === id) : undefined);
-/** A tab's group id, or null. */
-export const groupIdOfTab = (t: Tab | undefined): string | null => t?.group ?? null;
 const isPrivateTab = (t: Tab): boolean => t.private === true;
 /** The tabs of a group in group order. */
 export const groupTabs = (s: TabsState, groupId: string): Tab[] => s.tabs.filter((t) => t.group === groupId);
