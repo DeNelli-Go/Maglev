@@ -113,6 +113,11 @@ export interface BrowserPrefs {
   openLinksFromApps: boolean;
   /** Send Global Privacy Control, the legal "do not sell or share my data" signal, to every site. On by default. */
   globalPrivacyControl: boolean;
+  /**
+   * "Open links in this group": a new tab that a tab in a group opens (Open in new tab, Open in background tab, a page's
+   * own new window) joins that group. Off by default, as in Brave. UI only; read by app/browser.tsx.
+   */
+  openLinksInGroup: boolean;
 }
 
 /** Quality a stream starts on. 'ask' preselects nothing, so the user picks in the stream sheet. */
@@ -185,6 +190,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     httpsFirst: true,
     globalPrivacyControl: true,
     openLinksFromApps: true,
+    openLinksInGroup: false,
   };
 }
 
@@ -275,6 +281,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     httpsFirst: o.httpsFirst !== false,
     globalPrivacyControl: o.globalPrivacyControl !== false,
     openLinksFromApps: o.openLinksFromApps !== false,
+    openLinksInGroup: o.openLinksInGroup === true,
   };
 }
 
