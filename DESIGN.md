@@ -176,7 +176,7 @@ Motion tokens live in one place: `motion` in `constants/theme.ts`. `components/m
 
 The `loop` tokens are repeating animations, so they sit outside the ceiling. Holds and timeouts (`motion.finishHold`, the settings-search highlight, undo windows, debounces) are not motion and are not tokens. A one-off that must break a rule (a celebration longer than 250 ms, a linear clock) says why with `// design-exception:` on the line.
 
-Rules: ease-out only (`easeOut`, a cubic), nothing longer than `motion.duration.max` (bar and dot loops aside), no springs or bounce, and loops only through `motion.loop`. Pressed scale is `motion.pressScale` (0.97). Bare pixel icons sink by `PRESS_SINK` (2 whole pixels) instead of scaling, because scaled pixels blur. Use `animateTo(value, to, ms, reduce)` from `components/motion/tokens.ts` so reduce motion is handled for you.
+Rules: ease-out only (`easeOut`, a cubic), nothing longer than `motion.duration.max` (bar and dot loops aside), no springs or bounce, and loops only through `motion.loop`. The one approved exception is the message bar above Transfers (`components/transfers/MessageBar.tsx`, `components/brand/BarTrain.tsx`): it opens, folds and springs back on one spring, and a batch that went in plays the small train with a bounce; every such line says `// design-exception:`, and with reduce motion on none of it runs. The rules are in [handbook/designs/message-bar.md](handbook/designs/message-bar.md). Pressed scale is `motion.pressScale` (0.97). Bare pixel icons sink by `PRESS_SINK` (2 whole pixels) instead of scaling, because scaled pixels blur. Use `animateTo(value, to, ms, reduce)` from `components/motion/tokens.ts` so reduce motion is handled for you.
 
 With the system's reduce-motion setting on, nothing animates: values jump to their target. Read it with `useReduceMotion()` from `components/motion/useReduceMotion.ts`, or use `useMotion()` in `components/ui/useMotion.ts`, which builds the easings for you. Gate any animation of your own on it, and never use Reanimated's `useReducedMotion`, which does not update while the app runs. Never write a bare number as an animation `duration`; `scripts/test-design-system.js` rejects it in `app/` and `components/`, and rejects a file that animates without reading reduce motion.
 
@@ -265,6 +265,7 @@ Do: put the reason a transfer is not moving in the phrase ("Waiting for Wi-Fi").
 | A short message above the app that goes away | `Dialog` | A one-off explanation with a single button |
 | A status that stays on the page until it changes | `Banner` | "Not enough space" with a way out |
 | Confirmation of something that just happened | Notice (toast) | "Link copied." |
+| Something that holds on Transfers and is not one download (storage, a rule, Boost, links being added, a copied link) | An item in the message bar | "Low space" with Free up space |
 
 Notices are raised through the engine context (`showNotice`) and drawn by the one `NoticeHost`, so every screen and sheet shares one place and one look. Their text lives in `constants/copy.ts` under `notices`. A notice with an action (Undo, Retry, Open settings) stays until it times out; a plain one has a dismiss button. Do not build a second toast.
 

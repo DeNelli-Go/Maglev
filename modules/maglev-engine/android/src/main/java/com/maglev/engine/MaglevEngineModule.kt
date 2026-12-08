@@ -675,8 +675,8 @@ class MaglevEngineModule : Module() {
 
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
-            val err = if (c == null) "Module is not attached" else if (channel == "problems" || channel == "needs_you") {
-                // Problems folded into Needs you; the old name still opens the channel that now holds those notices.
+            val err = if (c == null) "Module is not attached" else if (channel == "problems") {
+                // "problems" names what the screen asks about; those notices now live on Needs you.
                 Notifications.openChannelSettings(c, Notifications.CH_NEEDS_YOU)
             } else {
                 Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
