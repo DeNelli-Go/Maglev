@@ -244,6 +244,8 @@ const header = (base, home, { compare = true, current = '' } = {}) => {
     ['FAQ', `${home}#faq`],
     ['Sponsor', SPONSOR, current === 'sponsor'],
   ];
+  // The ⋮ menu is the whole navigation on a phone, where the footer is a long scroll away, so it also carries Privacy.
+  const menuLinks = [...links, ...(C.privacy ? [['Privacy', `${BASE_PATH}/privacy`, current === 'privacy']] : [])];
   const a = ([label, href, cur]) => `<a href="${href}"${cur ? ' aria-current="page"' : ''}>${label}</a>`;
   return `<a class="skip" href="#main">Skip to content</a>
 <a class="maker-link strip dither" href="${MAKER.url}" rel="author"><span class="wrap strip-in"><span class="plate">${icon('external')}<span>More by Harsh</span><span class="strip-url">harshdayal.dev</span></span></span></a>
@@ -256,7 +258,7 @@ const header = (base, home, { compare = true, current = '' } = {}) => {
     <details class="menu">
       <summary aria-label="Menu">${icon('more')}<span>Menu</span></summary>
       <nav aria-label="Main">
-        ${links.map(a).join('\n        ')}
+        ${menuLinks.map(a).join('\n        ')}
       </nav>
     </details>
     <a class="gh" href="${REPO}" rel="noopener" aria-label="GitHub">${icon('github')}<span>GitHub</span></a>
@@ -919,7 +921,7 @@ ${ogTags({ title: `${p.title} | Maglev`, desc: p.description, url })}
 ${ldBlock(ld)}
 </head>
 <body>
-${header(A, HOME, { compare: !!cmp })}
+${header(A, HOME, { compare: !!cmp, current: 'privacy' })}
 <script src="${A}assets/site.js" defer></script>
 <script src="${A}assets/download.js" defer></script>
 <main id="main">
