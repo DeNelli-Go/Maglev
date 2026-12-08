@@ -158,6 +158,13 @@ async function main() {
   s = model.torrentStatus(torrent({ state: 'PAUSED', pausedBy: 'user', downloadSpeedBytes: 0, includedBytes: 600 * MB, totalSizeBytes: 2 * GB, downloadedBytes: 300 * MB }), '—');
   check('skipped files: the amount and the percent use the included bytes', s.pct === '50%' && s.value === '300 MB of 600 MB', JSON.stringify(s));
 
+  // Every file skipped (all removed): a plain muted line, no percent or size, and the button opens the page.
+  const none = { state: 'PAUSED', pausedBy: null, allSkipped: true, downloadSpeedBytes: 0, includedBytes: 0, totalSizeBytes: 0, downloadedBytes: 0, progressPercent: 0, etaSeconds: -1 };
+  s = model.torrentStatus(torrent(none), '—');
+  check('all files skipped reads as a muted line with no percent', s.text === 'All files skipped' && s.tone === 'muted' && !s.pct, JSON.stringify(s));
+  check('all files skipped: no NaN or Infinity percent', model.torrentProgressPercent(torrent(none)) === 0);
+  check('all files skipped: the button is Choose files, never Resume', model.torrentCardAction(torrent(none)).kind === 'choose');
+
   // Narrow card: the amount shortens when the phrase would get under MIN_PHRASE_DP (80 dp).
   const lay = (o) => ({ windowWidth: 411, fontScale: 1, hasRail: true, hasPlay: false, hasAction: true, ...o });
   check('line width: window minus margins, border, padding, rail and button', hold.statusLineWidth(lay({})) === 411 - 32 - 2 - 16 - 36 - 52);

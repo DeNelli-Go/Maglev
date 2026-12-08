@@ -96,6 +96,8 @@ export interface TorrentTelemetry {
   health?: HealthTag | null;
   /** Sum of the included, non-padding file lengths. */
   includedBytes?: number;
+  /** True when every file of the torrent is skipped (for example all were removed): it is paused with nothing to download. */
+  allSkipped?: boolean;
   /** Name of the largest included file, null until the metadata is known. Picks the card's file icon. */
   mainFile?: string | null;
   /** Downloaded bytes of every file, skipped ones too. Absent from an older engine. */
@@ -507,6 +509,8 @@ export interface Snapshot {
   keptAside?: string[];
   /** `pendingNeed = sum(max(0, includedBytes - progressBytes))` over unfinished torrents. */
   includedBytes: number;
+  /** True when every file is skipped (all removed or unticked). Absent from an older engine. */
+  allSkipped?: boolean;
   /** Name of the largest included file, null until the metadata is known. Absent from an older engine. */
   mainFile?: string | null;
   /** What deleting the files frees: downloaded bytes of every file, skipped ones too. */

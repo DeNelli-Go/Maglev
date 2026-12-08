@@ -511,8 +511,7 @@ impl MaglevEngine {
             })
             .map_err(|_| EngineError::not_found())?;
         // Nothing is changed until the whole request has been checked.
-        let current = h.only_files();
-        let remove = plan_removal(&indices, &valid, current.as_deref())?;
+        let remove = plan_removal(&indices, &valid)?;
         // What the files take on disk now. A skipped file can hold preallocated bytes that no verified
         // piece accounts for, and "Freed" should count them.
         let folder = h.output_folder().to_path_buf();
@@ -560,7 +559,9 @@ impl MaglevEngine {
                 })?;
             }
             let removed = self.session.remove_files_data(&h, &remove).await;
-            if was_live {
+            // A torrent left with nothing selected has nothing to download: it stays paused, and the planner
+            // leaves it alone until a file is ticked again.
+            if was_live && !nothing_selected(&h) {
                 if let Err(e) = self.session.unpause(&h).await {
                     warn!("remove_files could not restart the torrent: {e:#}");
                     // Leave it for the planner to start again instead of stuck paused.
@@ -578,8 +579,8 @@ impl MaglevEngine {
                 if raw.contains("must be paused") {
                     return busy();
                 }
-                if raw.contains("invalid value") || raw.contains("no file to download") {
-                    return EngineError::new(ErrorCode::InvalidSource, "Keep at least one file in the torrent");
+                if raw.contains("invalid value") {
+                    return EngineError::new(ErrorCode::InvalidSource, "One of those files isn't in the torrent");
                 }
                 let (code, message) = classify_runtime_error(&raw);
                 if code == ErrorCode::Internal {
