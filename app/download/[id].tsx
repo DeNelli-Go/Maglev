@@ -386,6 +386,8 @@ export default function DownloadScreen() {
   const canChange = !problem && !privateLink && canUpdateLink(d);
   const showSlow = slow && d.state === 'downloading' && canChange;
   const fromPage = canOpenPageForLink(d);
+  // A download that failed before its first byte has no file or folder contents to open.
+  const noFile = (d.state === 'error' || d.state === 'needs_link') && d.downloaded <= 0;
   const host = sourceHost(d.urlDisplay);
 
   const removeNow = (deleteFiles: boolean) => {
@@ -532,7 +534,7 @@ export default function DownloadScreen() {
               <Button label="Open folder" icon="folder" variant="secondary" fullWidth onPress={() => actions.openFolder(d.id)} />
             </View>
           </View>
-        ) : (
+        ) : noFile ? null : (
           <Button label="Open folder" icon="folder" variant="secondary" fullWidth onPress={() => actions.openFolder(d.id)} />
         )}
       </View>
@@ -635,7 +637,7 @@ export default function DownloadScreen() {
         onClose={() => setMoreOpen(false)}
         title={d.name}
         follow={canFollow ? { on: followed, onChange: setFollowed } : undefined}
-        onOpenFolder={d.folder ? () => { setMoreOpen(false); actions.openFolder(d.id); } : undefined}
+        onOpenFolder={d.folder && !noFile ? () => { setMoreOpen(false); actions.openFolder(d.id); } : undefined}
         onShare={fileThere ? () => { setMoreOpen(false); actions.share(d.id); } : undefined}
         onCopyLink={() => {
           setMoreOpen(false);

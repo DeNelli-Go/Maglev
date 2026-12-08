@@ -490,11 +490,13 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
         // The finished file is kept but can't be trusted, so it is never offered to open.
         case 'changedWhileDownloading':
           return [A.downloadAgain];
+        // A missing file (404, 410) can come back, so it keeps Retry; Remove lives in the menu.
+        case 'httpGone':
+          return [A.retry];
         // These will not change on a second try, so no Retry.
         case 'notAFile':
         case 'checksum':
         case 'localBlocked':
-        case 'httpGone':
           return [A.remove];
         case 'authRequired':
         case 'linkRefused':
