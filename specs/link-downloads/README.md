@@ -49,6 +49,7 @@ stateDiagram-v2
   Checking --> Running: start over, probes the new link
   Checking --> Held: start over while a rule holds it
   NeedsLink --> Checking: you paste a link
+  NeedsLink --> Checking: the app reads a video-site page again (an expired or refused link)
   Checking --> Changed: another file, it needed a link
   Changed --> Running: Start over
   Running --> ChangedAtEnd: no ETag or date, and the finished bytes differ from the link
@@ -69,6 +70,7 @@ stateDiagram-v2
 | `WriteNeedsProbe` | A transfer never writes a started-over file it hasn't probed, even when a rule held it in between. |
 | `StartOverTookEffect` | Start over never answers OK without having moved the download on. |
 | `NothingPendingWhenClosed` | When Android closes Maglev, no check, choice, browser hand-off or "run it again after" is left waiting. |
+| `ExpiredReadLinkIsRead` | A link from a video-site read that a restart lost waits as an expired link (`LINK_EXPIRED`), never a sign-in (`AUTH_REQUIRED`), and an expired link of a read is always read again: the read can start whenever no other link is being checked or asked about. |
 | `NeedsLinkUnchanged` | `needs_link` behaves as before: the same file queues with its bytes; another file is `FILE_CHANGED` with its bytes kept until Restart. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
@@ -76,7 +78,8 @@ stateDiagram-v2
 
 | Design | What it did | Result |
 |---|---|---|
-| `LinkRefresh.cfg` | The design above. | All rules hold in all 213,608 reachable states. |
+| `LinkRefresh.cfg` | The design above. | All rules hold in all 774,676 reachable states. |
+| `ReadLostAsSignIn.cfg` | A video-site link lost to a restart waits as a sign-in, like a browser link (the first version of TikTok downloads). | `ExpiredReadLinkIsRead` breaks in 5 steps: the link expires, the app reads the page again, the read's link (with its cookies) is taken, Android closes Maglev, and on opening it waits for a sign-in that the app never refreshes. |
 | `BareNoRecheck.cfg` | A link with no ETag or date keeps its bytes after the overlap, then resumes with a plain Range and never looks at the file again. | `PartMatchesLink` breaks in 5 steps: some bytes, pause, a link to the same file with no ETag or date whose slices equal the bytes, resume, and the file on that link has changed: the new bytes are written after the old. |
 | `NoPauseFirst.cfg` | Update link on a running download without pausing it. | `OneWriter` breaks in 4 steps: you give another file's link, the choice opens, you tap Start over, and a new transfer starts while the old one still writes. |
 | `NoRecheck.cfg` | The engine applies a checked link without looking at the state again. | `OneWriter` breaks in 6 steps: you pause, give another file's link, tap Start over, resume while it is checked, and the restart starts a second transfer. |
@@ -106,11 +109,12 @@ stateDiagram-v2
 | `StartOverMovesOn` | Only the rejected `TwoLocks` design. |
 | `YouKeepOld`, `YouStartOver` | `components/transfers/RelinkChoice.tsx`; Start over is `refreshDownloadUrl` with `restart: true` and the link the choice shows |
 | `YouRestart` | `driver.rs` `retry` after `FILE_CHANGED`, unchanged |
-| `AndroidKillsMaglev`, `YouOpenMaglev` | Android does these. On restart a record whose link needed a cookie gets `SecretsLost` and waits for a new link. |
+| `AndroidKillsMaglev`, `YouOpenMaglev` | Android does these. On restart a record whose link needed a cookie gets `SecretsLost` and waits for a new link (`http_dl/driver/manager.rs`, restore); `needs_link_info` in `driver.rs` names the reason, `LINK_EXPIRED` for a record with `from_read`. A joined pair waits the same way unless all its parts are in and only the join is left. |
+| `AppReadsPage` | `components/transfers/useVideoSiteRefresh.ts` (`refreshVideoSiteDownload`, started by `shouldRefresh` in `utils/videoSiteRefresh.ts` for `LINK_EXPIRED` and `LINK_REFUSED` only); the new link goes to `refreshDownloadUrl` marked `fromRead`, so Kotlin adds the read's cookies (`ReadCookies`) |
 
 ## What the model leaves out
 
-- Video streams (HLS and DASH). They take a new link only when they need one, as before. Update link is offered on plain files only.
+- Video streams (HLS and DASH). They take a new link only when they need one, as before. Update link is offered on plain files only. A stream's new link from another page than its own is refused with `FILE_CHANGED` while it holds segments (a segment count can't tell two clips apart), and the page stays as it was (`stream_run.rs` `refresh_stream_url`, tested in Rust).
 - `needs_link` with a record that never knew its size or ETag keeps the old comparison, which accepts any link. It was asked to stay as it was; `PartMatchesLink` names it as the one exception, and the stricter comparison is the fix if it should change.
 - The size and ETag comparison itself (`link_matches`, `paused_link_fit`, Rust unit tests) and how the slices are chosen (`overlap_slices`, `complete_ranges`). The model only needs "the probe vouched for the file" or "it did not".
 - A local-network host the user allowed: the same host, or one of its pinned addresses, keeps the permission across a new link (`driver.rs`, tested in Rust).
