@@ -669,7 +669,23 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         ingestDebrid(res.debridJobs);
       }
     });
-    const offStorage = maglevEngine.onStorageStatus((s) => setStorageStatus(s));
+    // A finished file that can't be moved into the chosen folder shows on its row; this says what to do about it, once
+    // per failure, not on every status event while the failure stands.
+    let copyErrorShown = false;
+    const offStorage = maglevEngine.onStorageStatus((s) => {
+      setStorageStatus(s);
+      if (!s.copyError) { copyErrorShown = false; return; }
+      if (copyErrorShown) return;
+      copyErrorShown = true;
+      showNotice(
+        {
+          message: notices.engine.copyFailed,
+          actionLabel: quickShareCopy.video.openStorage,
+          onAction: () => router.push('/settings/storage'),
+        },
+        12_000,
+      );
+    });
 
     const start = async () => {
       const status = await maglevEngine.start(settingsStore.getSettings());

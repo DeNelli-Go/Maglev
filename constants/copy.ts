@@ -87,6 +87,8 @@ export const notices = {
     removedMany: (count: string | number) => `Removed ${toName(count)} transfers.`,
     removeFailed: (name: string | number) => `Couldn't remove ${toName(name)}. Try again.`,
     removeFailedMany: (count: string | number) => `Couldn't remove ${toName(count)} transfers. Try again.`,
+    /** A finished file couldn't be moved into the chosen folder (deleted, say). It stays in app storage. */
+    copyFailed: "Can't save to your download folder. Pick it again in storage settings.",
     pauseFailed: (label: string | number) => `Couldn't pause ${toName(label)}. Try again.`,
     resumeFailed: (label: string | number) => `Couldn't resume ${toName(label)}. Try again.`,
     pauseAllFailed: "Couldn't pause all. Try again.",
