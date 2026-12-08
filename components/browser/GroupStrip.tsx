@@ -100,7 +100,7 @@ const makeStyles = (c: ThemeColors) =>
     groupName: { ...type.bodyStrong, fontSize: type.size.sm, color: c.text, flexShrink: 1 },
     scroll: { flex: 1 },
     chips: { alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.xs },
-    chipTarget: { minHeight: touch.min, justifyContent: 'center' },
+    chipTarget: { minWidth: touch.min, minHeight: touch.min, alignItems: 'center', justifyContent: 'center' },
     chip: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: c.border },
     chipActive: { borderColor: c.accent },
     chipText: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
