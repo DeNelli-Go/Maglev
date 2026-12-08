@@ -537,6 +537,7 @@ async function main() {
     ["always ask", "video-sites-quality"],
     ["preferred quality", "video-sites-quality"],
     ["vibrate", "appearance-vibration"],
+    ["vibration", "appearance-vibration"],
     ["notification vibration", "notifications-finished"],
     ["auto retry", "downloads-retry"],
     ["folder", "storage-folder"],

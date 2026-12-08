@@ -177,17 +177,16 @@ export default function InterfaceSettings() {
         />
         <ListRow
           title="Vibration"
-          subtitle="Short buzzes on some taps, when you start a download and when one finishes on screen."
+          subtitle="Short buzzes when you tap, start a download or finish one. Notification vibration is set in Android."
           accessory={
             <Toggle
               value={a.vibration}
+              silent
               onValueChange={(vibration) => {
                 set({ vibration });
-                // The switch buzzes before the flag changes, so turning it on would be silent. Confirm it here.
-                if (vibration) {
-                  setHapticsEnabled(true);
-                  haptic('select');
-                }
+                // The switch is silent itself so the flag is set first: turning it off never buzzes, turning it on confirms.
+                setHapticsEnabled(vibration);
+                if (vibration) haptic('select');
               }}
               accessibilityLabel="Vibration"
             />

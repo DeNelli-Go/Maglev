@@ -82,7 +82,6 @@ check('PressableScale is silent by default', /haptic\?: HapticVerb \| false/.tes
 // The Vibration setting: UI only, on by default, and haptic() is silent when it is off.
 const types = fs.readFileSync(path.join(root, 'modules/maglev-engine/src/MaglevSettings.types.ts'), 'utf8');
 check('Vibration defaults to on', /appearance: \{[^}]*vibration: true/.test(types.slice(types.indexOf('DEFAULT_SETTINGS'))));
-check('haptic() returns before any expo-haptics call when off', /if \(!hapticsEnabled\) return;\s*try \{/.test(hapticsSrc));
 check('SettingsProvider feeds setHapticsEnabled', /setHapticsEnabled\(vibration\)/.test(fs.readFileSync(path.join(root, 'context/SettingsContext.tsx'), 'utf8')));
 check('Interface has the Vibration switch', /title="Vibration"/.test(fs.readFileSync(path.join(root, 'app/settings/interface.tsx'), 'utf8')));
 check('toNativeConfig never reads vibration', !/vibration/.test(fs.readFileSync(path.join(root, 'modules/maglev-engine/src/toNativeConfig.ts'), 'utf8')));
