@@ -957,14 +957,31 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showNotice, dropFromLive, beginTap, endTap]
   );
 
-  const flushRemoval = useCallback(() => {
+  const flushRemoval = useCallback((): Promise<void> => {
     const p = pendingRemoval.current;
-    if (!p) return;
+    if (!p) return Promise.resolve();
     clearTimeout(p.timer);
     pendingRemoval.current = null;
     setNotice((n) => (n && n.id === p.noticeId ? null : n));
-    void runRemoval(p.ids, p.names, p.downloadIds);
+    return runRemoval(p.ids, p.names, p.downloadIds);
   }, [runRemoval]);
+
+  /**
+   * A removed row is hidden at once but the engine deletes it only when the Undo window ends, so adding the same link
+   * or torrent in that window answers DUPLICATE for something the person no longer sees. When the duplicate is the
+   * row waiting to go (or the engine did not say which one), the removal finishes now and the add runs once more.
+   */
+  const addAfterPendingRemoval = useCallback(
+    async <T extends { ok: boolean; code?: string; id?: string }>(add: () => Promise<T>): Promise<T> => {
+      const res = await add();
+      const p = pendingRemoval.current;
+      if (res.ok || res.code !== 'DUPLICATE' || !p) return res;
+      if (res.id && !p.ids.includes(res.id) && !p.downloadIds.includes(res.id)) return res;
+      await flushRemoval();
+      return add();
+    },
+    [flushRemoval]
+  );
 
   const undoRemove = useCallback(() => {
     const p = pendingRemoval.current;
@@ -1024,8 +1041,8 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   defaultStoragePathRef.current = defaultStoragePath;
 
   const addTorrent = useCallback(
-    (source: string, options: AddTorrentOptions = {}) => maglevEngine.addTorrent(source, options),
-    []
+    (source: string, options: AddTorrentOptions = {}) => addAfterPendingRemoval(() => maglevEngine.addTorrent(source, options)),
+    [addAfterPendingRemoval]
   );
 
   const resolveMetadata = useCallback(
@@ -1035,12 +1052,14 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const startTorrent = useCallback(
     async (magnetUri: string, savePath?: string, sequential: boolean = false, selectedFileIndices?: number[]) => {
-      const res = await maglevEngine.addTorrent(magnetUri, {
-        // The engine owns the default folder (storage policy); only pass an explicit override.
-        outputFolder: savePath && savePath !== defaultStoragePathRef.current ? savePath : null,
-        sequential,
-        onlyFiles: selectedFileIndices && selectedFileIndices.length > 0 ? selectedFileIndices : null,
-      });
+      const res = await addAfterPendingRemoval(() =>
+        maglevEngine.addTorrent(magnetUri, {
+          // The engine owns the default folder (storage policy); only pass an explicit override.
+          outputFolder: savePath && savePath !== defaultStoragePathRef.current ? savePath : null,
+          sequential,
+          onlyFiles: selectedFileIndices && selectedFileIndices.length > 0 ? selectedFileIndices : null,
+        })
+      );
       if (res.ok === false) throw engineError(res.code, res.debugMessage, res.id, (res as { engineStopped?: boolean }).engineStopped);
       return res.id;
     },
@@ -1162,7 +1181,10 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       maglevEngine.resolveFreshStreamLink(frameUrl, foundUrl, userAgent, options, 12_000),
     [],
   );
-  const startDownload = useCallback((url: string, options: DownloadOptions = {}) => maglevEngine.addDownload(url, options), []);
+  const startDownload = useCallback(
+    (url: string, options: DownloadOptions = {}) => addAfterPendingRemoval(() => maglevEngine.addDownload(url, options)),
+    [addAfterPendingRemoval]
+  );
   const downloadCall = useCallback(
     async (label: string, call: () => Promise<EngineResult>) => {
       const res = await call();
