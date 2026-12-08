@@ -1,0 +1,11 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+app/browser.tsx
+components/browser/AddressSwipe.tsx
+components/browser/LinkMenu.tsx
+components/browser/TabSwitcher.tsx
+utils/browser/tabSwipe.ts
+utils/browser/tabStore.ts
+utils/browser/tabs.ts
+utils/history/store.ts
+utils/prefs/browser.ts
