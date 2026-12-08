@@ -30,7 +30,8 @@ export function etaSecs(remainingBytes: number, smoothedBps: number): number {
 }
 
 const UNKNOWN = '—';
-const UNDER_MINUTE = 'under a minute';
+// Short on purpose: a row's left side shares one line with the percent, size and speed, and "under a minute left" got cut off.
+const UNDER_MINUTE = '<1 min';
 const OVER_DAY = 'over a day';
 const DAY = 86_400;
 

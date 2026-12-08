@@ -11,7 +11,7 @@ import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY, empty, linkBatchCopy as C, mobileDataCountLine, notices } from '../constants/copy';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
 import { Banner, Button, Chip, EmptyBlock, MorphButton, PressableScale, Screen, Sheet, useMorphSettle } from '../components/ui';
-import { ChipGroup } from '../components/settings/SettingsParts';
+import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { PLAYLIST_QUALITIES, defaultPlaylistQuality, type PlaylistQuality } from '../utils/videoPlaylist';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
@@ -229,8 +229,8 @@ export default function AddLinksScreen() {
   // Quality only matters when a ticked row is read by a video tool; the default follows Settings, as Choose videos does.
   const hasVideo = pickedRows.some((r) => r.link.kind === 'video' || r.link.kind === 'stream');
   const chosen: PlaylistQuality = quality ?? defaultPlaylistQuality(prefs.streamQuality, prefs.videoType);
-  const rootDisplay = settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath;
-  const folderLabel = folder?.label ?? rootDisplay ?? '';
+  const rootDisplay = settings.downloadFolder?.displayName ?? friendlyPath(storageStatus?.path || defaultStoragePath);
+  const folderLabel = folder ? friendlyPath(folder.label) : rootDisplay;
   const optionsLine = C.options.row(folderLabel, hasVideo ? `Videos ${PLAYLIST_COPY.qualities[chosen]}` : null, paused);
   const mobileNote = mobileDataCountLine(onMeteredNetwork, settings.network.wifiOnly, n);
 

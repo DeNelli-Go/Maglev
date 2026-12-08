@@ -1594,7 +1594,7 @@ export const networkCopy = {
     limitRange: 'Pick between 50 MB and 1 TB.',
     limitAmountLabel: 'Mobile data limit amount',
     limitUnitLabel: (unit: string) => `Unit: ${unit}. Tap to change.`,
-    periodLabel: 'Count it',
+    periodLabel: 'Count data used',
     perDay: 'Per day',
     perMonth: 'Per month',
     monthStartTitle: 'Month starts on',
