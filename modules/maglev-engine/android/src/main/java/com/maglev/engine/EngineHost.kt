@@ -1098,7 +1098,8 @@ object EngineHost {
                 "QUEUED" -> { queued++; done += Json.long(t["progress_bytes"]); total += Json.long(t["total_bytes"]) }
                 "CHECKING" -> { checking++; done += Json.long(t["progress_bytes"]); total += Json.long(t["total_bytes"]) }
                 "INITIALIZING" -> init++
-                "PAUSED" -> when (t["paused_by"]) {
+                // Every file skipped: nothing is wanted, so it is neither "paused" work nor a reason to keep the service up.
+                "PAUSED" -> if (t["all_skipped"] == true) Unit else when (t["paused_by"]) {
                     null, "user" -> paused++
                     "wifi_only" -> { byRules++; wifiPaused = true }
                     "battery" -> { byRules++; batteryPaused = true }
@@ -1178,6 +1179,8 @@ object EngineHost {
                 }
                 // The user removed files from a finished torrent. Either it stays finished (the mark is dropped
                 // after a short while) or it un-finishes and finishes again, which is not a new download.
+                // Every file removed: nothing is left to finish again, so the mark must not silence a later real download.
+                if (t["all_skipped"] == true) quietCompletion.remove(id)
                 val quietSince = quietCompletion[id]
                 if (quietSince != null && prev == true && finished &&
                     SystemClock.elapsedRealtime() - quietSince > QUIET_COMPLETION_MS

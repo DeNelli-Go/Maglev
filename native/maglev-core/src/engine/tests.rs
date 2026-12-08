@@ -1283,3 +1283,45 @@ fn continue_without_access_changes_nothing() {
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// Removing every file of a torrent keeps it with nothing selected. Empty must stay empty across a restart
+// (a missing selection would mean "every file" and the torrent would download it all again), and the torrent
+// must stay stopped: not downloading, not finished, no seeding.
+#[test]
+fn a_torrent_with_every_file_removed_stays_empty_and_stopped_after_a_restart() {
+    let files: Vec<(&str, Vec<u8>)> = vec![
+        ("a.bin", vec![1u8; 16_384]),
+        ("b.bin", vec![2u8; 16_384]),
+        ("c.bin", vec![3u8; 16_384]),
+    ];
+    let (engine, base, id, dir) = add_over_existing("remove-all-restart", &files);
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    let h = engine.find(hash).expect("added");
+    engine.run(Duration::from_secs(20), h.wait_until_initialized()).unwrap().unwrap();
+    engine.remove_files(&id, "[0,1,2]").unwrap();
+    assert_eq!(h.only_files(), Some(vec![]));
+    assert!(!dir.join("a.bin").exists() && !dir.join("b.bin").exists() && !dir.join("c.bin").exists());
+    let _ = engine.run(OP_TIMEOUT, engine.tick());
+    let stats = h.stats();
+    assert!(!is_running(rq_state(&stats)), "nothing selected, nothing to run");
+    assert!(!real_finished(&h, &stats), "nothing selected is not a finished download");
+    let _ = engine.shutdown();
+    drop(h);
+    drop(engine);
+
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let sess = base.join("session");
+    let dl = base.join("dl");
+    let engine = MaglevEngine::new(cfg, sess.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+    let h = wait_added(&engine, hash).expect("restored after the restart");
+    engine.run(Duration::from_secs(20), h.wait_until_initialized()).unwrap().unwrap();
+    assert_eq!(h.only_files(), Some(vec![]), "an empty selection must not come back as every file");
+    let _ = engine.run(OP_TIMEOUT, engine.tick());
+    let stats = h.stats();
+    assert_eq!(stats.total_bytes, 0, "no piece is selected");
+    assert!(!is_running(rq_state(&stats)), "the torrent must not start downloading");
+    assert!(!real_finished(&h, &stats));
+    assert!(!dir.join("a.bin").exists(), "nothing was downloaded again");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -63,6 +63,7 @@ export function snapshotToTelemetry(s: Snapshot): TorrentTelemetry {
     moveProgress: s.state === 'MOVING' ? (s.moveProgress ?? 0) : null,
     health: s.health ?? null,
     includedBytes: s.includedBytes ?? 0,
+    allSkipped: s.allSkipped === true,
     mainFile: s.mainFile ?? null,
     readyFiles: s.readyFiles ?? null,
     takingOver: s.takingOver ?? false,
