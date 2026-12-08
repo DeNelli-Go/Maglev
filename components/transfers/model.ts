@@ -186,7 +186,7 @@ type StatusRow = Pick<
   TorrentTelemetry,
   | 'state' | 'pausedBy' | 'error' | 'downloadSpeedBytes' | 'uploadSpeedBytes' | 'downloadedBytes' | 'totalSizeBytes'
   | 'includedBytes' | 'progressPercent' | 'etaSeconds' | 'moveProgress' | 'resolvingSecs' | 'peersTotal'
-> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback' | 'copyFailed' | 'peersConnected' | 'readyFiles'>> & { lastKnown?: boolean };
+> & Partial<Pick<TorrentTelemetry, 'activeSecs' | 'finishedAt' | 'finished' | 'health' | 'sortFallback' | 'copyFailed' | 'peersConnected' | 'readyFiles' | 'allSkipped'>> & { lastKnown?: boolean };
 
 /** What the torrent is working toward: the files the user kept, or everything when none were deselected. */
 function targetBytes(t: Pick<TorrentTelemetry, 'includedBytes' | 'totalSizeBytes'>): number {
@@ -267,6 +267,7 @@ function line(lead: string, tone: StatusTone, pct: number | null, value?: string
   return { text: extra ? `${head}. ${extra}` : head, lead, pct: pct == null ? undefined : `${pct}%`, value, amount, slot, tone };
 }
 
+export const ALL_SKIPPED_TEXT = 'All files skipped';
 const CONNECTING_TEXT = 'Connecting to peers';
 const WAITING_TEXT = 'Waiting for peers';
 
@@ -344,6 +345,8 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
     case 'SEEDING':
       return line('Done · Seeding', 'accent', null, `↑ ${t.lastKnown ? '—' : formatSpeed(t.uploadSpeedBytes)}`, 'upload');
     case 'PAUSED':
+      // Every file skipped (for example all were removed): nothing is wanted, so no percent, size or Resume.
+      if (t.allSkipped) return line(ALL_SKIPPED_TEXT, 'muted', null);
       if (t.pausedBy === 'seed_metered') return line(`Done · ${pausedReason(t.pausedBy, ctx)}`, 'accent', null, total, 'size');
       if (t.pausedBy === 'seed_limit') return line(doneLead(t.activeSecs, t.finishedAt), 'accent', null, total, 'size');
       // A finished torrent never reads 99%. "Done · {reason}", no percent, the size on the right.
@@ -422,7 +425,7 @@ const GOVERNANCE_HOLDS: ReadonlySet<string> = new Set(['wifi_only', 'vpn_require
 
 export type TorrentCardActionKind = 'pause' | 'resume' | 'keepTrying' | 'open' | 'resumeAnyway' | 'freeSpace' | 'setting' | 'choose' | 'cancelCheck';
 export interface TorrentCardAction {
-  icon: 'pause' | 'play' | 'retry' | 'external' | 'speed-limit' | 'trash' | 'settings' | 'folder' | 'close';
+  icon: 'pause' | 'play' | 'retry' | 'external' | 'speed-limit' | 'trash' | 'settings' | 'folder' | 'close' | 'checkbox-empty';
   label: string;
   kind: TorrentCardActionKind;
   /** The settings screen a `setting` action opens. */
@@ -442,7 +445,7 @@ export function needsChoice(t: { pausedBy?: string | null; health?: string | nul
 }
 
 /** The card's one button, or null when nothing can be done from the list. */
-export function torrentCardAction(t: Pick<TorrentTelemetry, 'state' | 'pausedBy'> & Partial<Pick<TorrentTelemetry, 'health' | 'takingOver'>>, ctx: BlockContext = {}): TorrentCardAction | null {
+export function torrentCardAction(t: Pick<TorrentTelemetry, 'state' | 'pausedBy'> & Partial<Pick<TorrentTelemetry, 'health' | 'takingOver' | 'allSkipped'>>, ctx: BlockContext = {}): TorrentCardAction | null {
   switch (t.state) {
     // Another app's files being taken over: Cancel drops the copy in flight and leaves their files as they were.
     case 'CHECKING':
@@ -452,6 +455,8 @@ export function torrentCardAction(t: Pick<TorrentTelemetry, 'state' | 'pausedBy'
       return { icon: 'pause', label: 'Pause', kind: 'pause' };
     case 'PAUSED': {
       const by = t.pausedBy;
+      // Nothing to resume: the page is where a file is ticked again.
+      if (t.allSkipped) return { icon: 'checkbox-empty', label: 'Choose files', kind: 'choose' };
       // Deleted files, or files from an earlier install: the button opens the torrent's page, where the choice is.
       // Files that were there and match nothing: the choice is Skip them or Replace, not a folder.
       if (t.health === 'files_mismatch' || by === 'files_mismatch') return { icon: 'folder', label: 'Choose', kind: 'choose' };

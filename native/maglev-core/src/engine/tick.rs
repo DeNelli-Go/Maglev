@@ -243,6 +243,8 @@ impl MaglevEngine {
         let mut to_snapshot: Vec<(String, Handle20)> = Vec::new();
         let mut to_unsnapshot: Vec<String> = Vec::new();
         let mut gave_up: Vec<String> = Vec::new();
+        // Torrents with every file skipped: kept paused and out of the plan.
+        let mut parked: Vec<Handle20> = Vec::new();
         // Downloading torrents with no peer or no byte yet: candidates for the reachability log line.
         let mut stuck: Vec<String> = Vec::new();
         // A torrent downloading that Boost may help (not private): Kotlin keeps mobile data up for it.
@@ -259,6 +261,15 @@ impl MaglevEngine {
                 }
                 if !meta.contains(&id) {
                     meta.insert(&id, default_meta(h, now));
+                }
+                // Nothing selected means nothing to download. The planner would see an unfinished torrent that
+                // is not running and start it (it would then sit "downloading" nothing), and librqbit's own
+                // "finished" would make it a seed. So it is kept paused and out of the plan, and the plan sees
+                // it again once a file is ticked.
+                if nothing_selected(h) {
+                    parked.push(h.clone());
+                    by_id.insert(id, h.clone());
+                    continue;
                 }
                 let mut stats = h.stats();
                 stats.finished = real_finished(h, &stats);
@@ -451,6 +462,9 @@ impl MaglevEngine {
             if !gave_up.is_empty() {
                 meta.mark_dirty();
             }
+        }
+        for h in &parked {
+            self.ensure_paused(h).await;
         }
         // After the meta lock: the diag log takes its own lock only to pick ids, then reads librqbit without it.
         self.log_peer_reach(&stuck, &by_id);

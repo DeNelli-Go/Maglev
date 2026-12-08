@@ -68,7 +68,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `delete(id, deleteFiles)` | `nativeDelete` | |
 | `setIncludedFiles(id, indices)` | `nativeSetIncludedFiles` | |
 | `setFilePriorities(id, entries)` | `nativeSetFilePriorities` | `FilePriority` is `first`, `normal` or `skip`. |
-| `removeFiles(id, indices)` | `nativeRemoveFiles` | `{freedBytes}`. |
+| `removeFiles(id, indices)` | `nativeRemoveFiles` | `{freedBytes}`. Deletes the files' data and skips them. It may leave no file included: the torrent then stays with every file skipped (`allSkipped`, below), paused and never finished or seeding, and ticking a file again (`setFilePriorities`) starts it normally. An empty selection is stored as an empty list in the engine's session state, never as "every file", so it survives a restart. |
 | `setHealth(id, tag)` | `nativeSetHealth` | `''` clears the tag. |
 | `scanFileHealth()`, `fileHealth(id)` | `nativeScanFileHealth`, `nativeFileHealth` | File states `ok`, `missing`, `changed`. `scanFileHealth` also has Kotlin look at the file of every finished link download (`fileMissing`, below). |
 | `resolveFiles(id, action, indices, dir)` | `nativeResolveFiles` | `action` is `stop`, `again`, `folder`, `recheck`, `skip_mismatch` or `replace_mismatch`. These are the Needs your choice answers: `again` is Use same folder for deleted files, `folder` is Pick a folder (see Needs your choice below), `skip_mismatch` and `replace_mismatch` answer `files_mismatch` (Skip them leaves the files that match nothing as they are and downloads the rest; Replace deletes them and downloads them again; `indices` is ignored, the engine knows which files). A `files_foreign` torrent takes only `folder`. |
@@ -505,6 +505,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 | `pausedBy` | `null`, `user`, `seed_limit`, a rule tag, or a health tag. |
 | `finished` | Every included piece is present. Completion keys off this flag's false → true edge, never off `state`. |
 | `progressBytes`, `totalBytes`, `includedBytes`, `heldBytes`, `uploadedBytes` | Bytes. |
+| `allSkipped` | `true` when the torrent has its file list and every file is skipped (for example all were removed). Then `state` is `PAUSED` with no `pausedBy`, `finished` is `false`, `totalBytes` and `includedBytes` are 0, and the planner never starts it. The card says "All files skipped". Absent from an older engine. |
 | `downBps`, `upBps`, `peersLive`, `webSeeds` | Live numbers. |
 | `peersSeen` | Peer addresses found so far, or `null` when nothing measured it (a pending add that is not a magnet lookup). Never a made-up 0. |
 | `seedsLive` | Connected peers that have the whole torrent, or `null` or missing when the engine did not say. |
