@@ -19,7 +19,7 @@ const STRIP_H = 28;
 /**
  * Pull to refresh on Transfers: the Maglev train crosses the strip above the list in 30 hard steps while a refresh runs.
  * It only watches `refreshing`; it never holds the refresh or the list. If the refresh is over first the train
- * finishes its crossing (taking at least REFRESH_MIN_CROSS_MS from the start so the steps stay readable) and leaves; if the crossing ends first, the still train and one word stay until the refresh ends. With "Remove animations" on it is the still train and one word.
+ * finishes its crossing (taking at least REFRESH_MIN_CROSS_MS from the start, so it is seen to cross rather than jump) and leaves; if the crossing ends first, the still train and one word stay until the refresh ends. With "Remove animations" on it is the still train and one word.
  */
 export function RefreshTrain({ refreshing }: { refreshing: boolean }) {
   const { colors } = useTheme();
@@ -52,7 +52,7 @@ export function RefreshTrain({ refreshing }: { refreshing: boolean }) {
         setSettled(false);
         return;
       }
-      // Over already: finish the crossing and go, but not faster than a readable crossing from the start.
+      // Over already: finish the crossing and go, but take at least REFRESH_MIN_CROSS_MS from the start.
       const left = Math.max(REFRESH_QUICK_MS, REFRESH_MIN_CROSS_MS - (Date.now() - startedAt.current));
       p.value = withTiming(1, { duration: left, easing: Easing.linear }, (done) => {
         if (done) scheduleOnRN(hide);

@@ -1,7 +1,8 @@
 /**
  * Timing and pure helpers for the small touches: the finish flip, the button that becomes the bar, the refresh
- * train, the file list arriving, the copied check and the Stats count-up. Every one is 600 ms or less, moves in
- * hard pixel steps (never a smooth tween), and has a still version for "Remove animations".
+ * train, the file list arriving, the copied check and the Stats count-up. Most are 600 ms or less; the refresh train
+ * is the exception (up to 1.5 s, and at least 650 ms once it starts). Each moves in hard pixel steps (never a smooth
+ * tween) and has a still version for "Remove animations".
  * No React Native imports here, so the Node checks can load it.
  */
 
@@ -20,8 +21,10 @@ export const REFRESH_TRAIN_STEPS = 30;
 export const REFRESH_QUICK_MS = 300;
 /**
  * Once the train has started, its crossing takes at least this long from the start, even when the refresh ends at
- * once. Thirty steps in 300 ms is faster than a frame each and reads as a blur; this keeps the steps readable. The
- * refresh itself is already over, so nothing is held back but the train.
+ * once. Thirty steps in 300 ms is 10 ms a step, under a frame at 60 Hz, so steps are dropped and it reads as a jump.
+ * At 650 ms a step is about 22 ms, a little over one frame: each step gets drawn and the train is seen to cross,
+ * though it still moves on almost every frame. The refresh itself is already over, so nothing is held back but the
+ * train.
  */
 export const REFRESH_MIN_CROSS_MS = 650;
 
