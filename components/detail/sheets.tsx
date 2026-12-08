@@ -5,6 +5,8 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { Banner, Button, ListRow, Sheet } from '../ui';
+import { isApk, openLabel } from '../../utils/fileKind';
+import { openWithHelp } from '../../utils/openFile';
 import { fileName, isStreamable, streamReadiness } from './torrentLabels';
 import { banners, notices } from '../../constants/copy';
 import { entrySubtitle, type EntryMode } from '../subtitles/flow';
@@ -194,7 +196,11 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
       {error ? <Banner tone="danger" title={banners.detail.actionFailed.title} body={error} /> : null}
       {file && done ? (
         <>
-          <ListRow title="Open" icon="file" onPress={() => run(maglevEngine.openFile(id, file.index), 'No app can open this file.')} />
+          <ListRow
+            title={openLabel(file.path)}
+            icon={isApk(file.path) ? 'file-app' : 'file'}
+            onPress={() => void openWithHelp(() => maglevEngine.openFile(id, file.index), { showNotice: (n) => setError(n.message), showFolder: () => maglevEngine.openFolder(id) }).then((ok) => ok && onClose())}
+          />
           <ListRow title="Share" icon="share" onPress={() => run(maglevEngine.shareFile(id, file.index), 'Sharing failed.')} />
         </>
       ) : null}

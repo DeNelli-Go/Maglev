@@ -21,6 +21,16 @@ export function fileKind(path: string): FileKind {
   return (m && BY_EXT.get(m[1].toLowerCase())) || 'other';
 }
 
+/** True for a file the system installer takes. Bundles (xapk, apks, aab) need other tools, so only .apk. */
+export function isApk(path: string): boolean {
+  return /\.apk$/i.test(path);
+}
+
+/** The Open button's word: Install for an APK, Open for everything else. */
+export function openLabel(path: string): 'Install' | 'Open' {
+  return isApk(path) ? 'Install' : 'Open';
+}
+
 const GLYPH: Record<FileKind, PixelIconName> = {
   video: 'file-video',
   audio: 'file-audio',

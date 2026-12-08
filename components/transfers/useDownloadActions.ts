@@ -9,9 +9,9 @@ import {
   SHARE_FAILED_TEXT,
   actionRoute,
   allowDeviceFailureText,
-  openFailureText,
   type DownloadAction,
 } from '../../utils/downloadCopy';
+import { openWithHelp } from '../../utils/openFile';
 import { refreshVideoSiteDownload } from './useVideoSiteRefresh';
 import { downloadTarget, type SubtitleTarget } from '../subtitles/flow';
 
@@ -56,9 +56,7 @@ export function useDownloadActions(): DownloadActions {
 
   const open = useCallback(
     (id: string) => {
-      void maglevEngine.openDownload(id).then((res) => {
-        if (!res.ok) showNotice({ message: openFailureText(res.code, res.debugMessage) });
-      });
+      void openWithHelp(() => maglevEngine.openDownload(id), { showNotice, showFolder: () => maglevEngine.openDownloadFolder(id) });
     },
     [showNotice],
   );

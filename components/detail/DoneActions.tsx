@@ -5,7 +5,8 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { OPEN_FOLDER_FAILED_TEXT } from '../../utils/downloadCopy';
-import { fileKind } from '../../utils/fileKind';
+import { fileKind, isApk, openLabel } from '../../utils/fileKind';
+import { openWithHelp } from '../../utils/openFile';
 import { pickMainFile } from '../../utils/mainFile';
 import { Button, ListRow, Sheet } from '../ui';
 import { fileName } from './torrentLabels';
@@ -37,7 +38,11 @@ export function DoneActions({ id, files, onNotice }: DoneActionsProps) {
       onNotice({ tone: 'danger', text: fallback });
     }
   };
-  const open = (index: number) => report(maglevEngine.openFile(id, index), 'No app can open this file.');
+  const open = (index: number) =>
+    openWithHelp(() => maglevEngine.openFile(id, index), {
+      showNotice: (n) => onNotice({ tone: 'danger', text: n.message }),
+      showFolder: () => maglevEngine.openFolder(id),
+    });
   const share = (index: number) => report(maglevEngine.shareFile(id, index), 'Sharing failed.');
   const folder = () => report(maglevEngine.openFolder(id), OPEN_FOLDER_FAILED_TEXT);
 
@@ -53,7 +58,7 @@ export function DoneActions({ id, files, onNotice }: DoneActionsProps) {
 
   return (
     <View style={styles.wrap}>
-      <Button label="Open" icon={isVideo ? 'play' : 'file'} size="lg" fullWidth onPress={onOpen} />
+      <Button label={openLabel(target?.path ?? '')} icon={isVideo ? 'play' : isApk(target?.path ?? '') ? 'file-app' : 'file'} size="lg" fullWidth onPress={onOpen} />
       <View style={styles.row}>
         <View style={styles.half}>
           <Button label="Share" icon="share" variant="secondary" fullWidth onPress={onShare} />

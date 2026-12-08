@@ -47,6 +47,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing } from '../../constants/theme';
 import { pickMainFile } from '../../utils/mainFile';
+import { openWithHelp } from '../../utils/openFile';
 import { takeNextShared } from '../../utils/shareQueue';
 import type { DownloadAction } from '../../utils/downloadCopy';
 import { BulkVerb, bulkSummary, selectionKey, splitSelection } from '../../utils/bulkSummary';
@@ -367,9 +368,7 @@ export default function TransfersScreen() {
         .then((res) => {
           const main = res.ok ? pickMainFile(res.files).main : null;
           if (!main) return toDetail();
-          return maglevEngine.openFile(id, main.index).then((opened) => {
-            if (!opened.ok) showNotice({ message: opened.debugMessage || 'No app can open this file.' });
-          });
+          return openWithHelp(() => maglevEngine.openFile(id, main.index), { showNotice, showFolder: () => maglevEngine.openFolder(id) }).then(() => undefined);
         })
         .catch(toDetail);
     },

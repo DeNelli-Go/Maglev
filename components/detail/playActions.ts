@@ -1,5 +1,6 @@
 import { maglevEngine, type DetailFile } from 'maglev-engine';
 import { playCopy, notices } from '../../constants/copy';
+import { openFailureText } from '../../utils/downloadCopy';
 import { fileName } from './torrentLabels';
 import { pickPlayFile, playPlan } from './play';
 
@@ -25,7 +26,7 @@ export async function playFile(
     const plan = playPlan(file, torrent);
     if (plan.kind === 'open') {
       const res = await maglevEngine.openFile(id, file.index);
-      return res.ok ? { ok: true } : { ok: false, message: res.debugMessage || notices.inline.openFileFailed };
+      return res.ok ? { ok: true } : { ok: false, message: openFailureText(res.code, res.debugMessage || notices.inline.openFileFailed) };
     }
     if (plan.kind === 'blocked') return { ok: false, message: plan.reason === 'storageFull' ? playCopy.storageFull : playCopy.needsResume };
     if (plan.resumeFirst && !(await resume())) return { ok: false, message: notices.inline.resumeFailed };

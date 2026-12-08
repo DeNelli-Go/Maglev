@@ -9,6 +9,7 @@ import { doneLead } from './stats/format.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
+import { isApk } from './fileKind.ts';
 import { audioCopy, existingFile, sortByTypeCopy } from '../constants/copy.ts';
 import { debridRowCopy } from './debridCopy.ts';
 import type { DebridService } from 'maglev-engine';
@@ -57,6 +58,11 @@ const CONNECTING_SERVER_TEXT = 'Connecting to the server';
 const STALLED_ERROR_TEXT = 'The server stopped sending data.';
 const AUTH_REQUIRED_TEXT = 'This link needs you to sign in again. Paste the link again.';
 const NO_APP_TEXT = 'No app on this phone can open this file.';
+/** Shown while the "Install unknown apps" screen opens; the install continues when the user comes back. */
+export const INSTALL_NOT_ALLOWED_TEXT = 'Allow Maglev to install apps, then come back. The install starts by itself.';
+/** After coming back with the switch still off. */
+export const INSTALL_STILL_OFF_TEXT = "Maglev still isn't allowed to install apps.";
+export const NO_APP_HELP_TEXT = 'No app on this phone can open this file. You can find it in the folder or share it.';
 /** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */
 export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
 /** A finished download whose move into the chosen folder failed. The file is safe in app storage and the move is tried again. */
@@ -444,6 +450,7 @@ const A = {
   removeFromList: { kind: 'remove', icon: 'trash', label: 'Remove from list' },
   allowDevice: { kind: 'allowDevice', icon: 'link', label: 'Allow this device' },
   open: { kind: 'open', icon: 'external', label: 'Open' },
+  install: { kind: 'open', icon: 'external', label: 'Install' },
   newLink: { kind: 'newLink', icon: 'link', label: 'Paste new link' },
   freshLink: { kind: 'freshLink', icon: 'retry', label: 'Update' },
   debridFresh: { kind: 'freshLink', icon: 'retry', label: 'Get a fresh link' },
@@ -482,7 +489,7 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       return offersFreshLink(d) ? [A.freshLink, A.newLink] : [A.newLink];
     case 'finished':
       // Open needs the file. When a check found it gone, offer what the torrent banner offers for a deleted file.
-      return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [A.open];
+      return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [isApk(d.name) ? A.install : A.open];
     case 'error':
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
         case 'fileChanged':
@@ -537,7 +544,10 @@ export function allowDeviceFailureText(code: string | undefined, message?: strin
 
 /** What to tell the user when Open fails. */
 export function openFailureText(code: string | undefined, message?: string): string {
-  if ((code ?? '').toUpperCase() === 'NO_APP') return NO_APP_TEXT;
+  const c = (code ?? '').toUpperCase();
+  if (c === 'NO_APP') return NO_APP_TEXT;
+  if (c === 'INSTALL_NOT_ALLOWED') return INSTALL_NOT_ALLOWED_TEXT;
+  if (c === 'NOT_FOUND') return "That file isn't there any more.";
   return message || "Couldn't open that file.";
 }
 
