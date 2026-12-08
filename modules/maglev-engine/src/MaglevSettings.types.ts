@@ -216,7 +216,14 @@ export interface NotificationSettings {
 }
 
 /** Bump when the persisted shape changes; the store migrates older payloads with defaults. */
-export const SETTINGS_SCHEMA_VERSION = 4;
+export const SETTINGS_SCHEMA_VERSION = 5;
+
+/**
+ * The incoming port a new install starts with. A build can ask for another one through its app config
+ * (`extra.defaultListenPort`): the pull request build installs next to the real app, and two apps on one phone
+ * can't both listen on 6881. A port the user typed is never changed.
+ */
+export const DEFAULT_LISTEN_PORT = 6881;
 
 export interface MaglevSettings {
   /** True once the first-run onboarding has been completed. */
@@ -292,8 +299,8 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     currentSsid: 'Home-5G',
     upnpEnabled: true,
     portForwardingStatus: 'MAPPED',
-    listeningPort: 6881,
-    mappedPort: 6881,
+    listeningPort: DEFAULT_LISTEN_PORT,
+    mappedPort: DEFAULT_LISTEN_PORT,
     encryption: 'PREFERRED',
     dhtEnabled: true,
     pexEnabled: true,
