@@ -92,7 +92,7 @@ async function main() {
   {
     const scanKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
     const viewKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
-    const sniffJs = /val SCRIPT = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+    const sniffJs = /private fun script\(obj: String\) = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
     check('the sniff reads resource timing, buffered, and never wraps fetch or XHR',
       /new PerformanceObserver\(/.test(sniffJs) && /buffered: true/.test(sniffJs) && /contentType/.test(sniffJs)
         && !/window\.fetch\s*=|XMLHttpRequest\.prototype/.test(sniffJs));
@@ -100,7 +100,7 @@ async function main() {
     {
       // Runs the real script against a fake page whose WebView leaves contentType off resource timing, so every
       // fetched address is probed with a header-only fetch.
-      const run = async (typeFor, hang) => {
+      const run = async (typeFor, hang, objName = 'maglevSniff') => {
         const sent = [];
         let observer = null, started = 0, live = 0, peak = 0;
         const timers = [];
@@ -114,20 +114,29 @@ async function main() {
           resolve({ headers: { get: () => typeFor(u) } });
         });
         class Abort { constructor() { const l = []; this.signal = { addEventListener: (_, f) => l.push(f) }; this.abort = () => l.splice(0).forEach((f) => f()); } }
-        const win = { maglevSniff: { postMessage: (m) => sent.push(JSON.parse(m)) } };
+        const win = { [objName]: { postMessage: (m) => sent.push(JSON.parse(m)) } };
         const doc = { addEventListener() {} };
         const fakeTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
-        const body = sniffJs.replace(/\$WORLD_OBJECT/g, 'maglevSniff').replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
+        const body = sniffJs.replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
           .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
         new Function('window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', body)(
           win, doc, Observer, Timing, fetchFake, Abort, fakeTimeout, () => {});
-        return { sent, timers, started: () => started, peak: () => peak, feed: (names) => observer(({ getEntries: () => names.map((name) => ({ name, initiatorType: 'fetch' })) })) };
+        return { win, sent, timers, started: () => started, peak: () => peak, feed: (names) => observer(({ getEntries: () => names.map((name) => ({ name, initiatorType: 'fetch' })) })) };
       };
       const one = await run((u) => (u.endsWith('.txt') ? 'application/vnd.apple.mpegurl; charset=utf-8' : 'text/plain'), false);
       one.feed(['https://cdnx.test/s/deeznuts.txt', 'https://cdnx.test/s/other.bin']);
       await new Promise((r) => setTimeout(r, 0));
       check('without resource-timing types, a .txt answering as a playlist is reported once',
         one.sent.length === 1 && one.sent[0].u === 'https://cdnx.test/s/deeznuts.txt' && one.sent[0].m === 'application/vnd.apple.mpegurl');
+      {
+        // The page-world copy: the script takes the message object into its closure and removes the global, so
+        // page code that runs later finds nothing to call, and the script still reports.
+        const page = await run((u) => 'application/vnd.apple.mpegurl', false, '_mgq7Zk3x9');
+        check('the page-world script removes its message object from the global', page.win._mgq7Zk3x9 === undefined);
+        page.feed(['https://cdnx.test/s/deeznuts.txt']);
+        await new Promise((r) => setTimeout(r, 0));
+        check('the page-world script still reports after the global is removed', page.sent.length === 1 && page.sent[0].u === 'https://cdnx.test/s/deeznuts.txt');
+      }
       const slow = await run(() => '', true);
       slow.feed(Array.from({ length: 10 }, (_, i) => 'https://cdnx.test/s/' + i));
       check('at most 3 probes are in flight at once', slow.started() === 3 && slow.peak() === 3);
@@ -135,9 +144,11 @@ async function main() {
       await new Promise((r) => setTimeout(r, 0));
       check('a probe that never answers is aborted after its timeout and the next one starts', slow.started() === 6 && slow.timers.every((t) => t.ms === 4000));
     }
-    check('the sniff runs in every frame of the isolated world, only where the WebView supports it',
+    check('the sniff runs in every frame: in the isolated world where it exists, else in the page world with a document-start script',
       /JS_INJECTION_IN_FRAME_AND_WORLD/.test(viewKt) && /addJavaScriptOnEvent\(w, StreamSniff\.SCRIPT, WebViewCompat\.INJECTION_EVENT_DOCUMENT_START, rules, world\)/.test(viewKt)
-        && /addWebMessageListener\(w, StreamSniff\.WORLD_OBJECT, rules, world\)/.test(viewKt));
+        && /addWebMessageListener\(w, StreamSniff\.WORLD_OBJECT, rules, world\)/.test(viewKt)
+        && /WEB_MESSAGE_LISTENER/.test(viewKt) && /addWebMessageListener\(w, StreamSniff\.PAGE_OBJECT, rules\)/.test(viewKt)
+        && /addDocumentStartJavaScript\(w, StreamSniff\.PAGE_SCRIPT, rules\)/.test(viewKt));
     check('sniffed items are tagged and logged without their query', /"stream-sniff"/.test(viewKt) && /FoundClassifier\.forLog\(url\)/.test(viewKt));
   }
 
