@@ -33,6 +33,24 @@ export function queueAllAdded(q: VideoQueue): boolean {
   return q.state === 'done' && q.total > 0 && addedCount(q.entries) === q.total && retryableEntries(q.entries, q.state).length === 0;
 }
 
+/** Ended and still showing a row: something to fix, not adding, not being undone, not everything in. */
+export function endedWithProblems(q: VideoQueue): boolean {
+  return !queueLive(q) && q.state !== 'undoing' && !queueAllAdded(q);
+}
+
+/**
+ * The ended queues whose row should go now: one that was already waiting when this app run began (a summary from
+ * before a restart is not news), and every one but the newest of its kind (a batch or a playlist), so an "Added 3 of
+ * 5" never stacks under a later one. A batch inside its Undo window stays, since Undo needs the saved list.
+ */
+export function staleQueueIds(queues: readonly VideoQueue[], carried: ReadonlySet<string>, now: number): string[] {
+  const ended = queues.filter(endedWithProblems);
+  const newest = (batch: boolean) => Math.max(-1, ...ended.filter((q) => !!q.batch === batch).map((q) => q.createdAt ?? 0));
+  return ended
+    .filter((q) => !batchCanUndo(q, now) && (carried.has(q.id) || (q.createdAt ?? 0) < newest(!!q.batch)))
+    .map((q) => q.id);
+}
+
 /** True while the batch's Undo is still offered: its window has not ended and it is not already being undone. */
 export function batchCanUndo(q: VideoQueue, now: number): boolean {
   return !!q.batch && q.state !== 'undoing' && q.state !== 'undone' && typeof q.createdAt === 'number' && now < q.createdAt + batchUndoWindowMs();
@@ -59,6 +77,12 @@ export function listStoppedLine(q: VideoQueue): string | null {
  * remount never tells it twice; the record itself is forgotten after the Undo window.
  */
 const told = new Set<string>();
+
+/**
+ * The ended queues the first read of this app run found: they come from an earlier run, so their rows are cleared
+ * (see staleQueueIds) instead of coming back after every restart. Null until that first read.
+ */
+let carriedIds: Set<string> | null = null;
 
 export interface VideoWork {
   queues: VideoQueue[];
@@ -106,6 +130,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
       return;
     }
     const wasLive = live.current;
+    if (!carriedIds) carriedIds = new Set(res.queues.filter(endedWithProblems).map((q) => q.id));
     live.current = new Set(res.queues.filter(queueLive).map((q) => q.id));
     busyQueues.current = res.queues.some((q) => q.state === 'running' || q.state === 'undoing');
     for (const q of res.queues) {
@@ -175,6 +200,16 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
     const timer = setTimeout(() => setRerender((n) => n + 1), Math.max(0, next) + 50);
     return () => clearTimeout(timer);
   }, [queues, rerender, dismiss]);
+
+  // Rows that are stale (see staleQueueIds) are forgotten for good, once each, so none piles up under a newer one.
+  const clearing = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    for (const id of staleQueueIds(queues, carriedIds ?? new Set(), Date.now())) {
+      if (clearing.current.has(id)) continue;
+      clearing.current.add(id);
+      void dismiss(id).finally(() => clearing.current.delete(id));
+    }
+  }, [queues, dismiss]);
 
   const withBusy = useCallback(async (id: string, run: () => Promise<void>) => {
     setBusy((b) => ({ ...b, [id]: true }));
