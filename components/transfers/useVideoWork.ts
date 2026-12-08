@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { maglevEngine, type VideoJob, type VideoQueue } from 'maglev-engine';
-import { signInCopy } from '../../constants/copy';
+import { linkBatchCopy, messageBarCopy, signInCopy } from '../../constants/copy';
+import { useEngineActions } from '../../context/EngineContext';
 import { addedCount, retryableEntries } from '../../utils/videoPlaylist';
 import { batchUndoWindowMs } from '../../utils/undoWindow';
 import { refreshBatchUndoTimeout } from '../../utils/batchUndoNative';
@@ -91,6 +92,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
   const busyQueues = useRef(false);
   const onAllAddedRef = useRef(onAllAdded);
   onAllAddedRef.current = onAllAdded;
+  const { showNotice } = useEngineActions();
 
   useEffect(() => {
     void refreshBatchUndoTimeout();
@@ -191,10 +193,23 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
         await maglevEngine.videoQueueStop(id);
         await load();
       }), [load, withBusy]);
-  const undo = useCallback((id: string) => withBusy(id, async () => {
-        await maglevEngine.linkQueueUndo(id);
+  // Undo always ends on something the person can see: "Removed …", or why it didn't happen with Try again. The batch's
+  // downloads keep running after a failed Undo, so a silent one would leave them believing the links were removed.
+  const undoRef = useRef<(id: string) => Promise<void>>(async () => {});
+  const undo = useCallback(
+    (id: string) =>
+      withBusy(id, async () => {
+        const res = await maglevEngine.linkQueueUndo(id).catch(() => ({ ok: false as const }));
         await load();
-      }), [load, withBusy]);
+        showNotice(
+          res.ok
+            ? { message: linkBatchCopy.summaryUndone }
+            : { message: messageBarCopy.notices.undoFailed, actionLabel: messageBarCopy.tryAgain, onAction: () => void undoRef.current(id) },
+        );
+      }),
+    [load, withBusy, showNotice],
+  );
+  undoRef.current = undo;
   // The list stays as it is; the entries left read without your account unless the site is listed.
   const stopAccount = useCallback(
     (id: string) => withBusy(id, async () => {

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, Linking, RefreshControl, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, Linking, RefreshControl, StyleSheet, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -80,21 +80,32 @@ const ARRIVAL_HOLD_MS = TRAIN_MS + 900;
 /** The shortest a "went in" toast stays; one with Undo stays for what is left of the batch's Undo window. */
 const ADDED_TOAST_MS = 4000;
 
+/** How far down the list may be scrolled and still count as at its top: the rows for links being added sit there. */
+const AT_TOP_DP = 48;
+
 /**
- * Tells Kotlin whether Transfers is what the person sees, so a notification never repeats what the screen already
- * shows (handbook/designs/message-bar.md). Kotlin also checks its process is in front, so a missed "false" never hides one.
+ * Tells Kotlin whether Transfers is what the person sees, so the adding progress, "Added …" and "N saved" notices
+ * never repeat what the screen already shows (handbook/designs/message-bar.md). [shows] is false under another
+ * filter, a name filter or a list scrolled down, since the rows and toasts may then be out of sight. Kotlin also
+ * checks its process is in front, so a missed "false" never hides one, and it never skips a Needs you notice.
  */
-function useTransfersOnScreen(focused: boolean) {
+function useTransfersOnScreen(shows: boolean) {
   useEffect(() => {
-    const say = (state: string | null | undefined) => void maglevEngine.setTransfersOnScreen(focused && state === 'active').catch(() => {});
+    const say = (state: string | null | undefined) => void maglevEngine.setTransfersOnScreen(shows && state === 'active').catch(() => {});
     say(AppState.currentState);
     const sub = AppState.addEventListener('change', say);
     return () => {
       sub.remove();
       void maglevEngine.setTransfersOnScreen(false).catch(() => {});
     };
-  }, [focused]);
+  }, [shows]);
 }
+
+/**
+ * Whether the move from the old Problems channel was told, for this app run: the native side gives the note once per
+ * install, and this keeps a remount from asking again.
+ */
+let needsYouNoteAsked = false;
 
 /**
  * The value as it was when the screen lost focus. Tabs stay mounted, so without this every
@@ -234,11 +245,35 @@ export default function TransfersScreen() {
     () => all.some((t) => t.state === 'PAUSED') || downloads.some((d) => d.state === 'paused'),
     [all, downloads],
   );
-  useTransfersOnScreen(focused);
+  // Changes only when the list crosses the line, so scrolling doesn't re-render the screen.
+  const [atTop, setAtTop] = useState(true);
+  const onListScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    setAtTop(e.nativeEvent.contentOffset.y <= AT_TOP_DP);
+  }, []);
+  useTransfersOnScreen(focused && filter === 'all' && !query.trim() && atTop);
+
+  // Someone who had blocked the old Problems channel hears once where those notices went now, with the way to mute it.
+  useEffect(() => {
+    if (!focused || needsYouNoteAsked) return;
+    needsYouNoteAsked = true;
+    void maglevEngine.takeNeedsYouNote().then((tell) => {
+      if (!tell) return;
+      showNotice(
+        {
+          message: messageBarCopy.notices.needsYou,
+          actionLabel: messageBarCopy.openSettings,
+          onAction: () => void maglevEngine.openNotificationSettings('problems'),
+        },
+        8000,
+      );
+    });
+  }, [focused, showNotice]);
 
   // A batch or playlist where everything went in gets one toast, never a box; seen adding on the bar, it gets the train.
   const [arrival, setArrival] = useState<Arrival | null>(null);
   const addingVisibleRef = useRef(false);
+  // The toast's Undo goes through the same path as the bar's and the row's, so it says how it went.
+  const undoRef = useRef<(id: string) => Promise<void>>(async () => {});
   const onAllAdded = useCallback(
     (q: VideoQueue, sawItAdding: boolean) => {
       const canUndo = batchCanUndo(q, Date.now());
@@ -248,7 +283,7 @@ export default function TransfersScreen() {
       const undoLeft = canUndo ? (q.createdAt as number) + batchUndoWindowMs() - Date.now() : 0;
       showNotice(
         canUndo
-          ? { message: messageBarCopy.notices.added(q.total, !!q.batch), actionLabel: messageBarCopy.undo, onAction: () => void maglevEngine.linkQueueUndo(q.id) }
+          ? { message: messageBarCopy.notices.added(q.total, !!q.batch), actionLabel: messageBarCopy.undo, onAction: () => void undoRef.current(q.id) }
           : { message: messageBarCopy.notices.added(q.total, !!q.batch) },
         Math.max(ADDED_TOAST_MS, undoLeft),
       );
@@ -263,6 +298,7 @@ export default function TransfersScreen() {
     return () => clearTimeout(timer);
   }, [arrival]);
   const work = useVideoWork(onAllAdded);
+  undoRef.current = work.undo;
   const allWorkRows = useWorkRows(work);
   const workRows = useMemo(() => filterRows(allWorkRows, filter, query), [allWorkRows, filter, query]);
 
@@ -789,6 +825,8 @@ export default function TransfersScreen() {
               renderItem={renderItem}
               extraData={selectedIds}
               onScrollBeginDrag={closeOpenSwipe}
+              onScroll={onListScroll}
+              scrollEventThrottle={100}
               refreshControl={
                 // The platform spinner is invisible: the Maglev train above the list is the indicator.
                 <RefreshControl refreshing={refreshing} onRefresh={pullRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" />

@@ -60,6 +60,7 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
   const last = useRef({ items, arrival, rail });
   if (shown) last.current = { items, arrival, rail };
   const view = last.current;
+  const arriving = !!view.arrival;
 
   const height = useSharedValue(0);
   const tx = useSharedValue(0);
@@ -80,11 +81,23 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
     else setOpen(false);
   }, [shown, tx]);
 
+  // A swipe that hid nothing for good (something new came at the same moment) leaves the bar shown: the card springs
+  // back instead of staying off the side with its height still taken.
+  const [flung, setFlung] = useState(0);
+  const dismissNow = useCallback(() => {
+    onDismiss();
+    setFlung((n) => n + 1);
+  }, [onDismiss]);
+  useEffect(() => {
+    if (flung && shown) tx.value = reduce ? 0 : withSpring(0, SPRING);
+    // Only a finished swipe asks; a change of shown is handled above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flung]);
+
   useEffect(() => {
     turn.value = reduce ? (open ? 1 : 0) : withSpring(open ? 1 : 0, SPRING);
   }, [open, reduce, turn]);
 
-  const arriving = !!view.arrival;
   const fill = arriving ? 1 : view.rail;
   useEffect(() => {
     const target = (fill ?? 0) * width;
@@ -100,9 +113,12 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
     [widthSV],
   );
 
+  // While the train plays the bar can't be swiped: it holds only the arrival, so a swipe would hide nothing and leave
+  // the card off the side until the train ends.
   const pan = useMemo(
     () =>
       Gesture.Pan()
+        .enabled(!arriving)
         .activeOffsetX([-12, 12])
         .failOffsetY([-8, 8])
         .onUpdate((e) => {
@@ -114,17 +130,17 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
             const away = Math.sign(tx.value) * w * 1.3;
             if (reduce) {
               tx.value = away;
-              scheduleOnRN(onDismiss);
+              scheduleOnRN(dismissNow);
             } else {
               tx.value = withTiming(away, { duration: motion.duration.base }, (done) => {
-                if (done) scheduleOnRN(onDismiss);
+                if (done) scheduleOnRN(dismissNow);
               });
             }
           } else {
             tx.value = reduce ? 0 : withSpring(0, SPRING);
           }
         }),
-    [reduce, onDismiss, tx, widthSV],
+    [reduce, dismissNow, tx, widthSV, arriving],
   );
 
   const wrapStyle = useAnimatedStyle(() => ({ height: height.value }));
@@ -159,9 +175,9 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
                 accessibilityLabel={arriving ? line : copy.label(count, line)}
                 accessibilityHint={open ? copy.foldHint : copy.openHint}
                 accessibilityState={{ expanded: open }}
-                accessibilityActions={[{ name: 'dismiss', label: copy.hide }]}
+                accessibilityActions={arriving ? [] : [{ name: 'dismiss', label: copy.hide }]}
                 onAccessibilityAction={(e) => {
-                  if (e.nativeEvent.actionName === 'dismiss') onDismiss();
+                  if (e.nativeEvent.actionName === 'dismiss' && !arriving) onDismiss();
                 }}
               >
                 <PixelIcon name={arriving ? 'check' : first?.icon ?? 'bell'} size={20} color={arriving ? colors.accentText : lineColor} />

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Linking } from 'react-native';
 import { useRouter } from 'expo-router';
 import { maglevEngine, type ActiveBlock } from 'maglev-engine';
-import { PLAYLIST_COPY as C, linkBatchCopy as BC, messageBarCopy as copy, networkCopy, signInCopy } from '../../constants/copy';
+import { PLAYLIST_COPY as C, linkBatchCopy as BC, messageBarCopy as copy, networkCopy, signInCopy, workRowCopy } from '../../constants/copy';
 import { clipboardCopy, clipboardLabel } from '../../constants/clipboardCopy';
 import { useEngineActions } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
@@ -143,7 +143,7 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
         short: copy.lowSpace,
         title: p.lowSpace.title,
         body: p.lowSpace.body,
-        actions: [{ label: 'Free up space', onPress: p.onFreeSpace }],
+        actions: [{ label: workRowCopy.freeSpace, onPress: p.onFreeSpace }],
       };
       const at = held.findIndex((e) => e.key === 'storage');
       if (at >= 0) held[at] = storage;
@@ -160,7 +160,9 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
         else if (model.button === 'openSettings') void Linking.openSettings();
       };
       out.push({
-        key: 'boost:' + model.title,
+        // One key for every Boost state: boosting, waiting and stopping are the same thing on the bar, so a flip
+        // between them doesn't count as new and bring back everything a swipe hid.
+        key: 'boost',
         tone: 'neutral',
         icon: model.icon,
         short: model.title,
@@ -202,6 +204,8 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
   const dismiss = useCallback(() => {
     const before = getDismissed();
     const hidden = itemsRef.current.map((i) => i.key).filter((k) => !before.has(k));
+    // Nothing new to hide: no toast, so there is never an Undo that does nothing.
+    if (hidden.length === 0) return;
     setDismissed(dismissAll(before, itemsRef.current));
     showNotice(
       {

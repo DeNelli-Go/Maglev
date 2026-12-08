@@ -2256,6 +2256,9 @@ export const existingFile = {
 export const messageBarCopy = {
   notices: {
     hidden: 'Message bar hidden.',
+    /** Once, for someone who had blocked the old Problems channel: where those notices went. */
+    needsYou: "Videos and links that couldn't be added now send a notification.",
+    undoFailed: "Couldn't remove the links you added. Try again.",
     /** A batch or playlist where everything went in: the one toast it gets. */
     added: (n: number, batch: boolean) => {
       const noun = batch ? 'link' : 'video';
@@ -2263,8 +2266,11 @@ export const messageBarCopy = {
     },
   },
   undo: 'Undo',
-  /** A batch's or playlist's line while it is being added (folded, each item's words joined). */
-  adding: (done: number, total: number, noun: 'links' | 'videos' | null) => `Adding ${done} of ${total}${noun ? ` ${noun}` : ''}`,
+  tryAgain: 'Try again',
+  openSettings: 'Open settings',
+  /** A batch's or playlist's line while it is being added (folded, each item's words joined). One link has no count. */
+  adding: (done: number, total: number, noun: 'links' | 'videos' | null) =>
+    total === 1 ? `Adding 1 ${noun === 'videos' ? 'video' : 'link'}` : `Adding ${done} of ${total}${noun ? ` ${noun}` : ''}`,
   /** The bar's line while the train docks. */
   arrived: (n: number, batch: boolean) => {
     const noun = batch ? 'link' : 'video';

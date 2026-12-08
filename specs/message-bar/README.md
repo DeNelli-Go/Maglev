@@ -27,7 +27,6 @@ stateDiagram-v2
   Bar --> Train: the batch it showed ends with everything in
   Train --> Bar: the train docks, something else holds
   Train --> None: the train docks, nothing else holds
-  Train --> Hidden: you swipe it away
 ```
 
 ## Rules
@@ -44,10 +43,10 @@ stateDiagram-v2
 
 | Design | What it did | Expected result |
 |---|---|---|
-| `MessageBar.cfg` | A key that leaves is forgotten from the dismissed set; something new brings the bar back with every item on it (the set empties); a swipe stops the train. | All rules hold. |
+| `MessageBar.cfg` | A key that leaves is forgotten from the dismissed set; something new brings the bar back with every item on it (the set empties); the bar can't be swiped while the train plays. | All rules hold. |
 | `KeepsHidden.cfg` | The first shipped rule: something new brings the bar back, but the keys you hid before stay hidden behind it. | `StaysWhileHeld` breaks: a copied link is on the bar, you swipe, a batch starts adding and the bar is back with both, the batch ends, and the copied link goes with it although it still holds. Found on the emulator. |
 | `Remembers.cfg` | The dismissed set keeps a key after it leaves. | `NewThingShows` breaks: storage runs low, you swipe, space comes back, it runs low again, and the bar stays hidden. |
-| `TrainIgnoresSwipe.cfg` | The train finishes on a bar you swiped away. | `StaysAway` breaks: you swipe during the train and the bar is still drawn. |
+| `TrainIgnoresSwipe.cfg` | A swipe is taken while the train plays, and the train finishes on the bar you swiped away. | `StaysAway` breaks: you swipe during the train and the bar is still drawn, with its card off the side. The first build did this; a review found it. |
 | `RestoresBefore.cfg` | On top of `KeepsHidden`, Undo puts back the whole dismissed set from before the swipe (less what has left since). Checked against the rules it was rejected for, without `StaysWhileHeld`, since its base already breaks that one. | `NewThingShows` breaks: you swipe storage away, a batch starts adding, you swipe again, the batch ends, storage clears and comes back as new, and Undo puts storage back into the set, so the new storage warning is hidden. This was the first shipped rule; CI's run of the model found it. |
 
 `dismissed` stays a subset of `items` in every step, which is why a thing that appears is never already dismissed in the shipped design, and it is empty whenever you haven't swiped since the bar last came back, which is why nothing you can see goes on its own. Undo takes away only `swiped`, the keys that swipe hid, so it can only show more, never hide a thing that came after the swipe.
@@ -58,5 +57,5 @@ stateDiagram-v2
 |---|---|
 | `ThingAppears`, `ThingLeaves` | `components/transfers/useMessageBar.ts` builds the items on each render (queue poll, free space read, block change, Boost poll, clipboard); its effect calls `nextDismissed` (`messageBarModel.ts`), which forgets keys that left and empties the set when a key it doesn't hold appears |
 | `BatchArrives`, `TrainDocks` | `app/(tabs)/index.tsx` `onAllAdded`: a queue this screen saw adding, while the adding item was on screen, ends with everything in; the arrival ends after `ARRIVAL_HOLD_MS` |
-| `YouSwipe` | `components/transfers/MessageBar.tsx` the pan's end past a third of the width calls `onDismiss`, which is `useMessageBar`'s `dismiss` (`dismissAll`). The train stops because the bar is no longer drawn |
+| `YouSwipe` | `components/transfers/MessageBar.tsx` the pan's end past a third of the width calls `onDismiss`, which is `useMessageBar`'s `dismiss` (`dismissAll`). The pan and the screen reader's hide action are off while an arrival plays (`~arriving`) |
 | `YouUndo`, `UndoTimesOut` | `useMessageBar`'s `dismiss`: the "Message bar hidden." notice's Undo calls `undoDismiss` (`messageBarModel.ts`) with the keys that swipe hid, and its 4 s timeout in `showNotice` |

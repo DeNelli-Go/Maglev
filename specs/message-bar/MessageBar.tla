@@ -92,19 +92,20 @@ TrainDocks ==
   /\ arriving' = FALSE
   /\ UNCHANGED <<items, dismissed, swiped, before, undoOpen, fresh, hiddenByYou>>
 
-\* You swipe the bar away. It also stops the train, unless the rejected
-\* design lets the train finish on a bar you hid.
+\* You swipe the bar away. The bar can't be swiped while the train plays: a
+\* swipe then would hide nothing while the train keeps the bar drawn. The
+\* rejected design takes the swipe anyway and the train plays on.
 YouSwipe ==
   /\ Shown
   /\ ~hiddenByYou
+  /\ (~arriving \/ DESIGN = "trainIgnoresSwipe")
   /\ swiped' = items \ dismissed
   /\ before' = dismissed
   /\ dismissed' = dismissed \cup items
   /\ undoOpen' = TRUE
-  /\ arriving' = IF DESIGN = "trainIgnoresSwipe" THEN arriving ELSE FALSE
   /\ fresh' = {}
   /\ hiddenByYou' = TRUE
-  /\ UNCHANGED items
+  /\ UNCHANGED <<items, arriving>>
 
 \* Undo shows again what this swipe hid and keeps every other key as it is
 \* now. The rejected design put back the whole set from before the swipe: a
