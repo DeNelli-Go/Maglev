@@ -13,6 +13,8 @@ export interface ListPrefs {
   appliedSerial: number;
   /** Epoch ms of the last automatic or manual check, or null. */
   lastListCheckAt: number | null;
+  /** Epoch ms of the last check that reached the sources file and found it current or applied it; a failed try leaves it. */
+  lastSourcesOkAt: number | null;
   /** "Update lists automatically", on by default. */
   listsAutoCheck: boolean;
   /** The default ad block list addresses now in force: the previous default the user's own list is compared with. */
@@ -22,7 +24,7 @@ export interface ListPrefs {
 const KEY = 'maglev.lists.prefs.v1';
 
 export function defaultListPrefs(): ListPrefs {
-  return { sourcesFile: null, appliedSerial: 0, lastListCheckAt: null, listsAutoCheck: true, blocklistDefault: [DEFAULT_BLOCKLIST_URL] };
+  return { sourcesFile: null, appliedSerial: 0, lastListCheckAt: null, lastSourcesOkAt: null, listsAutoCheck: true, blocklistDefault: [DEFAULT_BLOCKLIST_URL] };
 }
 
 /** Tolerant parse: unknown or missing fields fall back to defaults. */
@@ -36,6 +38,7 @@ export function normalizeListPrefs(raw: unknown): ListPrefs {
     sourcesFile: file,
     appliedSerial: file ? file.serial : 0,
     lastListCheckAt: typeof o.lastListCheckAt === 'number' && Number.isFinite(o.lastListCheckAt) ? o.lastListCheckAt : null,
+    lastSourcesOkAt: typeof o.lastSourcesOkAt === 'number' && Number.isFinite(o.lastSourcesOkAt) ? o.lastSourcesOkAt : null,
     listsAutoCheck: o.listsAutoCheck !== false,
     blocklistDefault: urls.length ? urls : d.blocklistDefault,
   };

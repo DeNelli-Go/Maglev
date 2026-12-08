@@ -9,6 +9,7 @@ import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { audioCopy, banners, empty, mobileDataLine, notices, photoCopy, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
+import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
 import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, MorphButton, ProgressBar, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle, useMorphSettle } from '../components/ui';
 import { Checkbox } from '../components/detail/Checkbox';
 import { ChipGroup } from '../components/settings/SettingsParts';
@@ -37,7 +38,7 @@ import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
-  videoSiteErrorAction, videoSiteErrorMessage, siteDisplayName, photoBaseName, photoPage, postLink, type SoundQuality, type VideoSiteErrorDetails,
+  videoSiteErrorAction, videoSiteErrorMessage, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, type SoundQuality, type VideoSiteErrorDetails,
   type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -68,7 +69,7 @@ const dotExt = (ext: string) => (ext ? `.${ext}` : '');
  * this download only.
  */
 export default function DownloadOptionsScreen() {
-  const params = useLocalSearchParams<{ url?: string; holder?: string; since?: string; signInTicket?: string }>();
+  const params = useLocalSearchParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; private?: string }>();
   const router = useRouter();
   const url = typeof params.url === 'string' ? params.url.trim() : '';
   const ticket = typeof params.signInTicket === 'string' ? params.signInTicket.trim() : '';
@@ -87,10 +88,24 @@ export default function DownloadOptionsScreen() {
   const since = typeof params.since === 'string' && /^\d{1,15}$/.test(params.since) ? Number(params.since) : null;
   // A second link opened while this screen is on top may only change the params: the key starts the screen over, so
   // one video's answer is never used for another link.
-  return <DownloadOptions key={`${url}|${holder ?? ''}`} url={url} holder={holder} since={since} />;
+  // Add a link hands a post with photos over with `from=add-link`. The app's own links never carry `from` from outside
+  // (the native intent strips it), so it vouches for the link like the Quick card does: the read starts without a second tap.
+  // `account=on` is the account choice that read already succeeded with, and `private=1` keeps the host out of Stats.
+  const handoff = params.from === 'add-link';
+  return (
+    <DownloadOptions
+      key={`${url}|${holder ?? ''}`}
+      url={url}
+      holder={holder}
+      since={since}
+      handoff={handoff}
+      account={handoff && params.account === 'on' ? 'on' : null}
+      privateOpen={params.private === '1'}
+    />
+  );
 }
 
-function DownloadOptions({ url, holder, since }: { url: string; holder: string | null; since: number | null }) {
+function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: { url: string; holder: string | null; since: number | null; handoff: boolean; account: SignInMode | null; privateOpen: boolean }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
@@ -158,6 +173,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   // callbacks below are created once.
   const nameTouchedRef = useRef(nameTouched);
   nameTouchedRef.current = nameTouched;
+  const modeRef = useRef({ mode, touched: modeTouched });
+  modeRef.current = { mode, touched: modeTouched };
   const subtitleSettingsRef = useRef(settings.subtitles);
   subtitleSettingsRef.current = settings.subtitles;
 
@@ -187,6 +204,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
   const activeMode: DownloadMode = activeModeOf(mode, choices, modeTouched);
   // Photo and All save items of the post (through the queue when there are several), not one row of the list below.
   const itemMode = activeMode === 'photo' || activeMode === 'all';
+  // The item rows slide in as the list arrives, like the files of a torrent.
+  const itemsArriving = useArrival(itemMode);
   // A single photo has no tick to untick: entering Photo from All, where it was unticked, still saves it.
   const photoPicks = photos.length === 1 && activeMode === 'photo' ? photos : photos.filter((p) => !itemOff.includes(p.position));
   const videoPicks = activeMode === 'all' ? videoItems.filter((v) => !itemOff.includes(v.position)) : [];
@@ -270,7 +289,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         }
         setRefresh(null);
         setErrorCode(code);
-        setErrorText(videoSiteErrorMessage(code, details));
+        setErrorText(videoSiteErrorMessage(code, details, isPostLink(url)));
         setErrorDetails(details ?? null);
         setPhase('error');
       };
@@ -307,7 +326,10 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       setPickKey((k) => (k && built.options.some((o) => !o.audioOnly && optionKey(o) === k) ? k : start ? optionKey(start) : null));
       // A post of photos only opens on Photo and one with photos and videos on All, so its name is the post's (no height in it).
       const itemsFirst = !start || (built.photos.length > 0 && built.videoItems.length > 0);
-      setBaseName((n) => (n && nameTouchedRef.current ? n : itemsFirst ? photoBaseName(built) : suggestedBaseName(built, start)));
+      // A screen that opens on Audio (the Save as setting) names the file from the sound, which carries no height.
+      const opensOnAudio = activeModeOf(modeRef.current.mode, modeChoices(built.options, built.photos.length, built.videoItems.length), modeRef.current.touched) === 'audio';
+      const nameRow = opensOnAudio ? built.options.find((o) => o.audioOnly) ?? start : start;
+      setBaseName((n) => (n && nameTouchedRef.current ? n : itemsFirst || !nameRow ? photoBaseName(built) : suggestedBaseName(built, nameRow)));
       setSubLangs((l) => (l.length > 0 ? l.filter((x) => built.subtitles.some((s) => s.language === x)) : defaultSubtitlePicks(built, effectiveLanguages(subtitleSettingsRef.current))));
       // The person already tapped Download for this check, so it starts now instead of asking for a second tap.
       const startNow = startAfterReadRef.current || (quiet && fromDownload && !mode);
@@ -343,6 +365,10 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       return;
     }
     let alive = true;
+    if (handoff) {
+      void startRead(false, holder, false, false, account ?? undefined);
+      return;
+    }
     void consumeTrustedShare(url).then((trusted) => {
       if (alive && trusted) void startRead(false, holder);
     });
@@ -442,7 +468,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
     const all = activeMode === 'all';
     if (!all && photos.length === 1) {
       const p = photoPicks[0];
-      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, name: `${base}.${p.ext}`, ...folder, ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined }) });
+      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, name: `${base}.${p.ext}`, ...folder, ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined, ...(privateOpen ? { noSite: true } : {}) }) });
       if (res.ok) {
         haptic('commit');
         router.dismissTo('/');
@@ -472,6 +498,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
       signIn: accountModeRef.current === 'off' ? 'off' : 'auto',
       // The queue reads the post again for each item, so the account this read used travels as the queue's grant.
       ...(accountSite && accountOn ? { usedSite: accountSite, useAccount: true } : {}),
+      // Private browsing: the queue's adds (photos and videos) ask Stats to store no host.
+      ...(privateOpen ? { noSite: true } : {}),
       entries: items.map((it) => ({
         id: `${it.photo ? 'photo' : 'video'}-${it.position}`,
         title: `${base} ${it.position}`,
@@ -538,6 +566,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
             via: 'video',
             format: activeMode === 'audio' ? audioFormatOf(convertTo, !(audioFormat === 'm4a' || audioSave?.extractAudio || picked.extractAudio), outExt) : videoFormat(picked.height),
             durationSec: durationSec ?? undefined,
+            ...(privateOpen ? { noSite: true } : {}),
           }),
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
           ...(folderPath ? { folder: folderPath } : {}),
@@ -644,8 +673,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
         <EmptyBlock
           icon="warning"
           error
-          title={url ? videoReadErrorTitle(errorCode) : empty.addDownload.badLink.title}
-          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined)}
+          title={url ? videoReadErrorTitle(errorCode, isPostLink(url)) : empty.addDownload.badLink.title}
+          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url))}
           primary={
             canRetry
               ? { label: C.tryAgain, onPress: () => void startRead(true, null) }
@@ -794,7 +823,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
                   const preview = r.photo ? r.photo.preview : r.video?.thumbnail ?? null;
                   const detail = r.photo ? photoCopy.size(r.photo.width, r.photo.height) : r.video?.durationSec ? `${C.video} · ${clock(r.video.durationSec)}` : C.video;
                   return (
-                    <View key={r.position} style={[styles.photoRow, i > 0 && styles.photoRowLine]}>
+                    <ArrivalSlide key={r.position} index={itemsArriving ? i : undefined}>
+                    <View style={[styles.photoRow, i > 0 && styles.photoRowLine]}>
                       {preview ? (
                         <Image source={{ uri: preview }} style={styles.photoThumb} resizeMode="cover" accessibilityIgnoresInvertColors />
                       ) : (
@@ -811,6 +841,7 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
                         onChange={(next) => setItemOff((off) => (next ? off.filter((x) => x !== r.position) : [...off, r.position]))}
                       />
                     </View>
+                    </ArrivalSlide>
                   );
                 })}
               </View>
@@ -829,7 +860,8 @@ function DownloadOptions({ url, holder, since }: { url: string; holder: string |
             mono
             multiline
             minLines={1}
-            trailing={<Text style={styles.ext}>{single ? dotExt(firstExt) : ` 2${dotExt(firstExt)}…`}</Text>}
+            // Only the extension: the numbered names are explained under the field, and a longer suffix got cut off beside a wrapped name.
+            trailing={<Text style={styles.ext}>{dotExt(firstExt)}</Text>}
             error={nameError ?? undefined}
             accessibilityLabel="File name"
           />

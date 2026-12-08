@@ -58,6 +58,20 @@ object VideoHosts {
         return m?.groupValues?.getOrNull(1)?.ifEmpty { null } ?: "/"
     }
 
+    /**
+     * Hosts whose links are posts of photos (and sometimes videos), so a failed read must not say "video". Mirrors
+     * `isPostLink` in utils/videoSites.ts (the same sites in constants/videoHosts.json).
+     */
+    private val POST_HOSTS = listOf(
+        "x.com", "twitter.com", "instagram.com", "reddit.com", "tumblr.com", "linkedin.com", "pinterest.com", "pin.it", "bsky.app", "flickr.com",
+    )
+
+    /** True for a link to a post site, so an error says "post" and not "video". */
+    fun isPostLink(url: String?): Boolean {
+        val h = hostOf(url) ?: return false
+        return POST_HOSTS.any { h == it || h.endsWith(".$it") }
+    }
+
     /** The known video site [url] is on, whatever its path. */
     fun siteOf(list: List<Host>, url: String?): Host? {
         val h = hostOf(url) ?: return null

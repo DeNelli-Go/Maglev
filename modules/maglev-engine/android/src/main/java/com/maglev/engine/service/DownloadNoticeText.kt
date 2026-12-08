@@ -18,7 +18,7 @@ object DownloadNoticeText {
     const val OPEN = "Open"
     const val PAUSE_ALL = "Pause all"
     const val RESUME_ALL = "Resume all"
-    const val STOP_BOOST = "Stop boost"
+    const val STOP_BOOST = "Stop Boost mode"
     const val UNLOCK_TO_SEE_MORE = "Unlock to see more"
     const val EACH_HAS_OWN = "Each has its own notification"
 
@@ -217,6 +217,10 @@ object DownloadNoticeText {
     /** "Saved · 1.4 GB" for one file, else the names, comma-separated. */
     fun batchText(saved: List<String>, sizeBytes: Long, single: Boolean): String =
         if (single) (if (sizeBytes > 0) "Saved$SEP${CompletionPolicy.size(sizeBytes)}" else "Saved") else saved.joinToString(", ")
+
+    /** The notice for a finished file that could not be moved into the person's folder. Same words as the row. */
+    const val COPY_FAILED = "Couldn't save to your folder. Pick the folder again in Storage settings."
+    const val STORAGE_SETTINGS = "Storage settings"
 
     /** Names in the expanded view: up to 5. */
     const val BATCH_LINES = 5

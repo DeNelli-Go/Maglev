@@ -92,6 +92,9 @@ pub struct Snapshot {
     pub files_were_there: Option<bool>,
     /// Sum of the lengths of the included, non-padding files. 0 until the metadata is known.
     pub included_bytes: u64,
+    /// True when the torrent has its file list and every file is skipped (all removed or unticked). It is stopped
+    /// with nothing to download, shows as `PAUSED` with no `pausedBy`, and is never finished or seeding.
+    pub all_skipped: bool,
     /// File name (last path part) of the largest included, non-padding file, so the list can
     /// show the file's kind. Null until the metadata is known.
     pub main_file: Option<String>,

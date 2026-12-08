@@ -170,6 +170,19 @@ fn included_bytes(h: &Handle20) -> u64 {
     .unwrap_or(0)
 }
 
+/// True when the torrent has its file list and no real file is included (every file was skipped or removed).
+/// `Some(vec![])` and "only padding files" both count; `None` means every file, so it never does.
+pub(crate) fn nothing_selected(h: &Handle20) -> bool {
+    let Some(only) = h.only_files() else { return false };
+    h.with_metadata(|md| {
+        !md.file_infos
+            .iter()
+            .enumerate()
+            .any(|(i, fi)| !fi.attrs.padding && only.contains(&i))
+    })
+    .unwrap_or(false)
+}
+
 /// The largest included, non-padding file's name, last path part only.
 fn main_file(h: &Handle20) -> Option<String> {
     let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
@@ -220,6 +233,11 @@ mod main_file_tests {
 /// `stats` with `finished` cleared when it only means "librqbit could not read the chunk tracker"
 /// (a live torrent with selected total 0 although files are included). See `finished_is_real`.
 fn real_finished(h: &Handle20, stats: &TorrentStats) -> bool {
+    // With every file skipped librqbit has nothing left to fetch and calls that finished. It is not: nothing was
+    // downloaded, so there is no finish to announce, no seeding and no seed limit.
+    if nothing_selected(h) {
+        return false;
+    }
     if stats.finished && stats.total_bytes == 0 {
         return finished_is_real(true, 0, included_bytes(h));
     }

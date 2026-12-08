@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine, type VideoJob, type VideoQueue } from 'maglev-engine';
@@ -6,7 +6,7 @@ import { spacing } from '../../constants/theme';
 import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy } from '../../constants/copy';
 import { Banner, Button } from '../ui';
 import { addedCount, canTryWithAccount, needAccountCount, retryableEntries } from '../../utils/videoPlaylist';
-import { videoSiteErrorMessage } from '../../utils/videoSites';
+import { isPostLink, videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { batchUndoWindowMs } from '../../utils/undoWindow';
@@ -19,6 +19,18 @@ const MAX_HEIGHT_SHARE = 0.35;
 /** Entries of a batch that have a final result. The line counts these, never the position in the list. */
 export function batchDone(q: VideoQueue): number {
   return q.counts ? Math.max(0, q.total - q.counts.waiting) : q.done;
+}
+
+/**
+ * A finished queue with nothing left to act on: every entry went in (or the batch was undone). Failed, stopped and
+ * storage-full results keep their card, because the person has something to do about them.
+ */
+export function queueAllAdded(q: VideoQueue): boolean {
+  if (q.batch) {
+    const c = q.counts;
+    return q.state === 'undone' || (q.state === 'done' && (c?.failed ?? 0) + (c?.timeout ?? 0) === 0 && Object.keys(q.stoppedSites ?? {}).length === 0);
+  }
+  return q.state === 'done' && q.total > 0 && addedCount(q.entries) === q.total && retryableEntries(q.entries, q.state).length === 0;
 }
 
 /** True while the batch's Undo is still offered: its window has not ended and it is not already being undone. */
@@ -103,6 +115,33 @@ export function VideoWorkBanners() {
     },
     [load],
   );
+
+  // A card that only says everything went in clears itself after the same wait Undo gets, counted from the first poll that
+  // sees it with no Undo left, so it never vanishes under a finger and never stays for good. Cards with something to fix stay.
+  const settledAt = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const now = Date.now();
+    const seen = settledAt.current;
+    const wait = batchUndoWindowMs();
+    let next: number | null = null;
+    for (const q of queues) {
+      if (!queueAllAdded(q) || batchCanUndo(q, now)) {
+        delete seen[q.id];
+        continue;
+      }
+      const since = (seen[q.id] ??= now);
+      if (now - since >= wait) {
+        delete seen[q.id];
+        void dismiss(q.id);
+      } else {
+        const left = since + wait - now;
+        next = next === null ? left : Math.min(next, left);
+      }
+    }
+    if (next === null) return;
+    const timer = setTimeout(() => setRerender((n) => n + 1), next + 50);
+    return () => clearTimeout(timer);
+  }, [queues, rerender, dismiss]);
 
   const cancel = useCallback(
     async (id: string) => {
@@ -311,7 +350,7 @@ export function VideoWorkBanners() {
         // reads like an alert ("Please don't buy a new phone !!") is never mistaken for one from Maglev or the phone.
         // A download folder the engine can't write to is not the video's fault: say what to fix instead.
         const storage = j.action === 'storage';
-        const reason = storage ? quickShareCopy.video.storageBody : videoSiteErrorMessage(j.code ?? undefined, j);
+        const reason = storage ? quickShareCopy.video.storageBody : videoSiteErrorMessage(j.code ?? undefined, j, isPostLink(j.url));
         return (
           <Banner
             key={j.id}

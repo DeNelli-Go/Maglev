@@ -759,7 +759,8 @@ impl ManagedTorrent {
     ///
     /// Only works while the torrent is paused (the caller pauses a live torrent first and starts it
     /// again afterwards), because a live torrent has pieces in flight and open writers on the files.
-    /// The selection shrinks by `remove`; it is an error when no file would be left. The chunk tracker
+    /// The selection shrinks by `remove`, and may become empty: `Some(vec![])` means "download nothing" (only
+    /// `None` means every file), so it must never be turned back into `None`. The chunk tracker
     /// and the persisted bitfield are updated before the files are deleted, so if deleting fails
     /// part-way the error is returned but the torrent already agrees with what is on disk.
     pub fn remove_files_data(&self, remove: &HashSet<usize>) -> anyhow::Result<u64> {
@@ -783,10 +784,6 @@ impl ManagedTorrent {
             .filter(|i| !remove.contains(i))
             .filter(|i| file_infos.get(*i).map(|fi| !fi.attrs.padding).unwrap_or(false))
             .collect();
-        if new_only_files.is_empty() {
-            anyhow::bail!("remove_files would leave no file to download");
-        }
-
         let outcome = match &mut g.state {
             ManagedTorrentState::Paused(p) => p.remove_files_data(&new_only_files, remove)?,
             _ => bail!("torrent must be paused to remove files"),

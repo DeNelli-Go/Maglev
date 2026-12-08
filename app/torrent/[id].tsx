@@ -52,8 +52,9 @@ import { ExistingFilesSheet } from '../../components/detail/ExistingFilesSheet';
 import { CheckingFiles } from '../../components/detail/CheckingFiles';
 import { cantUseSheet, checkingPage, differSheet, fileLeaf, filesHereSheet, type SheetButtonId } from '../../components/detail/existingFiles';
 import { FileListRow } from '../../components/detail/FileListRow';
+import { ArrivalSlide, useArrival } from '../../components/ui/ArrivalSlide';
 import { PrioritySheet } from '../../components/detail/PrioritySheet';
-import { canResumeAnyway, isHeldByFiles, resumeAnywayLabel, torrentSituation } from '../../components/transfers/model';
+import { ALL_SKIPPED_TEXT, canResumeAnyway, isHeldByFiles, resumeAnywayLabel, torrentBoosting, torrentSituation } from '../../components/transfers/model';
 import { useFlowClock } from '../../components/transfers/useStatusOpts';
 import { WhyStuck } from '../../components/detail/WhyStuck';
 import { reasonsForItem } from '../../utils/blocks/reasons';
@@ -394,6 +395,10 @@ export default function TorrentDetailScreen() {
 
   // The shared flow clock says how long no data has arrived, the same record the card reads.
   const flow = useFlowClock(id ?? '', snap?.state === 'DOWNLOADING', snap?.downBps ?? 0);
+  // The file list slides in as it arrives, like the one on Add a torrent.
+  const filesArriving = useArrival(tab === 'files' && (detail?.files.length ?? 0) > 0);
+  // Same rule as the list card: bytes arriving and some peers on mobile data (Boost).
+  const boosting = snap != null && torrentBoosting({ state: snap.state, downloadSpeedBytes: snap.downBps, peersMobile: snap.peersMobile });
   const peerTimeoutMins = useSettings().settings.bandwidth.peerTimeoutMins;
   const situation = snap
     ? torrentSituation({ state: snap.state, downloadSpeedBytes: snap.downBps, downloadedBytes: snap.progressBytes }, flow, blockCtx)
@@ -514,13 +519,12 @@ export default function TorrentDetailScreen() {
     [files, id, prioTarget, showNotice],
   );
 
-  // Asks before deleting. The remove-files machine refuses when no included file would be left.
+  // Asks before deleting. Removing every included file is fine: the torrent stays with all files skipped.
   const askRemove = useCallback(
     (indices: number[]) => {
       setPrioTarget(null);
       setPrioError(null);
-      // A skipped file can still hold preallocated or partial data, so it is removable when it has bytes on
-      // disk. Only included files count toward "keep at least one file".
+      // A skipped file can still hold preallocated or partial data, so it is removable when it has bytes on disk.
       sendRemove(buildRemoveRequest(files, indices));
     },
     [files, sendRemove],
@@ -832,7 +836,7 @@ export default function TorrentDetailScreen() {
   const heldByFiles = snap?.state === 'PAUSED' && isHeldByFiles(snap);
   const headerActions = snap ? (
     <>
-      {snap.state === 'CHECKING' || snap.state === 'INITIALIZING' || snap.state === 'MOVING' || heldByFiles ? null : (
+      {snap.state === 'CHECKING' || snap.state === 'INITIALIZING' || snap.state === 'MOVING' || heldByFiles || snap.allSkipped ? null : (
         <IconButton
           icon={btnRunning ? 'pause' : btn?.state === 'ERROR' ? 'retry' : 'play'}
           accessibilityLabel={btnRunning ? 'Pause' : btn?.state === 'ERROR' ? 'Retry' : 'Resume'}
@@ -1034,11 +1038,6 @@ export default function TorrentDetailScreen() {
           />
         </View>
       ) : null}
-      {notice ? (
-        <View style={styles.block}>
-          <Banner tone={notice.tone} title={notice.text} onDismiss={() => setNotice(null)} />
-        </View>
-      ) : null}
       {error ? (
         <View style={styles.block}>
           <Banner tone="warning" title={banners.detail.updatesPaused.title} body={error} actionLabel="Retry" onAction={retry} />
@@ -1076,14 +1075,15 @@ export default function TorrentDetailScreen() {
 
       {/* In Compact the one speed and time line sits inside the card under the bar. */}
       <ProgressCard
-        badge={<StateBadge state={snap.state} pausedBy={snap.pausedBy} moveProgress={snap.moveProgress} resumesAt={resumesAt} resolving={resolving} blocks={blockCtx} />}
+        badge={<StateBadge state={snap.state} label={snap.allSkipped ? ALL_SKIPPED_TEXT : undefined} pausedBy={snap.pausedBy} moveProgress={snap.moveProgress} resumesAt={resumesAt} resolving={resolving} blocks={blockCtx} />}
         percent={formatProgressPercent(frac)}
         percentLabel={`${(frac * 100).toFixed(1)} percent`}
         progress={frac}
         tone={tone}
+        flow={boosting ? 'boost' : null}
         barLabel={moving ? 'Move progress' : 'Download progress'}
       >
-        {compact && snap.state === 'DOWNLOADING' ? <CompactLine down={snap.downBps} up={snap.upBps} etaSecs={snap.etaSecs > 0 ? snap.etaSecs : undefined} /> : null}
+        {compact && snap.state === 'DOWNLOADING' ? <CompactLine down={snap.downBps} up={snap.upBps} etaSecs={snap.etaSecs > 0 ? snap.etaSecs : undefined} bolt={boosting} /> : null}
         {compact && snap.state === 'SEEDING' ? <CompactLine up={snap.upBps} /> : null}
         {limitSummary ? (
           <View style={styles.limitRow} accessibilityLabel={`Speed limit: ${limitSummary}`}>
@@ -1313,9 +1313,10 @@ export default function TorrentDetailScreen() {
       <FlatList
         data={data}
         keyExtractor={(item) => (tab === 'files' ? String((item as DetailFile).index) : (rowKeys.get(item) ?? String(item)))}
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           if (tab === 'files')
             return (
+              <ArrivalSlide index={filesArriving ? index : undefined}>
               <FileListRow
                 file={item as DetailFile}
                 selecting={!!selection}
@@ -1330,6 +1331,7 @@ export default function TorrentDetailScreen() {
                 onLongPress={handleFileLongPress}
                 onOpenActions={setFileSheet}
               />
+              </ArrivalSlide>
             );
           if (tab === 'peers') return <PeerRow peer={item as never} />;
           return <TrackerRow tracker={item as never} onRemove={moving ? undefined : (t) => sendTrk({ type: 'ASK_REMOVE', url: t.url })} />;
@@ -1345,6 +1347,14 @@ export default function TorrentDetailScreen() {
         keyboardShouldPersistTaps="handled"
         extraData={[selection, missingSet]}
       />
+
+      {/* Outside the list so it is on screen wherever the list is scrolled: a result of a tap in the selection bar
+          (a refusal, "Freed 2 GB") would otherwise land in the header, far above the files. */}
+      {notice ? (
+        <View style={[styles.noticeDock, { paddingBottom: selection ? spacing.sm : Math.max(insets.bottom, spacing.md) }]}>
+          <Banner tone={notice.tone} title={notice.text} onDismiss={() => setNotice(null)} />
+        </View>
+      ) : null}
 
       {selection ? (
         <View style={[styles.selectBar, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
@@ -1588,6 +1598,7 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     content: { paddingHorizontal: spacing.lg, paddingBottom: spacing.xxxl },
     block: { marginBottom: spacing.md },
+    noticeDock: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
     nameRow: { paddingTop: spacing.xs, marginBottom: spacing.md },
     speedRow: {
       minHeight: 48,

@@ -3,7 +3,8 @@ import { AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type La
 import { useSharedValue } from 'react-native-reanimated';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Pressable } from 'react-native-gesture-handler';
+import { Pressable as GesturePressable } from 'react-native-gesture-handler';
+import { withDebugPress } from '../components/ui/DebugPressable';
 import * as Clipboard from 'expo-clipboard';
 import {
   clearCookies,
@@ -64,7 +65,7 @@ import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } fr
 import { hostsToWipe } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
-import { isVideoPageUrl, isVideoSiteUrl } from '../utils/videoSites';
+import { isVideoPageUrl, isVideoSiteUrl, videoSiteName } from '../utils/videoSites';
 import { activeTab, backTarget, getTab, isBlank, liveTabs, switcherOrder } from '../utils/browser/tabs';
 import * as popupsApi from '../utils/browser/popups';
 import { redirectSiteKey, setRedirectBlock } from '../utils/browser/siteRules';
@@ -89,6 +90,9 @@ import { hostAllowed, type PopupRequest, type PopupsState } from '../utils/brows
 import { hostOf, isAllowedHost, noticeAllowed, siteKey, toBrowserUrl, toggleAllowedHost } from '../utils/browserUrl';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';
 import { browserSettingsCopy } from '../constants/browserSettingsCopy';
+/** The top bar's bare pressables report to the debug actions in pull request builds; elsewhere this is the plain Pressable. */
+const Pressable = withDebugPress(GesturePressable);
+
 
 /** The site's pop-up choice in the ⋮ menu: Ask (neither list), Allow (allow list), Block (block list). */
 type PopupSiteMode = 'ask' | 'allow' | 'block';
@@ -209,16 +213,10 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const page = data.page;
   const hasPage = !!tab && !isBlank(tab);
   const view = useCallback((id?: string) => viewRefs.current.get(id ?? activeIdRef.current)?.current ?? null, []);
-  // "Blocking on this site" reloads the page once the new Allowed sites have reached the view, so the reload runs
-  // with the new switch. It also ends a "Reload without blocking" visit: the switch now says what you want.
-  const reloadAfterSiteSwitch = useRef<{ id: string; exempt: boolean } | null>(null);
-  useEffect(() => {
-    const r = reloadAfterSiteSwitch.current;
-    if (!r) return;
-    reloadAfterSiteSwitch.current = null;
-    if (r.exempt) view(r.id)?.setVisitExempt(false);
-    else view(r.id)?.reload();
-  }, [prefs.allowAdsHosts, view]);
+  // "Blocking on this site" takes effect with one reload when Site settings closes, so several switches can be changed
+  // in one visit to the sheet. By then the new Allowed sites have reached the view, so the reload runs with the new
+  // switch. It also ends a "Reload without blocking" visit: the switch now says what you want.
+  const reloadAfterSiteSwitch = useRef<{ id: string; exempt: boolean; wasAllowed: boolean } | null>(null);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -287,8 +285,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const scanUrl = page?.url ?? '';
   const scanTitle = page?.title ?? '';
   const found = useMemo(() => {
-    const list = visibleFound(foundAll, dismissed);
-    if (!isVideoPageUrl(scanUrl) || list.some((f) => f.kind === 'video')) return list;
+    // A video site's own embedded player is found as its /embed/ address, named by the bare video id. On that site's video
+    // page it is the page's video, so it takes the page's address and title, like the row built below.
+    const onVideoPage = isVideoPageUrl(scanUrl);
+    const list = visibleFound(foundAll, dismissed).map((f) =>
+      onVideoPage && f.kind === 'video' && !f.stream && !isVideoPageUrl(f.url) && videoSiteName(f.url) !== null && videoSiteName(f.url) === videoSiteName(scanUrl)
+        ? { ...f, url: scanUrl, name: scanTitle || f.name, pageUrl: scanUrl, pageTitle: scanTitle || f.pageTitle }
+        : f,
+    );
+    if (!onVideoPage || list.some((f) => f.kind === 'video')) return list;
     const id = `page-video:${scanUrl}`;
     if (dismissed.has(id)) return list;
     const own: FoundItem = { id, url: scanUrl, kind: 'video', mime: null, ext: null, name: scanTitle || 'Video on this page', size: null, width: null, height: null, source: 'page', stream: null, pageUrl: scanUrl, pageTitle: scanTitle };
@@ -839,9 +844,12 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       let skipRecord = false;
       let newDocument = false;
       patch(id, (d) => {
+        const wasLoading = d.page?.loading === true;
         d.page = e;
         if (e.loading) {
           d.crashed = false;
+          // A reload is a new document: let the once-per-tab player notes show again.
+          if (!wasLoading) d.notes.clear();
           // A certificate refusal belongs to the load that failed, not to every later progress event, so it follows
           // the view's own flag below instead of clearing here.
           if (d.refused !== 'ssl') d.refused = null;
@@ -1191,7 +1199,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       updateBrowserPrefs((p) => ({ redirectAllowPairs: [...p.redirectAllowPairs, pair] }));
     }
     patch(activeId, (d) => { d.blockedRedirects = undefined; });
-    setSiteOpen(false);
+    closeSiteSettings(false);
     void nativeView.followRedirect(attempt.url).catch(() => {});
   };
   const popupsAllowedHere = hostAllowed(pageHost, prefs.popupAllowHosts);
@@ -1241,13 +1249,27 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const toggleAds = () => {
     const key = siteKey(pageHost);
     const nowAllowed = !allowedHere;
-    reloadAfterSiteSwitch.current = { id: activeIdRef.current, exempt: visitExempt };
+    // Keep the state from before the first flip, so flipping back needs no reload.
+    reloadAfterSiteSwitch.current ??= { id: activeIdRef.current, exempt: visitExempt, wasAllowed: allowedHere };
     beforeSiteChoice(pageHost, prefs.privateBrowsing);
     updateBrowserPrefs((p) => ({ allowAdsHosts: toggleAllowedHost(p.allowAdsHosts, pageHost) }));
     haptic('select');
     setMenuOpen(false);
-    setSiteOpen(false);
     showNotice({ message: nowAllowed ? notices.browser.adsAllowed(key) : notices.browser.adsBlocked(key) }, 3000);
+  };
+
+  // Closing Site settings applies a changed ads switch with a single reload. Leaving the page another way (following a
+  // blocked redirect, clearing site data) drops it, as that already loads the page again.
+  const closeSiteSettings = (applyReload = true) => {
+    setSiteOpen(false);
+    const r = reloadAfterSiteSwitch.current;
+    reloadAfterSiteSwitch.current = null;
+    if (!r || !applyReload) return;
+    afterSheetCloses(() => {
+      if (isAllowedHost(getBrowserPrefs().allowAdsHosts, pageHost) === r.wasAllowed) return;
+      if (r.exempt) view(r.id)?.setVisitExempt(false);
+      else view(r.id)?.reload();
+    });
   };
 
   const setRedirectsBlocked = (blocked: boolean) => {
@@ -1494,6 +1516,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     pullToRefresh
                     refreshColor={colors.accent}
                     refreshBackground={dark ? colors.surfaceRaised : colors.surface}
+                    appDark={dark}
                     darkPages={prefs.darkPages && dark}
                     handlers={handlers}
                     register={registerView}
@@ -1789,7 +1812,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       <SiteSettingsSheet
         visible={siteOpen}
-        onClose={() => setSiteOpen(false)}
+        onClose={() => closeSiteSettings()}
         host={pageHost || hostOf(currentRedirects[0]?.sourceUrl ?? '')}
         secure={page?.url ? !!page.secure : undefined}
         tabId={activeId}
@@ -1808,7 +1831,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         onClear={
           isWebPage
             ? () => {
-                setSiteOpen(false);
+                closeSiteSettings(false);
                 afterSheetCloses(() => setClearSiteOpen(true));
               }
             : undefined
