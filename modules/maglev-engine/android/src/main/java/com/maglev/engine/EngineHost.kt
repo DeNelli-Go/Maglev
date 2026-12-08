@@ -2899,10 +2899,7 @@ object EngineHost {
                         }
                     },
                     convert = convert@{ src, o, spec ->
-                        if (spec.format == "m4a") {
-                            saveM4a(c, job.id, src, o, spec)
-                            return@convert
-                        }
+                        if (spec.format == "m4a") return@convert saveM4a(c, job.id, src, o, spec)
                         val opus = spec.format == "opus"
                         if (c == null) throw StreamMuxer.MuxException(if (opus) OpusRoute.FAILED else Mp3Route.FAILED)
                         val stillWanted = { muxTracker.isWaiting(job.id) }
@@ -2936,6 +2933,7 @@ object EngineHost {
                         } finally {
                             mp3Slot.release()
                         }
+                        false
                     },
                 )
                 // A finished conversion no longer needs its picture; a failed one keeps it for Retry.
@@ -2950,12 +2948,11 @@ object EngineHost {
     /**
      * Saves an M4A download's sound with its tags (title, artist, album, track number, cover) through [M4aRoute]. No
      * decoder runs, so it doesn't wait for the conversion slot. Without tags it saves the sound as before tags existed.
+     * True when the downloaded part itself was moved into place (see [M4aRoute.Report.moved]).
      */
-    private fun saveM4a(c: Context?, id: String, src: File, o: File, spec: AudioConvert) {
-        if (c == null) {
-            if (spec.asIs) src.copyTo(o) else StreamMuxer.extractAudio(src, o)
-            return
-        }
+    private fun saveM4a(c: Context?, id: String, src: File, o: File, spec: AudioConvert): Boolean {
+        // No context, no temp-file route: fail as MP3 and Opus do, rather than write the real name in place.
+        if (c == null) throw StreamMuxer.MuxException(StreamMuxer.failedMessage(true))
         // Only a picture Maglev made for this download is read; anything else is ignored.
         val cover = Mp3Converter.prepareCover(
             spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
@@ -2968,6 +2965,7 @@ object EngineHost {
             onProgress = { p -> NativeCore.nativeMuxProgress(id, p) },
         )
         Log.i(TAG, "m4a $id: ${r.bytes / 1024} KiB via ${r.route}, tagged ${r.tagged}")
+        return r.moved
     }
 
     fun addDownload(url: String, options: Map<String, Any?>): Map<String, Any?> {
