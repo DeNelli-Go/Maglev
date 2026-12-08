@@ -12,6 +12,7 @@ import { useTransferNameLines, type NameLines } from '../../utils/prefs/transfer
 import { FontStyle, TelemetryDensity } from 'maglev-engine';
 import { fontFamilies, resolveFontStyle } from '../../constants/fontStyles';
 import { fontStyleCopy, tabsCopy } from '../../constants/copy';
+import { haptic, setHapticsEnabled } from '../../constants/haptics';
 import { DensityThumb } from '../../components/settings/DensityThumb';
 import { DensitySheet } from '../../components/settings/DensitySheet';
 import { TabsSection } from '../../components/tabs/TabsSection';
@@ -176,11 +177,18 @@ export default function InterfaceSettings() {
         />
         <ListRow
           title="Vibration"
-          subtitle="Short buzzes when you tap, add or finish something."
+          subtitle="Short buzzes on some taps, when you start a download and when one finishes on screen."
           accessory={
             <Toggle
               value={a.vibration}
-              onValueChange={(vibration) => set({ vibration })}
+              onValueChange={(vibration) => {
+                set({ vibration });
+                // The switch buzzes before the flag changes, so turning it on would be silent. Confirm it here.
+                if (vibration) {
+                  setHapticsEnabled(true);
+                  haptic('select');
+                }
+              }}
               accessibilityLabel="Vibration"
             />
           }
