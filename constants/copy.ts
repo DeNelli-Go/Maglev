@@ -1730,6 +1730,18 @@ export const blockedPageCopy = {
   tryAgain: 'Try again',
 } as const;
 
+/** The browser's own page for a load that failed. A title that says what happened, one line on what to do, Try again. */
+export const loadErrorCopy = {
+  notFound: { title: "Can't find this site", body: 'Check the address for typos, then try again.' },
+  redirectNotFound: { title: "Can't find where this link goes", body: 'The site sent you to an address that does not exist.' },
+  offline: { title: 'No connection', body: 'Check your Wi-Fi or mobile data, then try again.' },
+  timeout: { title: 'This site took too long', body: 'It may be down or slow. Try again in a moment.' },
+  refused: { title: "Can't connect to this site", body: "The site didn't accept the connection. It may be down." },
+  other: { title: "Couldn't open this page", body: 'Something stopped it from loading. Try again.' },
+  tryAgain: 'Try again',
+  goBack: 'Go back',
+} as const;
+
 /** Detail screens: when a download was added and when it finished. Unknown times hide their row. */
 export const timeRowsCopy = {
   started: 'Started',

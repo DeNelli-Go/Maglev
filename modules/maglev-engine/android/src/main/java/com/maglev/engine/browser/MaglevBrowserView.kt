@@ -100,6 +100,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val onFindResult by EventDispatcher<Map<String, Any?>>()
     // A main-frame load the lists block as a page (`$document`), or the first engine that never came.
     private val onBlockedPage by EventDispatcher<Map<String, Any?>>()
+    // A main-frame load that failed (no such site, no connection, refused). The TS side shows its own page over WebView's.
+    private val onLoadError by EventDispatcher<Map<String, Any?>>()
     // Reload start / end.
     private val onReloadState by EventDispatcher<Map<String, Any?>>()
 
@@ -255,6 +257,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var redirectTarget: String? = null
     /** The address whose certificate was refused as a main-frame load; null when none. Main thread. */
     private var sslRefusedUrl: String? = null
+    /** True from a main-frame load error until the next load starts. Main thread. */
+    private var loadFailed = false
     private var lastSentPage = -1
     private var lastSentTotal = -1
 
@@ -1361,6 +1365,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 "progress" to progress,
                 "secure" to (url.startsWith("https://", ignoreCase = true) && sslRefusedUrl != url),
                 "sslRefused" to (sslRefusedUrl != null),
+                "loadFailed" to loadFailed,
                 "userAgent" to w.settings.userAgentString,
                 "visitExempt" to (exemptSite != null),
             ),
@@ -1388,6 +1393,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             lastSentTotal = t
             onBlockedCount(mapOf("page" to p, "total" to t, "view" to viewId))
         }
+    }
+
+    /** No network that reaches the internet: tells "you're offline" apart from a site that is down. */
+    private fun isOffline(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val net = cm.activeNetwork ?: return true
+        val caps = cm.getNetworkCapabilities(net) ?: return true
+        return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     private fun refuse(url: String, reason: String) {
@@ -2167,10 +2180,23 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 }
                 cancelUpgrade()
             }
-            // A host that doesn't exist is not a security problem. The page WebView shows stays; this says why in plain words.
-            if (lookup && failed != null) {
-                refuse(failed, HttpsFirst.notFoundReason(viaRedirect))
+            // The page WebView draws for a failed load is raw ("net::ERR_..."), so the screen puts its own over it.
+            // A missing host is not a security problem; the page just says so in plain words.
+            if (failed == null || error.errorCode == WebViewClient.ERROR_UNSUPPORTED_SCHEME) return
+            val kind = when {
+                lookup && isOffline() -> "offline"
+                lookup -> HttpsFirst.notFoundReason(viaRedirect)
+                error.errorCode == WebViewClient.ERROR_TIMEOUT -> "timeout"
+                error.errorCode == WebViewClient.ERROR_CONNECT || error.errorCode == WebViewClient.ERROR_IO ->
+                    if (isOffline()) "offline" else "refused"
+                else -> "other"
             }
+            loadFailed = true
+            // The bar must end on an error: nothing more arrives for a load that never got a page.
+            loading = false
+            progress = 100
+            onLoadError(mapOf("url" to failed, "kind" to kind))
+            emitPage()
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -2179,6 +2205,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (url != null) mainRequestUrl = url
             // A new load ends the last refusal; its own certificate error, if any, comes after this.
             sslRefusedUrl = null
+            if (!redirectInFlight) loadFailed = false
             // Start the lookups for this site's remembered names now, so the first request finds them answered.
             CnameUncloak.prefetch(pageHost)
             // "Reload without blocking" lasts one visit: another site ends it.

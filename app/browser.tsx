@@ -35,6 +35,7 @@ import { AddressSwipe } from '../components/browser/AddressSwipe';
 import { FindBar, type FindResult } from '../components/browser/FindBar';
 import { SiteSettingsSheet } from '../components/browser/SiteSettingsSheet';
 import { BlockedPage } from '../components/browser/BlockedPage';
+import { LoadErrorPage } from '../components/browser/LoadErrorPage';
 import { LinkMenu } from '../components/browser/LinkMenu';
 import { PopupCard } from '../components/browser/PopupCard';
 import { isMainSignInTab, signInForTab, useTabs } from '../components/browser/useTabs';
@@ -856,10 +857,12 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         }
         if (e.sslRefused) d.refused = 'ssl';
         else if (e.sslRefused === false && d.refused === 'ssl') d.refused = null;
+        // The load-error page stays until the next load starts (the view clears loadFailed then).
+        if (e.loadFailed === false) d.loadError = null;
         // The blocked page stays over the empty page it replaced, and goes once the tab is somewhere else.
         if (d.blockedPage && e.url && e.url !== d.blockedPage.url) d.blockedPage = null;
         // A blocked page is the empty page Maglev put in its place: what you were kept from doesn't belong in History.
-        skipRecord = d.crashed || d.refused != null || d.blockedPage != null;
+        skipRecord = d.crashed || d.refused != null || d.blockedPage != null || d.loadError != null;
         if (e.url !== d.lastUrl) {
           const movedDocument = isNewDocument(d.lastUrl, e.url);
           if (d.lastUrl && e.url.split('#', 1)[0] !== d.lastUrl.split('#', 1)[0]) {
@@ -909,6 +912,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       patch(id, (d) => void (d.blocked = e.page));
     },
     onBlockedPage: (id, e) => patch(id, (d) => void (d.blockedPage = e)),
+    onLoadError: (id, e) => patch(id, (d) => void (d.loadError = e)),
     onReloadState: (id, e) => {
       if (e.state === 'start' && getData(id).blockedRedirects?.length) {
         patch(id, (d) => { d.blockedRedirects = undefined; });
@@ -1246,6 +1250,21 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     view()?.reload();
   };
 
+  // A page that never loaded: Try again loads it once more, Go back leaves like the blocked page does.
+  const loadError = data.blockedPage ? null : data.loadError;
+  const leaveLoadError = () => {
+    haptic('tap');
+    const id = activeIdRef.current;
+    patch(id, (d) => void (d.loadError = null));
+    if (page?.canGoBack) view()?.goBack();
+    else tabs.update(id, { url: '', title: '' });
+  };
+  const retryLoadError = () => {
+    haptic('tap');
+    patch(activeIdRef.current, (d) => void (d.loadError = null));
+    view()?.reload();
+  };
+
   const toggleAds = () => {
     const key = siteKey(pageHost);
     const nowAllowed = !allowedHere;
@@ -1566,6 +1585,9 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             onOpenAnyway={openBlockedAnyway}
             onTryAgain={retryBlockedPage}
           />
+        ) : null}
+        {loadError && hasPage ? (
+          <LoadErrorPage url={loadError.url} kind={loadError.kind} onTryAgain={retryLoadError} onGoBack={leaveLoadError} />
         ) : null}
         {visitExempt && hasPage && !blockedPage ? (
           <View style={styles.visitNote}>
