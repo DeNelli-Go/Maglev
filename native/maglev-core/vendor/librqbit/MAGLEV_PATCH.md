@@ -443,3 +443,6 @@ pieces were checked as missing and downloaded again. A pause inside a running se
 
 - `src/torrent_state/live/mod.rs` `LiveTorrent::pause`: calls `try_flush_bitv` before the piece tracker is taken. It only queues the snapshot to the
   flusher task, so it never waits on the disk; `Session::stop` already waits a second for that task before cancelling.
+- The unflushed counter is raised to at least 1 first, so the save is forced. `process_received_chunk` sets the have bit under one lock and
+  `on_piece_completed` adds to the counter under a later one; a pause between the two saw a zero counter, skipped the save, and took the tracker, so
+  that piece was lost too.
