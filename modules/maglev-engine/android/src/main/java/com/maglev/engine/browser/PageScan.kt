@@ -169,13 +169,16 @@ data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean)
  * reads them with a `PerformanceObserver` (`buffered`, so a playlist fetched before the script ran still counts).
  * It never wraps `fetch` or `XMLHttpRequest`: the page can't notice it, and a player that checks them still works.
  *
- * It runs at document start in every frame, in Maglev's isolated world, so the page can neither see [WORLD_OBJECT]
- * nor send through it. It also reports a `<video>` playing from a `blob:` address, which the main-frame page scan
+ * It runs at document start in every frame. In Maglev's isolated world the page can neither see [WORLD_OBJECT] nor
+ * send through it. A WebView without isolated worlds runs the same code in the page's world as [PAGE_SCRIPT]: the
+ * script copies the message object into its own closure and deletes the global before any page script runs. It also reports a `<video>` playing from a `blob:` address, which the main-frame page scan
  * cannot see inside a cross-origin player frame.
  */
 object StreamSniff {
     /** The web-message object in the isolated world. */
     const val WORLD_OBJECT = "maglevSniff"
+    /** The web-message object in the page's world. Not a name a page would look for; the script removes it at once. */
+    const val PAGE_OBJECT = "_mgq7Zk3x9"
     /** Playlists one frame reports at most. A player that refetches with new tokens can't flood the bridge. */
     const val MAX_PER_FRAME = 50
     /** Addresses one frame asks about when the WebView can't tell the response type itself. */
@@ -186,19 +189,30 @@ object StreamSniff {
     const val PROBE_TIMEOUT_MS = 4000
     const val MAX_MESSAGE_CHARS = 8 * 1024
 
-    val SCRIPT = """
+    /** The script for the isolated world. */
+    val SCRIPT = script(WORLD_OBJECT)
+
+    /** The same script for a WebView that has no isolated worlds. */
+    val PAGE_SCRIPT = script(PAGE_OBJECT)
+
+    private fun script(obj: String) = """
 (function(){
   try {
-    var h = window.$WORLD_OBJECT;
+    var h = window.$obj;
     if (!h || window.__maglevSniff) return;
     window.__maglevSniff = 1;
+    // Keep what the script needs now, before page code can change it: in the page's world the message object and
+    // the JSON functions are the page's to reach, so the object leaves the global and only this closure holds it.
+    var post = h.postMessage, J = JSON, stringify = J.stringify;
+    try { delete window.$obj; } catch (e) {}
+    try { if (window.$obj) window.$obj = undefined; } catch (e) {}
     var TYPES = { 'application/vnd.apple.mpegurl': 1, 'application/x-mpegurl': 1, 'audio/mpegurl': 1, 'audio/x-mpegurl': 1, 'application/dash+xml': 1 };
     var seen = {}, n = 0, probes = 0, blobSent = false;
     // Older WebViews (before Chrome 145) leave contentType off resource timing, so there the type is read from a
     // header-only fetch of the few requests that could be playlists (a script's own data fetches, not files with a known kind).
     var HAS_TYPE = typeof PerformanceResourceTiming === 'function' && 'contentType' in PerformanceResourceTiming.prototype;
     var NOT_LIST = /\.(?:m3u8|mpd|js|mjs|css|json|html?|wasm|woff2?|ttf|otf|ico|mp4|m4s|m4a|ts|aac|mp3|vtt|srt)$/i;
-    function send(o){ try { h.postMessage(JSON.stringify(o)); } catch (e) {} }
+    function send(o){ try { post.call(h, stringify.call(J, o)); } catch (e) {} }
     function report(u, t){
       if (!TYPES[t] || n >= $MAX_PER_FRAME) return;
       n++;

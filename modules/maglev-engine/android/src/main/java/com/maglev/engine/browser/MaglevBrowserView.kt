@@ -1459,12 +1459,40 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     /**
-     * Registers [StreamSniff.SCRIPT] in every frame, in the isolated world. A WebView without isolated worlds gets
-     * nothing: the page's world would let any page send fake playlists, and the address-based checks still run.
+     * Registers [StreamSniff.SCRIPT] in every frame, in the isolated world. A WebView without isolated worlds (most
+     * older ones) runs [StreamSniff.PAGE_SCRIPT] in the page's world instead, so players in other-origin frames are
+     * still found. Both paths end in [onSniffMessage]; each new WebView gets one of them from here.
+     *
+     * Why the page world is acceptable: a page there can send the listener fake messages. Every message goes through
+     * the same checks as before (size, address, response type, per-page cap), and each one only adds a row to the
+     * Files tray of that page, for an address the page could already list through its own scan. The row belongs to
+     * the current page, never to another tab, since the listener belongs to this WebView.
      */
     private fun installStreamSniff(w: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) {
+            installSniffInWorld(w)
+        } else if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            installSniffInPage(w)
+        }
+    }
+
+    private fun installSniffInPage(w: WebView) {
+        var listener = false
+        try {
+            val rules = setOf("*")
+            WebViewCompat.addWebMessageListener(w, StreamSniff.PAGE_OBJECT, rules) { _, m, origin, main, _ ->
+                onSniffMessage(m.data, origin, main)
+            }
+            listener = true
+            WebViewCompat.addDocumentStartJavaScript(w, StreamSniff.PAGE_SCRIPT, rules)
+        } catch (t: Throwable) {
+            Log.w("MaglevBrowserView", "page-world stream sniff not registered: ${t.message}")
+            if (listener) try { WebViewCompat.removeWebMessageListener(w, StreamSniff.PAGE_OBJECT) } catch (_: Throwable) {}
+        }
+    }
+
+    private fun installSniffInWorld(w: WebView) {
         var listener = false
         try {
             val rules = setOf("*")
