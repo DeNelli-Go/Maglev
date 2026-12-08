@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
@@ -29,6 +29,7 @@ export function TabSwitcher({ tabs, activeId, onSelect, onClose, onNewTab, onClo
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<any>(null);
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
       <View style={styles.header}>
@@ -37,7 +38,7 @@ export function TabSwitcher({ tabs, activeId, onSelect, onClose, onNewTab, onClo
           {browserTabs.switcher.title}
         </Text>
         <Button label={browserTabs.switcher.newTab} icon="plus" variant="secondary" onPress={onNewTab} />
-        <IconButton icon="more" accessibilityLabel={browserTabs.switcher.menuLabel} onPress={() => setMenuOpen(true)} />
+        <IconButton icon="more" accessibilityLabel={browserTabs.switcher.menuLabel} pressableRef={menuRef} onPress={() => setMenuOpen(true)} />
       </View>
       <FlatList
         data={tabs}
@@ -81,7 +82,7 @@ export function TabSwitcher({ tabs, activeId, onSelect, onClose, onNewTab, onClo
           );
         }}
       />
-      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={browserTabs.switcher.menuLabel}>
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={browserTabs.switcher.menuLabel} returnFocusRef={menuRef}>
         <ListRow
           icon="trash"
           title={browserTabs.switcher.closeAll}
