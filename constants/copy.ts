@@ -257,6 +257,8 @@ export const empty = {
   search: {
     unavailable: { title: 'Search is unavailable right now', body: 'Check your connection and try again.' },
     noSource: { title: 'No source covers this category', body: 'Turn on a source that searches it.' },
+    /** Every source is off, so no category (including All) can be searched. */
+    noneOn: { title: 'No sources are on', body: 'Turn on a source in Settings → Search sources.' },
     idle: (sources: number | string) => ({
       title: `Search ${toName(sources)} ${Number(sources) === 1 ? 'source' : 'sources'} at once`,
       body: 'Tap the box to see your recent searches.',
@@ -1388,6 +1390,8 @@ export const listsCopy = {
   sources: {
     title: 'Search sources and trackers',
     updated: (when: string) => `Updated ${when}`,
+    /** After a check that found the list current or applied a new one. */
+    checked: (when: string) => `Checked ${when}`,
     builtIn: 'Built in',
   },
   /** Short results shown in the row value. */

@@ -5,8 +5,9 @@
  *                                        the filter lists, with licences (texts of the LGPL ones in assets/licenses)
  *   constants/releaseNotes.generated.ts  release-notes/<version>.md for every version
  * Licences come from node_modules/<pkg>/package.json; librqbit's from native/maglev-core/vendor/librqbit/Cargo.toml.
- * Other Rust crates are left out (except the two MPL-2.0 ones adblock's css-validation feature brings in, versions from
- * Cargo.lock): their licences cannot be read offline, and we do not guess.
+ * The engine module's Gradle dependencies are read from its build.gradle, yt-dlp and CPython are listed by hand. Rust crates:
+ * the ones maglev-core declares plus the TLS stack and the two MPL-2.0 crates adblock's css-validation brings in (versions
+ * from Cargo.lock, licences typed in CRATES); the rest of the tree is left out, and we do not guess its licences.
  * Run: node scripts/gen-licenses.js   (node_modules must be installed)
  */
 const fs = require('fs');
@@ -51,7 +52,9 @@ rows.push({ name: 'adblock-rust', version: adblock, license: 'MPL-2.0', url: 'ht
 // crate declares). Their versions are the ones native/maglev-core/Cargo.lock resolves.
 const coreLock = fs.readFileSync(path.join(root, 'native/maglev-core/Cargo.lock'), 'utf8');
 const locked = (crate) => {
-  const v = (coreLock.match(new RegExp(`\\[\\[package\\]\\]\\nname = "${crate}"\\nversion = "([^"]+)"`)) || [])[1];
+  // The lock is sorted, so when two versions of a crate are in the tree the last one is the newest.
+  const all = [...coreLock.matchAll(new RegExp(`\\[\\[package\\]\\]\\nname = "${crate}"\\nversion = "([^"]+)"`, 'g'))];
+  const v = all.length ? all[all.length - 1][1] : undefined;
   if (!v) throw new Error(`${crate} is not in native/maglev-core/Cargo.lock`);
   return v;
 };
@@ -77,6 +80,58 @@ rows.push({
   license: 'LGPL-2.0-or-later, via mp3lame-sys (LGPL-3.0)',
   url: 'https://github.com/Kaos599/Maglev/tree/main/assets/licenses',
 });
+
+// Android libraries the engine module compiles in: read from its build.gradle so a new dependency cannot be forgotten.
+// Gradle files carry no licence field, so each group maps to what it publishes; a group with no entry stops the script.
+const GRADLE_LICENSES = [
+  [/^androidx\./, 'Apache-2.0', 'https://developer.android.com/jetpack/androidx'],
+  [/^org\.jetbrains\./, 'Apache-2.0', 'https://github.com/JetBrains/kotlin'],
+  [/^io\.github\.junkfood02\.youtubedl-android$/, 'GPL-3.0', 'https://github.com/JunkFood02/youtubedl-android'],
+];
+const gradle = fs.readFileSync(path.join(root, 'modules/maglev-engine/android/build.gradle'), 'utf8');
+const gradleVars = {};
+for (const m of gradle.matchAll(/^\s*def (\w+) = "([^"]+)"/gm)) gradleVars[m[1]] = m[2];
+const seenGradle = new Set();
+for (const m of gradle.matchAll(/^\s*implementation "([^":]+):([^":]+):([^"]+)"/gm)) {
+  const [, group, artifact] = m;
+  const version = m[3].replace(/\$(\w+)/g, (_, v) => gradleVars[v] || '');
+  const rule = GRADLE_LICENSES.find(([re]) => re.test(group));
+  if (!rule) throw new Error(`${group}:${artifact} has no licence rule in scripts/gen-licenses.js`);
+  // Modules of one family (androidx.media3:*) share a version and a licence, so they are one row.
+  const family = group.startsWith('androidx.media3') ? group : `${group}:${artifact}`;
+  if (seenGradle.has(family)) continue;
+  seenGradle.add(family);
+  rows.push({ name: family, version, license: rule[1], url: rule[2] });
+}
+// What the app downloads or unpacks at run time instead of compiling in. yt-dlp is fetched and updated by the app (The
+// Unlicense, https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE); the youtubedl-android library carries the CPython
+// 3.12 runtime that runs it (PSF-2.0, https://docs.python.org/3/license.html).
+rows.push({ name: 'yt-dlp', version: 'updated in the app', license: 'Unlicense', url: 'https://github.com/yt-dlp/yt-dlp' });
+rows.push({ name: 'CPython', version: '3.12', license: 'PSF-2.0', url: 'https://www.python.org/' });
+// Rust crates maglev-core declares itself, plus the TLS stack and root certificates reqwest and librqbit build on.
+// Versions come from Cargo.lock; licences are what each crate declares on crates.io, read when this list was written.
+const CRATES = {
+  tokio: 'MIT',
+  futures: 'MIT OR Apache-2.0',
+  jni: 'MIT OR Apache-2.0',
+  serde: 'MIT OR Apache-2.0',
+  serde_json: 'MIT OR Apache-2.0',
+  parking_lot: 'MIT OR Apache-2.0',
+  bytes: 'MIT',
+  tracing: 'MIT',
+  reqwest: 'MIT OR Apache-2.0',
+  libc: 'MIT OR Apache-2.0',
+  roxmltree: 'MIT OR Apache-2.0',
+  aes: 'MIT OR Apache-2.0',
+  cbc: 'MIT OR Apache-2.0',
+  'arc-swap': 'MIT OR Apache-2.0',
+  rustls: 'Apache-2.0 OR ISC OR MIT',
+  ring: 'Apache-2.0 AND ISC',
+  'webpki-roots': 'CDLA-Permissive-2.0',
+};
+for (const [crate, license] of Object.entries(CRATES)) {
+  rows.push({ name: crate, version: locked(crate), license, url: `https://crates.io/crates/${crate}` });
+}
 
 rows.sort((a, b) => a.name.localeCompare(b.name));
 const q = (s) => JSON.stringify(s);
