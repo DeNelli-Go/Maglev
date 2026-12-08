@@ -76,7 +76,9 @@ row() {
     [ -n "$log" ] && echo "$log" | tail -n 6 | sed 's/^/        /'
     FAILED=$((FAILED + 1))
   fi
-  [ "$got" != "closed" ] && on_phone input keyevent KEYCODE_BACK
+  # Home and a force-stop between rows, so a card or a read left over from this row never answers the next one.
+  on_phone input keyevent KEYCODE_HOME
+  on_phone am force-stop "$PKG" >/dev/null 2>&1 || true
   sleep 1
 }
 
