@@ -34,6 +34,7 @@ import com.maglev.engine.service.CompletionPolicy
 import com.maglev.engine.service.DownloadBatch
 import com.maglev.engine.service.DownloadNoticeModel
 import com.maglev.engine.service.NoticeFollow
+import com.maglev.engine.service.NoticeGate
 import com.maglev.engine.service.NoticeIds
 import com.maglev.engine.service.NoticePoster
 import com.maglev.engine.service.NoticePrefs
@@ -1466,6 +1467,11 @@ object EngineHost {
     /** Hands a finished batch to the poster, with the file's Open action when exactly one file was saved. */
     private fun deliverBatchDone(done: DownloadBatch.Done) {
         val open = if (done.saved.size == 1) finishOpen[done.saved[0].key] else null
+        // While Transfers is on screen its rows turn Done in front of the person: "N saved" would say it twice.
+        if (ctx?.let { NoticeGate.screenShows(it) } == true) {
+            done.saved.forEach { finishOpen.remove(it.key) }
+            return
+        }
         // One lock for read, update and post, so a late correction of the old notice can't land after this newer one.
         synchronized(batchDoneLock) {
             // The new notice replaces the old one in place, so only its own items can take it away.
@@ -2697,6 +2703,8 @@ object EngineHost {
     /** Service action ACTION_SCHEDULE_RESUME: the schedule allows transfers again. */
     fun scheduleResume() {
         val c = ctx ?: return
+        // The work starts now, so "Scheduled downloads are ready" has nothing left to ask.
+        Notifications.cancel(c, Notifications.ID_SCHEDULE_READY)
         ScheduleManager.resetResumeThrottle()
         scheduleIdleSince = 0L
         if (!ScheduleManager.state(c).paused) ScheduleManager.setHeld(c, false)
@@ -2750,6 +2758,8 @@ object EngineHost {
     fun drainFeedAdds() {
         scope.launch {
             val c = ctx ?: return@launch
+            // The matches are being downloaded now, so their "Tap to download" notices go.
+            Notifications.cancelFeedMatches(c)
             if (!initialized) {
                 val res = startEngine("")
                 if (!isOk(res)) {

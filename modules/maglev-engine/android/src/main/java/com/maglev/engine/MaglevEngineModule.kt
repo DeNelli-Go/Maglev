@@ -667,12 +667,17 @@ class MaglevEngineModule : Module() {
             val err = if (c == null) "Module is not attached" else PermissionHelper.openLiveUpdateSettings(c)
             promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
         }
+        // From Transfers: while it is on screen, notifications don't repeat what it shows (service/NoticeGate.kt).
+        AsyncFunction("setTransfersOnScreen") { onScreen: Boolean, promise: Promise ->
+            context?.let { com.maglev.engine.service.NoticeGate.setTransfersOnScreen(it, onScreen) }
+            promise.resolve(mapOf("ok" to true))
+        }
+
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
-            val err = if (c == null) "Module is not attached" else if (channel == "problems") {
-                // The channel is made on first use; the settings page for one that doesn't exist yet would be empty.
-                com.maglev.engine.videosites.VideoNotices.ensureChannel(c)
-                Notifications.openChannelSettings(c, com.maglev.engine.videosites.VideoNotices.CH_PROBLEMS)
+            val err = if (c == null) "Module is not attached" else if (channel == "problems" || channel == "needs_you") {
+                // Problems folded into Needs you; the old name still opens the channel that now holds those notices.
+                Notifications.openChannelSettings(c, Notifications.CH_NEEDS_YOU)
             } else {
                 Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
             }

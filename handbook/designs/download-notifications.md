@@ -1,5 +1,7 @@
 # Download notifications
 
+> Channels, ids and when a notice is skipped while Transfers is on screen were changed later by [message-bar.md](message-bar.md).
+
 Not built yet. This page is the build spec. Where it says "must", a pull request that breaks it will not be merged.
 
 The owner approved the look in the mockup, [download-notifications.html](download-notifications.html). Open it next to this page. The mockup is the source of truth for wording, action order and the bar. This page adds what the mockup can't show: where every number comes from, how often Android may be told, which notification ids exist, how they are cleaned up, the setting, and the order to build it in.

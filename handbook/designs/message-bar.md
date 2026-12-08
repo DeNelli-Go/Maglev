@@ -137,7 +137,7 @@ The service's notice is the one for all running work, as today. **One per downlo
 
 ### Ids
 
-Fixed ids stay where they are (4100–4109, 4998, 4999). Every hashed id gets its own band of 0x10000 above them, so no two kinds can collide:
+Fixed ids stay where they are (4100–4109, 4201–4203 for Updates, 4998, 4999). Every hashed id gets its own band of 0x10000 above them, so no two kinds can collide:
 
 | Band | Kind |
 |---|---|
