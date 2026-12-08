@@ -349,7 +349,7 @@ async function main() {
     /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)
       && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /if \(!j\.optBoolean\("anyway"\)\) \(audio\?\.needBytes \?: option\?\.estBytes\)/.test(jobs));
   check('video card: a JioSaavn album or list is a playlist on the card and in its job (Choose videos, not the first song)',
-    /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(url\)/.test(flow) && /if \(VideoHosts\.isPlaylist\(url\)\) \{ playlist\(c, id\)/.test(jobs));
+    /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(flow) && /if \(VideoHosts\.isPlaylist\(c, url\)\) \{ playlist\(c, id\)/.test(jobs));
   const qtext = read(ENGINE_KT + 'share/QuickShareText.kt');
   check('video card: Snapchat errors have their own title and body and end on Close',
     /"SITE_SNAPCHAT_DOWN" -> "Try Snapchat again later"/.test(qtext) && /"SITE_SNAPCHAT_STORY" -> "Snapchat stories and profiles can't be saved\."/.test(qtext)

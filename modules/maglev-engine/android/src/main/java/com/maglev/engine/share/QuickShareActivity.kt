@@ -488,7 +488,8 @@ class QuickShareActivity : Activity() {
      */
     private fun shareDirect(url: String) {
         val app = applicationContext
-        val audio = QuickSharePrefs.videoType(app) == "audio"
+        // A music site's song saves as audio, as its card opens on Audio.
+        val audio = QuickSharePrefs.videoType(app) == "audio" || VideoHosts.isMusic(app, url)
         val quality = QuickSharePrefs.videoQuality(app)
         // Ask each time is a promise to ask, for pictures only: with Save as on Audio there is nothing to ask.
         if (!audio && quality == "ask") {

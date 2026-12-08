@@ -2194,6 +2194,7 @@ export const recognisedCopy = {
   video: (site: string) => `${site} video`,
   post: (site: string) => `${site} post`,
   song: (site: string) => `${site} song`,
+  songs: (site: string) => `${site} album or playlist`,
   /** Any other address. */
   other: (host: string) => `Link to ${host}`,
 };

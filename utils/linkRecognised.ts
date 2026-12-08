@@ -1,6 +1,7 @@
 // What the Add a link field says it recognised, from the link alone (no network). Plain node can import this file.
 import { recognisedCopy } from '../constants/copy.ts';
-import { isVideoLink, videoSiteName } from './videoSites.ts';
+import { isPlaylistUrl } from './videoPlaylist.ts';
+import { isMusicLink, isVideoLink, videoSiteName } from './videoSites.ts';
 
 /** Sites whose pages are posts rather than videos. */
 const POST_SITES = new Set(['Instagram', 'X', 'Reddit', 'Tumblr', 'LinkedIn']);
@@ -21,10 +22,10 @@ export function recognisedLink(text: string): string | null {
   if (!/^https?:\/\//i.test(u)) return null;
   const host = hostOf(u);
   if (!/\.[a-z]{2,}$/i.test(host)) return null;
-  // Checked first: JioSaavn is also a video-site host now, but its pages are songs.
-  if (host === 'jiosaavn.com' || host.endsWith('.jiosaavn.com')) return recognisedCopy.song('JioSaavn');
   if (isVideoLink(u)) {
     const site = videoSiteName(u);
+    // A music site's pages are songs, or an album or playlist of them.
+    if (site && isMusicLink(u)) return isPlaylistUrl(u) ? recognisedCopy.songs(site) : recognisedCopy.song(site);
     if (site) return POST_SITES.has(site) ? recognisedCopy.post(site) : recognisedCopy.video(site);
   }
   return recognisedCopy.other(host);

@@ -38,7 +38,7 @@ import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
-  videoSiteErrorAction, videoSiteErrorMessage, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, type SoundQuality, type VideoSiteErrorDetails,
+  videoSiteErrorAction, videoSiteErrorMessage, isMusicLink, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, type SoundQuality, type VideoSiteErrorDetails,
   type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -124,7 +124,8 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
   const [trackKey, setTrackKey] = useState<string | null>(null);
   const [tier, setTier] = useState<SoundQuality | null>(null);
   const [pickKey, setPickKey] = useState<string | null>(null);
-  const [mode, setMode] = useState<DownloadMode>(videoPrefs.videoType);
+  // A music site's song opens on Audio, also where it has a picture (YouTube Music), as on the share card.
+  const [mode, setMode] = useState<DownloadMode>(isMusicLink(url) ? 'audio' : videoPrefs.videoType);
   // Audio only: the format, the rung and the MP3 bitrate the person picked on this screen. Null means "still the setting",
   // so a format the video can't make falls back with a note instead of being treated as a pick.
   const [formatPick, setFormatPick] = useState<AudioFormatPref | null>(null);

@@ -84,18 +84,19 @@ class VideoSitesTest {
     }
 
     @Test fun jioSaavnAlbumsAndListsArePlaylists() {
+        val hosts = VideoHosts.parse(java.io.File("../../../constants/videoHosts.json").readText())
         for (u in listOf(
             "https://www.jiosaavn.com/album/96/buIOjYZDrNA_",
             "https://www.jiosaavn.com/s/playlist/2279fbe391defa793ad7076929a2f5c9/mood-english/LlJ8ZWT1ibN5084vKHRj2Q__",
             "https://www.jiosaavn.com/featured/taaza-tunes/Me5RridRfDk_",
             "https://www.jiosaavn.com/artist/krsna-songs/rYLBEve2z3U_",
         )) {
-            assertTrue(u, VideoHosts.isJioSaavnList(u))
-            assertTrue(u, VideoHosts.isPlaylist(u))
+            assertTrue(u, VideoHosts.isSongList(hosts, u))
+            assertTrue(u, VideoHosts.isPlaylist(hosts, u))
         }
-        assertFalse(VideoHosts.isPlaylist("https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk"))
-        assertFalse(VideoHosts.isPlaylist("https://evil.test/album/a/b"))
-        assertTrue(VideoHosts.isPlaylist("https://www.youtube.com/playlist?list=PL123"))
+        assertFalse(VideoHosts.isPlaylist(hosts, "https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk"))
+        assertFalse(VideoHosts.isPlaylist(hosts, "https://evil.test/album/a/b"))
+        assertTrue(VideoHosts.isPlaylist(hosts, "https://www.youtube.com/playlist?list=PL123"))
     }
 
     @Test fun aListEntryLosesYtDlpsOwnFragment() {

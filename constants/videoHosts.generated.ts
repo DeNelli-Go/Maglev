@@ -5,6 +5,10 @@ export interface VideoHostRule {
   name: string;
   /** A regular expression on the path (no query) that one video's page matches. */
   path: string;
+  /** A music site: its links open on Audio and are called songs. */
+  music?: boolean;
+  /** A regular expression on the path of an album or playlist page, which opens Choose videos. */
+  list?: string;
 }
 
 export const VIDEO_HOST_RULES: readonly VideoHostRule[] = [
@@ -26,8 +30,8 @@ export const VIDEO_HOST_RULES: readonly VideoHostRule[] = [
   { host: "rumble.com", name: "Rumble", path: "^/(?:v[A-Za-z0-9]+-[^/]*\\.html$|embed/[\\w.-]+)" },
   { host: "bilibili.com", name: "Bilibili", path: "^/video/(?:BV\\w+|av\\d+)" },
   { host: "b23.tv", name: "Bilibili", path: "^/[\\w-]+" },
-  { host: "jiosaavn.com", name: "JioSaavn", path: "^/(?:song|s/song|album|artist|featured|s/playlist)/[^/]+" },
-  { host: "saavn.com", name: "JioSaavn", path: "^/(?:song|s/song|album|artist|featured|s/playlist)/[^/]+" },
+  { host: "jiosaavn.com", name: "JioSaavn", path: "^/(?:song|s/song|album|artist|featured|s/playlist)/[^/]+", music: true, list: "^/(?:album|artist|featured|s/playlist/[^/]+)/[^/]+/[^/]+" },
+  { host: "saavn.com", name: "JioSaavn", path: "^/(?:song|s/song|album|artist|featured|s/playlist)/[^/]+", music: true, list: "^/(?:album|artist|featured|s/playlist/[^/]+)/[^/]+/[^/]+" },
   { host: "snapchat.com", name: "Snapchat", path: "^/(?:(?:@[^/]+/)?spotlight/[\\w-]+|t/[\\w-]+|add/[^/]+|@[^/]+)" },
   { host: "story.snapchat.com", name: "Snapchat", path: "^/[^/]+" },
   { host: "pinterest.com", name: "Pinterest", path: "^/pin/\\d+" },
