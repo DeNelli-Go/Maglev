@@ -627,6 +627,7 @@ Rust picks the code and writes a plain-English `message`. For Rust's torrent and
 | `UNSUPPORTED`, `INVALID_ARGUMENT`, `INVALID_STATE`, `NOT_READY`, `INTERNAL` | Rust, Kotlin | Programming or timing errors. `INTERNAL` also covers a Rust panic. |
 | `HTTP_STATUS`, `AUTH_REQUIRED`, `LINK_REFUSED`, `LINK_EXPIRED`, `FILE_CHANGED`, `NOT_A_FILE`, `CHECKSUM_MISMATCH`, `STALLED`, `LAN_ADDRESS`, `LOCAL_REDIRECT`, `BLOCKED` | Rust (`http_dl`); Kotlin sends `BLOCKED` too, for updates and filter lists | Link download failures. |
 | `IS_STREAM` | Rust (`http_dl`) | `probeUrl` only: the link is a video playlist, so the caller opens the stream sheet. A download already in the list that meets a playlist still fails with `NOT_A_FILE`. |
+| `SHARE_PRIVATE`, `SHARE_QUOTA`, `SHARE_NOT_A_FILE`, `SHARE_FOLDER`, `SHARE_GONE`, `SHARE_CHANGED` | Rust (`http_dl/share_link.rs`) | Cloud share links (Google Drive, MediaFire, OneDrive and SharePoint): the file is private or its downloads are off; Drive's download quota for the file is used up; a Google Docs, Sheets, Slides or Forms link; a folder link; the file was deleted or the link is wrong; a page Maglev can't read (the host changed it, or MediaFire asked for a browser check). From `probeUrl`, and on a download's `error`. See "Cloud share links" below. |
 | `STORAGE_UNAVAILABLE`, `FILE_TOO_LARGE` | Rust (`http_dl`) | Folder gone (SD card out); file over the 4 GB FAT32 limit. |
 | `COPY_FAILED` | Kotlin (`exportTorrent`) | Saving into the chosen folder didn't finish (a folder is in the way, the provider refused the write or the rename). The message says which; saving again is safe. A folder that can't be opened at all stays `PERMISSION`. |
 | `STREAM_PROTECTED`, `STREAM_LIVE`, `STREAM_UNSUPPORTED`, `MUX_FAILED` | Rust | HLS/DASH: DRM or unknown encryption; a live stream; an unreadable stream; joining video and audio failed. |
@@ -696,11 +697,26 @@ Search and Feeds use a short notice instead of a screen.
 | `AUTH_REQUIRED` | This link needs you to sign in again. Paste the link again. | Paste new link |
 | `LINK_REFUSED` (state `error`) | The site refused this link. Open its page again, then retry. | Paste new link |
 | `STALLED` | The server stopped sending data. | Retry |
+| `SHARE_PRIVATE` | This file is private. Ask the owner to share it with anyone who has the link. | Paste new link |
+| `SHARE_QUOTA` | Google says too many people downloaded this today. Try later. | Retry |
+| `SHARE_NOT_A_FILE` | This is a Google Docs file, not a download. | Remove |
+| `SHARE_FOLDER` | This link is a folder. Share a link to each file instead. | Remove |
+| `SHARE_GONE` | This file was deleted, or the link is wrong. | Paste new link |
+| `SHARE_CHANGED` | Maglev couldn't find the file on this page. Try again later. | Retry |
 | `fileMissing` (state `finished`) | File deleted outside Maglev | Download again, Remove from list. Open, Share and Find subtitles are hidden. |
 | state `needs_link` | One of: "Needs sign-in · Paste new link" (`AUTH_REQUIRED`), "Site refused · Paste new link" (`LINK_REFUSED`), "Link expired · Paste new link", and for a video site that can fetch a fresh link, "Video sites need an update" (`LINK_REFUSED`) or "Link expired · Update" | **Update** then **Paste new link** for a video site with a known page; **Paste new link** alone otherwise |
 | `NO_APP` (on Open) | No app on this phone can open this file. | none |
 
 A 429 or 503 on the check says "The server is busy right now. Try again in a moment." and keeps Retry. The quick share card asks the same way and sorts the answer: a file gets the file card, `NOT_A_FILE` gets the page card, 429 or 503 gets "The server is busy", and any other failure or no answer in 5 seconds gets "Couldn't check this link". The last two cards have Try again (`specs/share-card`).
+
+#### Cloud share links
+
+A Google Drive (`drive.google.com/file/d/…`, `open?id=`, `uc?id=`, `drive.usercontent.google.com/download?id=`), MediaFire (`mediafire.com/file/…`, `/download/…`, `/?key`) or OneDrive (`1drv.ms/…`, `onedrive.live.com` share links, `*.sharepoint.com/:x:/…`) link opens the host's page, not the file. Rust recognises these links (`http_dl/share_link.rs`, pure, no network) and reads them to the file's own address before any request for bytes: `probeUrl`, the probe of a new download, Change link (`refreshDownloadUrl`) and the transfer itself. No boundary function changes: `probeUrl` answers with the file's name and size, or with one of the `SHARE_*` codes and its message. Rules (model: [specs/cloud-share-links](../specs/cloud-share-links/README.md)):
+
+- The download's link stays the share link, in memory and on disk. The address found behind it, and any cookie the host set on the way (OneDrive needs its own), live in memory only: the host signs that address and the signature runs out. A restart, Retry, Change link, and a direct address that answers 401, 403, 404 or 410 or a page instead of bytes all read the share link again (the last at most once per transfer, then the answer is judged as for any link).
+- An answer is the file only when the host says so (`Content-Disposition`, or a type that is not a web page). Any other page is read (Drive's "can't scan for viruses" form, MediaFire's download button) or ends on a `SHARE_*` code. A page is never saved as the file.
+- Drive: `drive.usercontent.google.com/download?id=ID&export=download`, then the warning page's form when the file is too large to scan. MediaFire: the page's `#downloadButton` (`href`, or base64 in `data-scrambled-url`); `/error.php?errno=999` is private, any other errno is gone. OneDrive: the link with `download=1`, with the cookies its own redirects set. A redirect to `accounts.google.com`, `login.live.com` or `login.microsoftonline.com` is `SHARE_PRIVATE`. No API key, no sign-in and no other host is used: every request goes to the link's host or where it redirects.
+- A folder link and a Docs, Sheets, Slides or Forms link end on `SHARE_FOLDER` and `SHARE_NOT_A_FILE` without a request.
 
 ### Filter lists (`app/settings/browser-blocklists.tsx`, `constants/browserSettingsCopy.ts`)
 
