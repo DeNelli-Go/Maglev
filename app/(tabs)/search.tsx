@@ -990,7 +990,8 @@ export default function SearchScreen() {
         onReset={() => {
           setSourceFilter(null);
           setSizeFilter({});
-          setHideNoShare(true);
+          updatePrefs({ sort: 'best', hideDead: true });
+          setRankTick((n) => n + 1);
         }}
       />
       <ResultPreviewSheet

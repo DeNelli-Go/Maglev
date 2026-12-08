@@ -243,7 +243,7 @@ async function main() {
   check('elapsed seconds', m.formatElapsed(45) === '45s');
   check('elapsed minutes', m.formatElapsed(185) === '3m 05s', m.formatElapsed(185));
   check('elapsed hours', m.formatElapsed(3720) === '1h 02m', m.formatElapsed(3720));
-  check('resolving line', m.resolvingLine(7, 12) === 'Looking for peers · 7 found · 12s');
+  check('resolving line', m.resolvingLine(7, 12) === 'Looking for people sharing it · trying 7 addresses · 12s');
 
   check('stuck magnet: line and banner after two minutes', m.resolvingLine(null, 130).startsWith('No one has sent the file list') && m.stuckMagnetBanner({ secs: 119 }) === null && m.stuckMagnetBanner({ secs: 120, pageUrl: 'https://a.test/p', torrentUrl: 'https://a.test/t.torrent' }).buttons.map((b) => b.id).join() === 'tryTorrent,openPage' && m.stuckMagnetBanner({ secs: 200 }).buttons.length === 0);
 

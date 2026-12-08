@@ -59,7 +59,7 @@ export function ResolveProgress({ infoHash, starting, onStartNow, onCancel, sort
 
   let line: string | null = null;
   if (infoHash && activity !== undefined) {
-    line = activity && activity.dht ? `Looking for peers · ${activity.peersFound} found` : 'Asking trackers…';
+    line = activity && activity.dht ? `Looking for people sharing it${activity.peersFound > 0 ? ` · trying ${activity.peersFound.toLocaleString('en-US')} ${activity.peersFound === 1 ? 'address' : 'addresses'}` : ''}` : 'Asking trackers…';
   }
   const showStartNow = !!infoHash && elapsed >= START_NOW_AFTER_MS;
 
