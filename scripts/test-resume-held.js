@@ -41,6 +41,17 @@ const row = (o = {}) => ({
   check('files_missing never leads with Done: the card counts the missing files in the warning tone', s.lead === 'Files missing' && !s.pct && s.tone === 'warning' && s.value === '24.0 GB', JSON.stringify(s));
   check('files_missing says "1 file missing" and "N files missing"', model.torrentStatus(row({ pausedBy: 'files_missing', health: 'files_missing', missingFiles: 1 }), '—').lead === '1 file missing' && model.torrentStatus(row({ pausedBy: 'files_missing', health: 'files_missing', missingFiles: 3 }), '—').lead === '3 files missing');
   check('files_missing under a user pause is still not Done', model.torrentStatus(row({ pausedBy: 'user', health: 'files_missing', missingFiles: 2 }), '—').lead === '2 files missing');
+  // A seed-limit stop keeps its pause reason and the engine reads it as COMPLETED; seeding is stopped a tick after the scan.
+  for (const [state, pausedBy] of [['COMPLETED', 'seed_limit'], ['PAUSED', 'seed_limit'], ['SEEDING', null], ['COMPLETED', null]]) {
+    const gone = row({ state, pausedBy, health: 'files_missing', missingFiles: 2 });
+    check(`${state}/${pausedBy} with files gone: "2 files missing", Fix files, not Done, not cleared`,
+      model.torrentStatus(gone, '—').lead === '2 files missing' && model.torrentCardAction(gone)?.label === 'Fix files'
+        && !model.matchesFilter(gone, 'done') && !model.matchesFilter(gone, 'seeding') && model.matchesFilter(gone, 'paused')
+        && model.finishedTransfers([gone]).torrents.length === 0);
+  }
+  const counted = row({ state: 'COMPLETED', pausedBy: 'seed_limit', health: null, missingFiles: 1 });
+  check('a counted missing file alone is enough to stop reading Done', model.torrentStatus(counted, '—').lead === '1 file missing' && !model.matchesFilter(counted, 'done'));
+  check('a seed-limit stop with every file in place stays Done and is cleared', model.matchesFilter(row({ state: 'COMPLETED', pausedBy: 'seed_limit', health: null }), 'done'));
   s = model.torrentStatus(row({ pausedBy: 'files_foreign', health: 'files_foreign' }), '—');
   check('finished + files_foreign: "Done · Needs your choice"', s.lead === 'Done · Needs your choice' && !s.pct, JSON.stringify(s));
   s = model.torrentStatus(row({ pausedBy: 'user', health: null }), '—');
