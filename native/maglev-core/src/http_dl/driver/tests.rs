@@ -359,9 +359,23 @@ fn remove_keeps_or_deletes_the_files() {
     let rec = DlRecord { name: "a.bin".into(), folder: d.to_string_lossy().into_owned(), ..DlRecord::default() };
     std::fs::write(d.join("a.bin.part"), b"1").unwrap();
     std::fs::write(d.join("a.bin.maglev-dl.json"), b"{}").unwrap();
+    // An unfinished download loses its half file even when the user didn't ask for files to go.
     delete_files(&rec, false, false);
-    assert!(d.join("a.bin.part").exists());
+    assert!(!d.join("a.bin.part").exists());
     assert!(!d.join("a.bin.maglev-dl.json").exists());
+    // One waiting on a file already in the folder keeps it: the part may be another app's.
+    std::fs::write(d.join("a.bin.part"), b"1").unwrap();
+    let waiting = DlRecord { existing: Some(crate::http_dl::existing::Existing {
+            kind: crate::http_dl::existing::Kind::Part,
+            own: false,
+            checked: false,
+            size: None,
+            height: None,
+            duration_secs: None,
+            tracks: Vec::new(),
+        }), ..rec.clone() };
+    delete_files(&waiting, false, false);
+    assert!(d.join("a.bin.part").exists());
     delete_files(&rec, true, false);
     assert!(!d.join("a.bin.part").exists());
     std::fs::write(d.join("a.bin"), b"done").unwrap();
