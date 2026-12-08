@@ -40,9 +40,9 @@ use crate::debrid::jobs::{now_ms as debrid_now_ms, DebridJobs, NotCached, Settin
 use crate::debrid::signin::SignIn;
 use crate::http_dl::{AddedDownload, Downloads, ProbeResult};
 use crate::file_health::{
-    bitfield_complete, classify_files, folder_scannable, health_change, lost_while_closed, may_have_had_data,
-    refresh_mtimes, rollup, scan_owns,
-    settle_recheck, snapshot_step, stat_path, FileProbe, FileStamp, FileState, HealthChange, HealthStore, OnDisk,
+    bitfield_complete, classify_files, folder_scannable, grow_missing, health_change, lost_while_closed,
+    may_have_had_data, missing_count, refresh_mtimes, release_for_download, rollup, scan_owns, settle_recheck,
+    start_missing_recheck, snapshot_step, stat_path, FileProbe, FileStamp, FileState, HealthChange, HealthStore, OnDisk,
     SnapshotStep, StartFile,
 };
 use crate::meta::{write_atomic, MetaStore, PendingAdd, TorrentMeta};
@@ -919,7 +919,7 @@ fn mismatch_of(m: &TorrentMeta) -> Vec<u32> {
 /// How many files are gone while `files_missing` holds the torrent; 0 when none are known (the card then says
 /// "Files missing" without a number).
 fn missing_of(m: &TorrentMeta) -> u32 {
-    if m.health.as_deref() == Some(HEALTH_FILES_MISSING) { u32::try_from(m.lost_files.len()).unwrap_or(u32::MAX) } else { 0 }
+    missing_count(m)
 }
 
 /// A folder answer that would meet a file bigger than the torrent's file of the same name. Refused like an
@@ -996,6 +996,7 @@ impl MaglevEngine {
             meta.update(id, |m| {
                 m.health = Some(HEALTH_FILES_MISSING.to_string());
                 m.lost_files = files.clone();
+                grow_missing(m, files);
                 if m.paused_by.is_none() {
                     m.paused_by = Some(HEALTH_FILES_MISSING.to_string());
                 }

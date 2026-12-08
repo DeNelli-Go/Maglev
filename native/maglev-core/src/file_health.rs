@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::meta::{write_atomic, TorrentMeta};
-use crate::scheduler::{HEALTH_FILES_CHANGED, HEALTH_FILES_MISSING};
+use crate::scheduler::{HEALTH_FILES_CHANGED, HEALTH_FILES_MISSING, PAUSED_BY_SEED_LIMIT};
 
 pub const SIDECAR_FILE: &str = "maglev-filehealth.json";
 
@@ -166,11 +166,69 @@ pub fn is_file_health_tag(tag: &str) -> bool {
 pub fn settle_recheck(m: &mut TorrentMeta, finished: bool) -> bool {
     m.health = None;
     m.lost_files.clear();
+    m.missing.clear();
     if m.paused_by.as_deref().map(is_file_health_tag).unwrap_or(false) {
         m.paused_by = None;
         m.queued = true;
     }
     finished
+}
+
+/// Adds files found gone to the count while `files_missing` holds the torrent. The count only grows: a file that a
+/// scan couldn't look at this time (a stat that failed) stays counted, so the card's number never drops on its own.
+/// Nothing is written for a torrent the tag doesn't hold. Returns true when the count changed.
+pub fn grow_missing(m: &mut TorrentMeta, found: &[u32]) -> bool {
+    if m.health.as_deref() != Some(HEALTH_FILES_MISSING) {
+        return false;
+    }
+    let mut changed = false;
+    for i in found {
+        if !m.missing.contains(i) {
+            m.missing.push(*i);
+            changed = true;
+        }
+    }
+    if changed {
+        m.missing.sort_unstable();
+    }
+    changed
+}
+
+/// How many files the card says are gone: the ones counted while the tag holds and the ones found gone at engine
+/// start, each once. 0 for a torrent the tag doesn't hold.
+pub fn missing_count(m: &TorrentMeta) -> u32 {
+    if m.health.as_deref() != Some(HEALTH_FILES_MISSING) {
+        return 0;
+    }
+    let extra = m.lost_files.iter().filter(|i| !m.missing.contains(i)).count();
+    u32::try_from(m.missing.len() + extra).unwrap_or(u32::MAX)
+}
+
+/// The user answered missing files with a download (Use same folder, or a Recheck): any pause goes the way Resume
+/// takes it away, so the missing files really download. A seed-limit stop is waived like Resume waives it, or the
+/// planner would stop the torrent again before a byte came in.
+pub fn release_for_download(m: &mut TorrentMeta) {
+    if m.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) {
+        m.limits_waived = true;
+    }
+    m.paused_by = None;
+    m.queued = true;
+    m.user_gen = m.user_gen.wrapping_add(1);
+}
+
+/// A Recheck the user asked for on a torrent that `files_missing` holds, applied as the torrent is added back. The
+/// tag, the files found gone and the count go at once: librqbit's check now decides which pieces are there, and the
+/// add makes the deleted files again so they download. Waiting for the check to end instead would leave a long check
+/// held by files the old count still names. Returns false and changes nothing for any other torrent.
+pub fn start_missing_recheck(m: &mut TorrentMeta) -> bool {
+    if m.health.as_deref() != Some(HEALTH_FILES_MISSING) {
+        return false;
+    }
+    m.health = None;
+    m.lost_files.clear();
+    m.missing.clear();
+    release_for_download(m);
+    true
 }
 
 /// True when the scan may look at a torrent whose health is `current`. Storage and no-peers tags
@@ -511,6 +569,55 @@ mod tests {
         assert!(settle_recheck(&mut m, true));
         assert_eq!(m.health, None);
         assert_eq!(m.paused_by.as_deref(), Some("user"));
+    }
+
+    #[test]
+    fn the_missing_count_only_grows_while_the_tag_holds() {
+        let mut m = TorrentMeta::default();
+        // No tag: nothing is counted.
+        assert!(!grow_missing(&mut m, &[1]));
+        assert_eq!(missing_count(&m), 0);
+        m.health = Some("files_missing".to_string());
+        assert!(grow_missing(&mut m, &[2, 0]));
+        assert_eq!(m.missing, vec![0, 2]);
+        // The next scan couldn't stat file 2 (Unknown, so not in its list): file 2 stays counted.
+        let probes = [probe(0, OnDisk::Absent), probe(2, OnDisk::Unknown)];
+        let found: Vec<u32> = classify_files(&probes, true, None)
+            .into_iter()
+            .filter(|(_, s)| *s == FileState::Missing)
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(found, vec![0]);
+        assert!(!grow_missing(&mut m, &found));
+        assert_eq!(missing_count(&m), 2);
+        // Files found gone at engine start count once, beside the scan's.
+        m.lost_files = vec![2, 5];
+        assert_eq!(missing_count(&m), 3);
+        // The tag going takes the count with it.
+        settle_recheck(&mut m, false);
+        assert_eq!(missing_count(&m), 0);
+        assert!(m.missing.is_empty() && m.lost_files.is_empty());
+    }
+
+    #[test]
+    fn a_recheck_of_missing_files_lets_the_torrent_go_at_once_and_lifts_a_seed_limit() {
+        let mut m = TorrentMeta::default();
+        m.health = Some("files_missing".to_string());
+        m.paused_by = Some("seed_limit".to_string());
+        m.lost_files = vec![1];
+        m.missing = vec![1, 2];
+        assert!(start_missing_recheck(&mut m));
+        assert_eq!(m.health, None);
+        assert!(m.lost_files.is_empty() && m.missing.is_empty());
+        assert_eq!(m.paused_by, None);
+        assert!(m.limits_waived && m.queued);
+        // Another torrent's recheck changes nothing here.
+        let mut other = TorrentMeta::default();
+        other.health = Some("files_changed".to_string());
+        other.paused_by = Some("user".to_string());
+        assert!(!start_missing_recheck(&mut other));
+        assert_eq!(other.paused_by.as_deref(), Some("user"));
+        assert_eq!(other.health.as_deref(), Some("files_changed"));
     }
 
     #[test]

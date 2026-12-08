@@ -81,6 +81,12 @@ pub struct TorrentMeta {
     /// librqbit's own count for them is lost once it checks the torrent again, so this keeps them
     /// missing until the user chooses. Only read while `health` is `files_missing`.
     pub lost_files: Vec<u32>,
+    /// Files counted as gone while `files_missing` holds the torrent, by every path that finds them (the file scan,
+    /// Resume, the planner's start, engine start). Only the card's count ("2 files missing") reads it, so
+    /// `lost_files` keeps its one job. It only grows while the tag holds: a file one scan couldn't look at stays
+    /// counted. It goes with the tag, on the user's answer or a finished recheck.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<u32>,
     /// The folder a "Pick a folder" answer left the torrent's old files in. Shown on the torrent page
     /// while that folder exists.
     pub old_folder: Option<String>,

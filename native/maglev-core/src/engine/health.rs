@@ -152,6 +152,7 @@ impl MaglevEngine {
             m.health = tag.map(str::to_string);
             if tag != Some(HEALTH_FILES_MISSING) {
                 m.lost_files.clear();
+                m.missing.clear();
             }
         });
         self.save_meta();
@@ -182,6 +183,7 @@ impl MaglevEngine {
             m.health = tag.map(str::to_string);
             if tag != Some(HEALTH_FILES_MISSING) {
                 m.lost_files.clear();
+                m.missing.clear();
             }
             written = true;
         });
@@ -254,7 +256,7 @@ impl MaglevEngine {
             .collect();
         match health_change(health.as_deref(), found) {
             HealthChange::Keep => {
-                // Still missing: keep the count on the card in step with the files that are gone now.
+                // Still missing: count any file that went since the last scan.
                 if health.as_deref() == Some(HEALTH_FILES_MISSING) && found == Some(HEALTH_FILES_MISSING) {
                     self.remember_missing(id, &missing);
                 }
@@ -280,7 +282,7 @@ impl MaglevEngine {
             HealthChange::ClearMissing => {
                 // Every missing file is back. Check the torrent again, then let the planner resume it.
                 let rechecked =
-                    tokio::time::timeout(DELETE_TIMEOUT, self.recheck_async(id, h.info_hash(), h, None)).await;
+                    tokio::time::timeout(DELETE_TIMEOUT, self.recheck_async(id, h.info_hash(), h, None, false)).await;
                 match rechecked {
                     Ok(Ok(())) => {
                         self.set_meta_health(id, None);
@@ -296,16 +298,13 @@ impl MaglevEngine {
         }
     }
 
-    /// Stores which files a scan found gone while `files_missing` holds the torrent, so the snapshot can say how
-    /// many ("2 files missing") for files deleted while Maglev was open too, not only at engine start. Written
-    /// only while the tag still holds: a Recheck that cleared it must not get the list back.
-    fn remember_missing(&self, id: &str, missing: &[u32]) {
+    /// Counts files found gone while `files_missing` holds the torrent, so the snapshot can say how many ("2 files
+    /// missing") for files deleted while Maglev was open too. Only the count (`missing`) is written, never
+    /// `lost_files`, and only while the tag still holds: a Recheck that cleared it must not get the count back.
+    pub(super) fn remember_missing(&self, id: &str, missing: &[u32]) {
         let mut changed = false;
         self.meta.lock().update(id, |m| {
-            if m.health.as_deref() == Some(HEALTH_FILES_MISSING) && m.lost_files != missing {
-                m.lost_files = missing.to_vec();
-                changed = true;
-            }
+            changed = grow_missing(m, missing);
         });
         if changed {
             self.save_meta();
@@ -400,10 +399,12 @@ impl MaglevEngine {
                     // The files_missing check runs before the torrent may resume: if files are still
                     // gone the torrent stays stopped, now under the files_missing tag.
                     if let Some(hh) = &h {
-                        if self.files_missing(&id, hh).is_some() {
-                            self.meta
-                                .lock()
-                                .update(&id, |m| m.health = Some(HEALTH_FILES_MISSING.to_string()));
+                        let gone = self.missing_files_now(&id, hh);
+                        if !gone.is_empty() {
+                            self.meta.lock().update(&id, |m| {
+                                m.health = Some(HEALTH_FILES_MISSING.to_string());
+                                grow_missing(m, &gone);
+                            });
                         }
                     }
                 }
