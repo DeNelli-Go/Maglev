@@ -83,6 +83,7 @@ object VideoSites {
     }
     const val NO_VIDEO = "SITE_NO_VIDEO"
     const val FAILED = "SITE_FAILED"
+    const val NETWORK = "NETWORK"
     const val UNAVAILABLE = "VIDEO_SITES_UNAVAILABLE"
     /** A read failed while the library's built-in copy still runs: the sites refuse that copy. The screen offers Update now. */
     const val OUTDATED = "VIDEO_SITES_OUTDATED"
@@ -782,12 +783,22 @@ object VideoSites {
         } catch (t: Throwable) {
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
             val e = classify(t.message, acct?.use, SignInSites.siteOf(read.url))
+            // No network is the phone's problem, not the site's, and not the age of the built-in copy.
+            if (e.code == FAILED && isOffline(context)) throw VideoSitesException(NETWORK, "Connect to the internet, then try again.")
             // A plain failure on the built-in copy is almost always that copy's age, so say so instead of "Try again".
             if (e.code == FAILED && !YtDlpInstall.runsCheckedDownload(context)) throw VideoSitesException(OUTDATED, OUTDATED_MESSAGE)
             throw e
         }
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         return finish(resp, acct)
+    }
+
+    /** True when no network reaches the internet (airplane mode, no signal), so a failed read isn't blamed on the site. */
+    private fun isOffline(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
+        val net = cm.activeNetwork ?: return true
+        val caps = cm.getNetworkCapabilities(net) ?: return true
+        return !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     /** Sites whose yt-dlp read gives a photo post's own sizes (Instagram, Pinterest): read with no video allowed. */
