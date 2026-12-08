@@ -54,8 +54,11 @@ internal object OpusRoute {
 
     private const val WORK_DIR = "join"
 
-    /** What goes into the tags: [cover] is a JPEG already sized for a tag (see [Mp3Converter.prepareCover]), empty for none. */
-    class Spec(val title: String, val artist: String, val cover: ByteArray)
+    /**
+     * What goes into the tags: [cover] is a JPEG already sized for a tag (see [Mp3Converter.prepareCover]), empty for none;
+     * [lyrics] the song's words (plain, or LRC with timestamps), empty for none.
+     */
+    class Spec(val title: String, val artist: String, val cover: ByteArray, val lyrics: String = "")
 
     /** How one conversion went, for the log. Sizes only. */
     data class Report(val route: String, val bytes: Long)
@@ -158,7 +161,7 @@ internal object OpusRoute {
             } ?: throw StreamMuxer.MuxException(FAILED)
             val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else -1L
 
-            handle = NativeCore.nativeOpusOpen(dest.path, head, spec.title, spec.artist, spec.cover, "image/jpeg")
+            handle = NativeCore.nativeOpusOpen(dest.path, head, spec.title, spec.artist, spec.lyrics, spec.cover, "image/jpeg")
             if (handle == NATIVE_OPEN_NO_SPACE) { handle = 0L; throw StreamMuxer.MuxException(STORAGE_FULL) }
             if (handle <= 0L) { handle = 0L; throw StreamMuxer.MuxException(FAILED) }
 

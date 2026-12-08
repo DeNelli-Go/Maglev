@@ -115,21 +115,21 @@ object NativeCore {
     @JvmStatic external fun nativeMuxProgress(id: String, permille: Int): String
     // MP3 encoder (not JSON). Open returns a handle, 0 on failure and -1 when the storage is full. Encode and Finish return
     // 0 when done, 1 when the storage is full and 2 for any other failure. `title`, `artist` and `cover` may be empty.
-    @JvmStatic external fun nativeMp3Open(path: String, sampleRate: Int, channels: Int, kbps: Int, title: String, artist: String, cover: ByteArray): Long
+    @JvmStatic external fun nativeMp3Open(path: String, sampleRate: Int, channels: Int, kbps: Int, title: String, artist: String, lyrics: String, cover: ByteArray): Long
     @JvmStatic external fun nativeMp3Encode(handle: Long, pcm: ShortArray, count: Int): Int
     @JvmStatic external fun nativeMp3Finish(handle: Long): Int
     @JvmStatic external fun nativeMp3Abort(handle: Long)
     // Ogg Opus writer (not JSON). Open takes the OpusHead packet and writes the header pages; it returns a handle, 0 on
     // failure and -1 when the storage is full. Write and Finish return 0 when done, 1 when the storage is full and 2 for
     // any other failure. `title`, `artist` and `cover` may be empty.
-    @JvmStatic external fun nativeOpusOpen(path: String, head: ByteArray, title: String, artist: String, cover: ByteArray, coverMime: String): Long
+    @JvmStatic external fun nativeOpusOpen(path: String, head: ByteArray, title: String, artist: String, lyrics: String, cover: ByteArray, coverMime: String): Long
     @JvmStatic external fun nativeOpusWrite(handle: Long, packet: ByteArray): Int
     @JvmStatic external fun nativeOpusFinish(handle: Long): Int
     @JvmStatic external fun nativeOpusAbort(handle: Long)
     // MP4 and M4A tags (not JSON). Writes a copy of `src` at `dst` (which must not exist) with the title, artist, album,
-    // track number (0: none) and cover (JPEG or PNG, may be empty). Returns 0 done, 1 the storage is full, 2 any other
+    // track number (0: none), lyrics (may be empty) and cover (JPEG or PNG, may be empty). Returns 0 done, 1 the storage is full, 2 any other
     // failure, 3 not a plain MP4 it can tag (rewrite it with the muxer first). `audioOnly` refuses a picture track.
-    @JvmStatic external fun nativeMp4Tag(src: String, dst: String, title: String, artist: String, album: String, track: Int, cover: ByteArray, audioOnly: Boolean): Int
+    @JvmStatic external fun nativeMp4Tag(src: String, dst: String, title: String, artist: String, album: String, track: Int, lyrics: String, cover: ByteArray, audioOnly: Boolean): Int
     @JvmStatic external fun nativeSortPreview(requestJson: String): String
     @JvmStatic external fun nativeVersion(): String
     // The browser's filter engine (native/maglev-core/src/filters). Blocking calls, never on the main thread;
