@@ -268,7 +268,7 @@ Do: put the reason a transfer is not moving in the phrase ("Waiting for Wi-Fi").
 | Confirmation of something that just happened | Notice (toast) | "Link copied." |
 | Something that holds on Transfers and is not one download (storage, a rule, Boost, links being added, a copied link) | An item in the message bar | "Low space" with Free up space |
 
-Notices are raised through the engine context (`showNotice`) and drawn by the one `NoticeHost`, so every screen and sheet shares one place and one look. Their text lives in `constants/copy.ts` under `notices`. A notice with an action (Undo, Retry, Open settings) stays until it times out; a plain one has a dismiss button. Do not build a second toast.
+Notices are raised through the engine context (`showNotice`) and drawn by the one `NoticeHost`, so every screen and sheet shares one place and one look: a one-line snackbar (`Banner` with `compact`), the message and then, on the same row, its action as a text button or a dismiss button. Their text lives in `constants/copy.ts` under `notices`. A notice with an action (Undo, Retry, Open settings) stays until it times out; a plain one has a dismiss button. Do not build a second toast.
 
 A sheet scrolls when its content is taller than the screen allows, and shows its scrollbar on Android. A sheet that puts its own `ScrollView` or `FlatList` inside passes `scroll={false}`, so one vertical scroller is never nested in another. Sheets close by dragging down, the backdrop, back, or their own buttons. Give a sheet a `title`, and pass `returnFocusRef` so a screen reader returns to the control that opened it. Keep one primary button in it.
 
