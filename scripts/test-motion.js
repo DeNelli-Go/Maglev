@@ -126,6 +126,8 @@ async function main() {
   check('morph button: Add a link and the download options use it', /<MorphButton/.test(srcOf('app/add-download.tsx')) && /<MorphButton/.test(srcOf('app/download-options.tsx')));
   const train = srcOf('components/transfers/RefreshTrain.tsx');
   check('refresh train: the brand mark, never held by a minimum', /MARK_BODY/.test(train) && /useReduceMotion/.test(train) && !/setTimeout/.test(train));
+  check('refresh train: a refresh that ends at once still crosses in a readable time, from the start', K.REFRESH_MIN_CROSS_MS >= 800 && /REFRESH_MIN_CROSS_MS - \(Date\.now\(\) - startedAt\.current\)/.test(train));
+  check('refresh train: the platform spinner is moved off screen on Transfers and Feeds, not only made transparent', ['app/(tabs)/index.tsx', 'app/(tabs)/feeds.tsx'].every((f) => /progressViewOffset=\{HIDDEN_SPINNER_OFFSET\}/.test(srcOf(f))) && K.HIDDEN_SPINNER_OFFSET <= -200);
   check('refresh train: a refresh that outlasts the crossing keeps a still train until it ends', /setSettled\(true\)/.test(train) && /reduce \|\| settled \?/.test(train));
   const home = srcOf('app/(tabs)/index.tsx');
   check('Transfers: pull to refresh re-reads the list and ends with it', /<RefreshControl[^>]*onRefresh=\{pullRefresh\}/.test(home) && /refreshTransfers\(\)\.finally\(\(\) => setRefreshing\(false\)\)/.test(home));

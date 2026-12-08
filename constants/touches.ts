@@ -16,8 +16,20 @@ export const MORPH_STEPS = 4;
 /** The refresh train crosses the top in 30 steps and never stays longer than this. */
 export const REFRESH_TRAIN_MS = 1500;
 export const REFRESH_TRAIN_STEPS = 30;
-/** The refresh ended before the crossing did: the train dashes the rest of the way in this long. */
+/** The refresh ended before the crossing did: the train dashes the rest of the way in this long at the least. */
 export const REFRESH_QUICK_MS = 300;
+/**
+ * Once the train has started, its crossing takes at least this long from the start, even when the refresh ends at
+ * once. Thirty steps in 300 ms is faster than a frame each and reads as a blur; this keeps the steps readable. The
+ * refresh itself is already over, so nothing is held back but the train.
+ */
+export const REFRESH_MIN_CROSS_MS = 800;
+
+/**
+ * Pull to refresh: the platform spinner is moved this many dp above the screen so its ring and shadow never show
+ * (transparent colours alone still leave the shadow). Our own train is the only indicator.
+ */
+export const HIDDEN_SPINNER_OFFSET = -400;
 
 /** Torrent files slide in one after another: this long between rows, only for the first rows. */
 export const FILE_STAGGER_MS = 20;
