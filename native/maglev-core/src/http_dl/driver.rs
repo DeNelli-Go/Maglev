@@ -72,8 +72,9 @@ const REFUSED_COPY: &str = "The site refused this link. Open its page again, the
 const REFUSED_PROBE_COPY: &str =
     "The site refused this link. Open the page in Maglev's browser and start the download from there, or paste a fresh link.";
 const EXPIRED_COPY: &str = "This link has expired. Paste a new one.";
-/// A link from a video-site read: the app reads the page again for a fresh one (`refreshVideoSiteDownload`).
-const READ_EXPIRED_COPY: &str = "This link expired. Maglev will fetch a fresh one.";
+/// A link from a video-site read: the app reads the page again for a fresh one (`refreshVideoSiteDownload`), and the
+/// card's Update does the same when that try failed, so the words fit both.
+const READ_EXPIRED_COPY: &str = "This link expired. Update it to continue.";
 const STALLED_COPY: &str = "The server stopped sending data. Try again later.";
 const LOCAL_REDIRECT_COPY: &str = "A redirect tried to send Maglev to a device on your network, so it stopped.";
 const LAN_ADDRESS_COPY: &str = "This address points to a device on your network.";

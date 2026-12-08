@@ -657,8 +657,8 @@ fn a_video_site_link_lost_on_restart_has_expired_not_asked_for_a_sign_in() {
     // Its signed query and the read's cookies were in memory only: the app reads the page again for a fresh link.
     let e = needs_link_info(None, true, false, true);
     assert_eq!(e.code, "LINK_EXPIRED");
-    assert_eq!(e.message, "This link expired. Maglev will fetch a fresh one.");
-    assert_eq!(needs_link_info(Some(410), true, false, true).message, "This link expired. Maglev will fetch a fresh one.");
+    assert_eq!(e.message, "This link expired. Update it to continue.");
+    assert_eq!(needs_link_info(Some(410), true, false, true).message, "This link expired. Update it to continue.");
     // A refusal stays a refusal, and a 401 still asks for a sign in.
     assert_eq!(needs_link_info(Some(403), true, false, true).code, "LINK_REFUSED");
     assert_eq!(needs_link_info(Some(401), true, false, true).code, "AUTH_REQUIRED");
@@ -1085,28 +1085,33 @@ fn restore_sends_a_video_site_download_to_needs_link_as_an_expired_link() {
     // A TikTok link: signed, and fetched with the read's cookies, which a restart loses. Also a record an older build
     // saved as "Needs sign-in" while it waited: it loads as an expired link the app refreshes from its page.
     let (rt, dir) = (rt(), tmp("read-login"));
-    let rec = |id: &str, state| DlRecord {
+    // A joined pair (video and sound, `mux_needed`) still downloading lost the same secrets and waits the same way; one
+    // whose parts are all on disk only waits for the join, which fetches nothing.
+    let rec = |id: &str, state, mux_needed| DlRecord {
         id: id.into(),
         state,
         needs_login: true,
         from_read: true,
+        mux_needed,
         page_url: Some("https://www.tiktok.com/@a/video/1".into()),
         ..DlRecord::default()
     };
-    std::fs::write(
-        dir.join(STORE_FILE),
-        serde_json::to_vec(&StoreFile { version: 1, downloads: vec![rec("dl_a", State::Downloading), rec("dl_b", State::NeedsLink)] })
-            .unwrap(),
-    )
-    .unwrap();
+    let downloads = vec![
+        rec("dl_a", State::Downloading, false),
+        rec("dl_b", State::NeedsLink, false),
+        rec("dl_c", State::Downloading, true),
+        rec("dl_d", State::Verifying, true),
+    ];
+    std::fs::write(dir.join(STORE_FILE), serde_json::to_vec(&StoreFile { version: 1, downloads }).unwrap()).unwrap();
     let d = manager(&rt, &dir, &[]);
-    for id in ["dl_a", "dl_b"] {
-        assert_eq!(d.state_of(id), Some(State::NeedsLink));
+    for id in ["dl_a", "dl_b", "dl_c"] {
+        assert_eq!(d.state_of(id), Some(State::NeedsLink), "{id}");
         let snap = d.snapshots();
         let s = snap.iter().find(|s| s["id"] == id).unwrap();
         assert_eq!(s["error"]["code"], "LINK_EXPIRED", "{id}");
-        assert_eq!(s["error"]["message"], "This link expired. Maglev will fetch a fresh one.", "{id}");
+        assert_eq!(s["error"]["message"], "This link expired. Update it to continue.", "{id}");
     }
+    assert_eq!(d.state_of("dl_d"), Some(State::Verifying));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

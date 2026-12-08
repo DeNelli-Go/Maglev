@@ -876,3 +876,71 @@ async fn start_over_clears_a_leftover_copy_beside_the_original() {
     assert_ne!(rec(&d).name, "same.bin");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+
+// ---- a link read from another page --------------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn needs_link_keeps_its_page_when_the_new_link_is_another_file() {
+    // Paste new link on a video-site download, with another video's page: the engine refuses the file, so the page the
+    // download refreshes from stays its own.
+    let (dir, port) = (tmp("nl-page"), serve().await);
+    let d = build(&dir, &["battery"]);
+    put(&d, &dir, port, State::NeedsLink);
+    d.inner.lock().records.get_mut("dl_a").unwrap().page_url = Some("https://page.test/video/1".into());
+    let opts = r#"{"page_url":"https://page.test/video/2","from_read":true}"#;
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), opts).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::FileChanged);
+    let r = rec(&d);
+    assert_eq!(r.page_url.as_deref(), Some("https://page.test/video/1"));
+    assert!(r.url.ends_with("/old.bin"));
+    assert_eq!(r.held, 1000);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn needs_link_that_never_knew_its_file_starts_the_new_link_from_the_first_byte() {
+    // No size and no ETag or date were ever known, so the new link can't be compared and is taken (as it always was),
+    // but the bytes on disk can't be continued either: the transfer starts at 0, so another video is never appended.
+    let (dir, port) = (tmp("nl-unknown"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::NeedsLink);
+    {
+        let mut inner = d.inner.lock();
+        let r = inner.records.get_mut("dl_a").unwrap();
+        r.size = None;
+        r.validator = None;
+        r.resumable = false;
+    }
+    // The stored bytes are all 7; this file is all 9.
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/lm-other.bin"), "").await.unwrap();
+    let r = wait_until(&d, |r| r.state == State::Finished).await;
+    let saved = std::fs::read(final_path(&dir, &r.name)).unwrap();
+    assert_eq!(saved.len(), LEN);
+    assert!(saved.iter().all(|b| *b == 9), "old bytes were kept in front of the new file");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_never_continues_its_segments_from_another_page() {
+    // Two clips of one length split into the same number of segments: the count can't tell them apart, the page can.
+    let (dir, port) = (tmp("nl-stream-page"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::NeedsLink);
+    {
+        let mut inner = d.inner.lock();
+        let r = inner.records.get_mut("dl_a").unwrap();
+        r.page_url = Some("https://page.test/video/1".into());
+        r.stream = Some(StreamRec { kind: StreamKind::Hls, variant_id: "v".into(), audio_id: None, segments_done: 1, segments_total: 4, chunks: 6 });
+    }
+    let opts = r#"{"page_url":"https://page.test/video/2","from_read":true}"#;
+    let e = d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/index.m3u8"), opts).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::FileChanged);
+    let r = rec(&d);
+    assert_eq!(r.state, State::NeedsLink);
+    assert_eq!(r.page_url.as_deref(), Some("https://page.test/video/1"));
+    assert_eq!(r.stream.as_ref().map(|s| s.segments_done), Some(1));
+    assert!(r.url.ends_with("/old.bin"));
+    assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), 1000);
+    let _ = std::fs::remove_dir_all(&dir);
+}

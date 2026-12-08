@@ -108,8 +108,10 @@ impl Downloads {
                     rec.held = if sc.stream.is_some() { sc.stream_held() } else { sc.held() };
                 }
             }
-            // The password, cookie or signed query lived in memory only: ask for the link again.
-            if rec.needs_login && !rec.mux_needed {
+            // The password, cookie or signed query lived in memory only: ask for the link again. A join that has all its
+            // parts on disk (`mux_needed` in `verifying`) fetches nothing more, so it never needs one; a joined pair
+            // still downloading does, like any other link (a video-site read's pair waits as `LINK_EXPIRED`).
+            if rec.needs_login && !(rec.mux_needed && rec.state == State::Verifying) {
                 let (st, _) = step(rec.state, Event::SecretsLost);
                 if st == State::NeedsLink {
                     if rec.secret_link && rec.state == State::Paused(PauseReason::User) {
