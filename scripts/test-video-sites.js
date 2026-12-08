@@ -608,7 +608,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('mark: Kotlin addOptions (job, queue, streams) and both screens set fromRead; the browser adds do not', read(ENGINE_KT2 + 'videosites/VideoSiteInfo.kt').includes('opts["fromRead"] = true')
     && read('app/add-download.tsx').includes('fromRead: true') && read('app/download-options.tsx').includes('fromRead: true')
     && !read('components/browser/startFound.ts').includes('fromRead') && !read('components/browser/StreamSheet.tsx').includes('fromRead'));
-  check('mark: refreshDownloadUrl never sends it', !hookSrc.includes('fromRead'));
+  // A refresh marks its link fromRead only so Kotlin adds that read's cookies; the engine never changes the mark after the add.
+  const actionsRs = read('native/maglev-core/src/http_dl/driver/actions.rs');
+  const refreshRs = actionsRs.slice(actionsRs.indexOf('pub async fn refresh_url('), actionsRs.indexOf('pub(super) fn start_over('));
+  const driverRs = read('native/maglev-core/src/http_dl/driver.rs');
+  const bindRs = driverRs.slice(driverRs.indexOf('impl NewLinkBind'), driverRs.indexOf('fn paused_link_fit('));
+  check('mark: a refresh sends it for the read\'s cookies only; the engine never changes the mark on a new link', /fromRead: true/.test(hookSrc)
+    && refreshRs.length > 0 && bindRs.length > 0 && !/from_read/.test(refreshRs) && !/from_read/.test(bindRs));
   const DC = await import('../utils/downloadCopy.ts');
   check('card: says Video sites need an update for a refused video-site download', DC.downloadStatus(dl({})).lead === 'Video sites need an update');
   check('card: the button is Update, then Paste new link', DC.downloadActions(dl({})).map((a) => a.label).join() === 'Update,Paste new link');
@@ -628,14 +634,14 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('tiktok: every add and every new link gets the cookies the read set for that link, before Rust sees the options',
     /ReadCookies\.addTo\(opts, url\)\s*\n\s*val res = call \{ NativeCore\.nativeAddDownload\(url, Json\.toJson\(opts\)\)/.test(addBody)
     && /ReadCookies\.addTo\(opts, url\)\s*\n\s*return call \{ NativeCore\.nativeRefreshDownloadUrl\(id, url, Json\.toJson\(opts\)\)/.test(refreshBody));
-  check('tiktok: the read notes each kept format\'s cookies by its link; the answer never carries them', /trim\(raw, position, cookies\)/.test(kt) && /ReadCookies\.note\(link, field\)/.test(kt)
+  check('tiktok: the read notes each kept format\'s cookies by its link; the answer never carries them', /trim\(raw, position, cookies\)/.test(kt) && /val keepsCookies = ReadCookies\.noteRead\(cookies\)/.test(kt) && /!keepsCookies\) store\(context, read\.url, text\)/.test(kt)
     && !/"cookies"/.test(kt.slice(kt.indexOf('private val FORMAT_KEYS'), kt.indexOf('fun requestedVideoMissing'))));
   check('tiktok: the cookies stay in memory (no file, no preferences) and go to Rust as per-host Cookies',
     !/File\(|openFileOutput|SharedPreferences|getSharedPreferences/.test(readCookies) && readCookies.includes('headers["Cookies"] = merged'));
   // A restart loses the signed link and the cookies: the download waits as an expired link the app refreshes, never "Needs sign-in".
-  const lost = dl({ pageUrl: 'https://www.tiktok.com/@tiktok/video/7366196093748546821', fromRead: true, error: { code: 'LINK_EXPIRED', message: 'This link expired. Maglev will fetch a fresh one.' } });
+  const lost = dl({ pageUrl: 'https://www.tiktok.com/@tiktok/video/7366196093748546821', fromRead: true, error: { code: 'LINK_EXPIRED', message: 'This link expired. Update it to continue.' } });
   check('tiktok: a link lost on restart refreshes by itself and the card says Link expired · Update', R.shouldRefresh(lost, undefined, t0)
-    && DC.downloadStatus(lost).lead === 'Link expired · Update' && DC.linkProblem(lost).body === 'This link expired. Maglev will fetch a fresh one.');
+    && DC.downloadStatus(lost).lead === 'Link expired · Update' && DC.linkProblem(lost).body === 'This link expired. Update it to continue.');
   // Paste new link: what the TikTok app shares is the video's page. It is read like the first add, never probed as a file.
   const ttDl = { pageUrl: 'https://www.tiktok.com/@tiktok/video/7366196093748546821', fromRead: true };
   check('paste: a video-site page link on a read download is read as a page', R.pastedLinkUse(ttDl, 'https://www.tiktok.com/@tiktok/video/7366196093748546821?_r=1') === 'read');
@@ -644,7 +650,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('paste: a pasted link the engine calls a page, or one the site refuses, is read as a page on a read download only', R.pasteNeedsRead(ttDl, 'NOT_A_FILE') && R.pasteNeedsRead(ttDl, 'LINK_REFUSED')
     && !R.pasteNeedsRead(ttDl, 'FILE_CHANGED') && !R.pasteNeedsRead({ pageUrl: 'https://example.com/a', fromRead: false }, 'NOT_A_FILE'));
   const detail = read('app/download/[id].tsx');
-  check('paste: the download page reads a pasted page with that link and gives the download its fresh link', detail.includes('refreshVideoSiteDownload(d, actions.newLink, false, text)')
+  check('paste: the download page reads a pasted page with that link and shows the engine\'s answer to the read\'s link', detail.includes('refreshVideoSiteDownload(d, actions.newLink, false, text)') && detail.includes('res = await readPage();')
     && /const pageUrl = page \?\? d\.pageUrl/.test(read('components/transfers/useVideoSiteRefresh.ts')));
 
   // ---- yt-dlp stays current

@@ -218,13 +218,15 @@ export default function DownloadScreen() {
       // A video-site download takes its page, not a file: a pasted video link (what the TikTok app shares) is read the
       // way the first add was, and the download gets that read's link for the same quality. A pasted file link goes
       // to the engine as it is, and is read as a page only when the engine says it is one or the site refuses it.
+      // Either way the engine's answer to the link it was given is what the screen shows: `FILE_CHANGED` (another
+      // video) says so, as it does for a pasted file link.
       const readPage = () => refreshVideoSiteDownload(d, actions.newLink, false, text);
       let res: { ok: boolean; code?: string };
       if (pastedLinkUse(d, text) === 'read') {
-        res = { ok: await readPage() };
+        res = await readPage();
       } else {
         res = await actions.newLink(d.id, text);
-        if (!res.ok && pasteNeedsRead(d, res.code) && (await readPage())) res = { ok: true };
+        if (!res.ok && pasteNeedsRead(d, res.code)) res = await readPage();
       }
       setBusy(false);
       const out = relinkOutcome(res, d.state);
