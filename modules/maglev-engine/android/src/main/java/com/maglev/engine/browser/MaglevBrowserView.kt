@@ -614,7 +614,41 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (value == appDark) return
         appDark = value
         if (destroyed) return
-        if (restoreTried || webView.url != null) rebuildForPrivacy() else swapWebView(webView)
+        if (restoreTried || webView.url != null) rebuildKeepingHistory() else swapWebView(webView)
+    }
+
+    /**
+     * Builds the new WebView for a look change without losing the tab's back/forward list: the old view's state goes
+     * into a bundle and the blank new view takes it before anything loads (the order restoreState needs). The
+     * back-button flags that go with each entry are kept too. Without a usable list it falls back to loading the address.
+     */
+    private fun rebuildKeepingHistory() {
+        val bundle = Bundle()
+        val list = try {
+            if (webView.copyBackForwardList().size == 0) null else webView.saveState(bundle)
+        } catch (_: Throwable) {
+            null
+        }
+        if (list == null || list.size == 0) {
+            rebuildForPrivacy()
+            return
+        }
+        val address = webView.url ?: curUrl
+        val flags = history.snapshot()
+        swapWebView(webView)
+        val restored = try {
+            webView.restoreState(bundle)
+        } catch (_: Throwable) {
+            null
+        }
+        if (restored == null || restored.size == 0) {
+            emitPage()
+            if (address.isNotBlank() && !address.equals("about:blank", ignoreCase = true)) loadRequested(address)
+            return
+        }
+        navigationUrl = restored.currentItem?.url
+        history.restore(flags)
+        emitPage()
     }
 
     fun setDarkPages(value: Boolean) {

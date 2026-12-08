@@ -237,6 +237,13 @@ The view `MaglevBrowserView` has these for blocking:
 | Event | `onBlockedPage` | `{url, reason, list}`. `reason` is `list` (a `$document` rule matched a GET main-frame load; `list` is the id of the list that has the rule, or null when Maglev can't tell) or `couldntStart` (the first engine didn't come within two compile budgets). The page under it is empty. |
 | Event | `onPage` | Adds `visitExempt` (boolean): this tab's visit is exempt. |
 
+The view takes its look from Maglev, not the phone:
+
+| Kind | Name | Notes |
+|---|---|---|
+| Prop | `appDark` | Maglev's resolved look (light, dark, OLED; the phone's only on System). Default false. The WebView reads light or dark (`prefers-color-scheme`, plain text and JSON pages, the colour behind pages with no background) from the theme of the context it is built with, so a change builds a new WebView. The tab keeps its pages: the old view's `saveState` bundle goes into the blank new view's `restoreState` before anything loads, with the back-button flags. Only when no state can be saved does it load the current address instead. |
+| Prop | `darkPages` | Separate: whether light-only pages get algorithmic darkening. The app passes true when Maglev is dark and "Dark pages" is on. It is set on the live view and never rebuilds it. |
+
 ### Page script bridge (`MaglevFilters`, element hiding, phase 2)
 
 Element hiding reaches a page in two parts. Both are registered once per WebView (`browser/filters/CosmeticBridge.kt`) and need `androidx.webkit` 1.16 or later (the app uses 1.18.0, the newest stable on [Google Maven](https://dl.google.com/android/maven2/androidx/webkit/webkit/maven-metadata.xml)).
