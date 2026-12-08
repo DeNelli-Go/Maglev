@@ -5,9 +5,10 @@ import java.io.File
 
 /**
  * How the extracted sound is converted (`audio_convert` in the download's snapshot). [format] is `mp3` (decoded and
- * encoded again) or `opus` (the Opus packets rewrapped into an Ogg Opus file as they are). [kbps] is for MP3 only: 0
- * means variable bit rate, otherwise a constant one; it is 0 for Opus. [coverPath] is a picture file in app storage,
- * empty for none.
+ * encoded again), `opus` (the Opus packets rewrapped into an Ogg Opus file as they are) or `m4a` (the AAC sound kept
+ * and tagged). [kbps] is for MP3 only: 0 means variable bit rate, otherwise a constant one; it is 0 for the others.
+ * [coverPath] is a picture file in app storage, empty for none. [album], [track] and [asIs] are M4A's: [asIs] says the
+ * downloaded file is the sound itself, so it is kept as it came when the tags can't be written.
  */
 internal data class AudioConvert(
     val format: String,
@@ -15,19 +16,25 @@ internal data class AudioConvert(
     val title: String,
     val artist: String,
     val coverPath: String,
+    val album: String = "",
+    val track: Int = 0,
+    val asIs: Boolean = false,
 ) {
     companion object {
         /** Reads the snapshot's `audio_convert` map. Null when the download keeps the site's sound as it is. */
         fun from(raw: Any?): AudioConvert? {
             val m = raw as? Map<*, *> ?: return null
             val format = m["format"] as? String
-            if (format != "mp3" && format != "opus") return null
+            if (format != "mp3" && format != "opus" && format != "m4a") return null
             return AudioConvert(
                 format = format,
                 kbps = (m["kbps"] as? Number)?.toInt() ?: 0,
                 title = m["title"] as? String ?: "",
                 artist = m["artist"] as? String ?: "",
                 coverPath = m["cover_path"] as? String ?: "",
+                album = m["album"] as? String ?: "",
+                track = (m["track"] as? Number)?.toInt() ?: 0,
+                asIs = m["as_is"] == true,
             )
         }
     }

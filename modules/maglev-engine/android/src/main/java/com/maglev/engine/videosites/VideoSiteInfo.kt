@@ -40,9 +40,18 @@ object VideoSiteInfo {
         val photos: List<Photo> = emptyList(),
         /** Where each video of a post with photos is (Instagram carousels): with [photos], what "All" saves. Empty otherwise. */
         val videoItems: List<PostVideo> = emptyList(),
+        /** The song's performers as the site names them (yt-dlp's `artists`, else `artist`), joined with ", ". Null when it gave none. */
+        val artist: String? = null,
+        /** The album a song is from (yt-dlp's `album`), written into an M4A. Null when the site gave none. */
+        val album: String? = null,
+        /** The song's place on its album (yt-dlp's `track_number`), written into an M4A. Null when unknown. */
+        val trackNumber: Int? = null,
     ) {
         /** A post with both photos and videos: the switch then also offers All, and starts on it. */
         val mixed: Boolean get() = photos.isNotEmpty() && videoItems.isNotEmpty()
+
+        /** Who a sound file names as its artist: the song's performers when the site lists them, else the uploader. */
+        val tagArtist: String? get() = artist ?: uploader
     }
 
     /** One video of a post with photos: its place (1-based, counting the photos too), its picture and length when known. */
@@ -516,7 +525,20 @@ object VideoSiteInfo {
             audioSourcesOf(all, streams, chosenKey, duration, description, ::trackKey),
             photosOf(r),
             videoItemsOf(r),
+            artistOf(r),
+            str(r, "album")?.trim()?.ifEmpty { null },
+            r.optInt("track_number", 0).takeIf { it in 1..65535 },
         )
+    }
+
+    /** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in utils/videoSites.ts. */
+    internal fun artistOf(r: JSONObject): String? {
+        val list = r.optJSONArray("artists")
+        if (list != null) {
+            val names = (0 until list.length()).mapNotNull { i -> list.optString(i, "").trim().takeIf { it.isNotEmpty() && !list.isNull(i) } }
+            if (names.isNotEmpty()) return names.distinct().joinToString(", ")
+        }
+        return str(r, "artist")?.trim()?.ifEmpty { null }
     }
 
     /**
