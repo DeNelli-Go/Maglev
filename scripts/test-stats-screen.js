@@ -206,7 +206,7 @@ async function main() {
   check('speed MB/s', F.fmtSpeed(13.9 * MBy) === '13.9 MB/s');
   check('speed KB/s below 1 MB/s', F.fmtSpeed(412 * 1024) === '412 KB/s');
   check('speed parts', eq(F.speedParts(3.2 * MBy), { n: '3.2', unit: 'MB/s' }));
-  check('hour', F.fmtHour(7) === '07:00' && F.fmtHour(22) === '22:00');
+  check('hour: the top of the hour in the same clock style as the history times', F.fmtHour(7) === new Date(2000, 0, 1, 7, 0).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) && /22|10/.test(F.fmtHour(22)) && F.fmtHour(24) === F.fmtHour(0));
   check('days', F.fmtDays(1) === '1 day' && F.fmtDays(4) === '4 days');
   check('day label', F.dayLabel(N('2026-11-16')) === 'Mon, Nov 16');
   check('short date', F.shortDate(N('2026-06-14')) === 'Jun 14');
@@ -359,7 +359,7 @@ async function main() {
     check('ticket: total, downloads, hours and songs', full.big === '4.0 GB' && full.summary === '6 downloads · 2 h of video · 3 songs' && full.no === 'No. 6', JSON.stringify([full.big, full.summary, full.no]));
     const sites = full.rows.find((r) => r.label === 'Top stations');
     check('ticket: top 3 sites never print an IP address and keep debrid names', sites && sites.value === 'youtube.com, Real-Debrid, archive.org', sites && sites.value);
-    check('ticket: usual hour with a night train note', full.rows.some((r) => r.label === 'Usually departs' && r.value === '22:00' + CP.statsCopy.year.rows.nightTrain), JSON.stringify(full.rows));
+    check('ticket: usual hour with a night train note', full.rows.some((r) => r.label === 'Usually departs' && r.value === F.fmtHour(22) + CP.statsCopy.year.rows.nightTrain), JSON.stringify(full.rows));
     check('ticket: favourite quality and ads blocked', full.rows.some((r) => r.label === 'Favourite quality' && r.value === '1080p · MP3') && full.rows.some((r) => r.label === 'Ads blocked' && r.value === '120'));
     const bare = TK.ticketLines(slice, win, { total: false, sites: false, hour: false, streak: false, quality: false, ads: false }, now, 0);
     check('ticket: every line can be turned off, the band and admit stay', bare.rows.length === 0 && bare.big === null && bare.no === null && bare.band === 'MAGLEV · 2026' && bare.admit === 'Admit one · 1 Jan to 5 Dec');

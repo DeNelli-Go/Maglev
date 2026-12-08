@@ -49,7 +49,7 @@ export default function BackupSettings() {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const [step, setStep] = useState<Step>({ kind: 'idle' });
-  const [message, setMessage] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
+  const [message, setMessage] = useState<{ tone: 'success' | 'danger'; text: string; body?: string } | null>(null);
   const [lastAt, setLastAt] = useState(getLastBackupAt);
   const [includeStats, setIncludeStatsState] = useState(getIncludeStats);
 
@@ -61,9 +61,9 @@ export default function BackupSettings() {
     if ('cancelled' in res) return;
     if (res.ok) {
       setLastAt(getLastBackupAt());
-      setMessage({ tone: 'success', text: copy.exportDone(res.fileName) });
+      setMessage({ tone: 'success', text: copy.exportDone, body: copy.exportDoneName(res.fileName) });
     } else {
-      setMessage({ tone: 'danger', text: copy.exportFailed });
+      setMessage({ tone: 'danger', text: copy.exportFailed, body: res.folder ? copy.exportFailedFolder : copy.exportFailedOther });
     }
   };
 
@@ -103,7 +103,7 @@ export default function BackupSettings() {
   return (
     <SettingsPage title={copy.title}>
       <Stack.Screen options={{ headerShown: false }} />
-      {message ? <Banner tone={message.tone} title={message.text} onDismiss={() => setMessage(null)} /> : null}
+      {message ? <Banner tone={message.tone} title={message.text} body={message.body} onDismiss={() => setMessage(null)} /> : null}
 
       {step.kind === 'idle' || step.kind === 'busy' ? (
         <>
