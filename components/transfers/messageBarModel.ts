@@ -4,6 +4,8 @@ import type { PixelIconName } from '../PixelIcon';
 export interface MessageAction {
   label: string;
   onPress: () => void;
+  /** A call for this item is in flight: one tap at a time. */
+  disabled?: boolean;
 }
 
 export type MessageTone = 'neutral' | 'download' | 'warning' | 'danger';
@@ -56,9 +58,9 @@ export function summaryLine(items: readonly MessageItem[]): string {
   return items.map((i) => i.short).join(' · ');
 }
 
-/** The adding item's key: a new batch is a new thing, even while another one is still adding. */
-export function addingKey(queueIds: readonly string[]): string {
-  return 'adding:' + [...queueIds].sort().join(',');
+/** An adding item's key, one per batch or playlist: a new batch is a new thing, even while another is still adding. */
+export function addingKey(queueId: string): string {
+  return 'adding:' + queueId;
 }
 
 /*

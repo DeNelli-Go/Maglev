@@ -561,7 +561,7 @@ export default function TransfersScreen() {
 
   // Everything that holds and is not one download, folded into the one bar above the list.
   const bar = useMessageBar({
-    queues: work.queues,
+    work,
     blocks: activeBlocks,
     hasTransfers: !noTransfers,
     hasUnfinished,

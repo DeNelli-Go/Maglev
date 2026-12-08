@@ -2263,10 +2263,8 @@ export const messageBarCopy = {
     },
   },
   undo: 'Undo',
-  /** The folded line while links or videos are being added. */
+  /** A batch's or playlist's line while it is being added (folded, each item's words joined). */
   adding: (done: number, total: number, noun: 'links' | 'videos' | null) => `Adding ${done} of ${total}${noun ? ` ${noun}` : ''}`,
-  addingTitle: 'Adding links and videos',
-  addingBody: 'Each one has its row in the list, with Stop adding.',
   /** The bar's line while the train docks. */
   arrived: (n: number, batch: boolean) => {
     const noun = batch ? 'link' : 'video';
@@ -2283,7 +2281,6 @@ export const messageBarCopy = {
 /** Rows in the Transfers list for links and videos that aren't transfers yet. */
 export const workRowCopy = {
   links: 'Links',
-  progress: (done: number, total: number) => `${done} of ${total}`,
   remove: 'Remove',
   freeSpace: 'Free up space',
   update: 'Update',

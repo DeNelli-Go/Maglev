@@ -180,7 +180,7 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
                     {item.actions.length ? (
                       <View style={styles.actions}>
                         {item.actions.map((a, at) => (
-                          <Button key={a.label} label={a.label} variant={at === 0 ? 'secondary' : 'ghost'} onPress={a.onPress} />
+                          <Button key={a.label} label={a.label} variant={at === 0 ? 'secondary' : 'ghost'} disabled={a.disabled} onPress={a.onPress} />
                         ))}
                       </View>
                     ) : null}

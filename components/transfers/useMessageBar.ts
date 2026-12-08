@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { Linking } from 'react-native';
 import { useRouter } from 'expo-router';
-import { maglevEngine, type ActiveBlock, type VideoQueue } from 'maglev-engine';
-import { linkBatchCopy as BC, messageBarCopy as copy, networkCopy } from '../../constants/copy';
+import { maglevEngine, type ActiveBlock } from 'maglev-engine';
+import { PLAYLIST_COPY as C, linkBatchCopy as BC, messageBarCopy as copy, networkCopy, signInCopy } from '../../constants/copy';
 import { clipboardCopy, clipboardLabel } from '../../constants/clipboardCopy';
 import { useEngineActions } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
@@ -10,12 +10,13 @@ import { reasonForBlock, visibleBlocks } from '../../utils/blocks/reasons';
 import { useMinuteTick } from '../../utils/blocks/useMinuteTick';
 import { boostStripModel } from '../../utils/boost';
 import type { LowSpaceWarning } from './lowSpace';
-import { addingKey, barShown, dismissAll, getDismissed, nextDismissed, setDismissed, subscribeDismissed, undoDismiss, type MessageItem } from './messageBarModel';
+import { addingKey, barShown, dismissAll, getDismissed, nextDismissed, setDismissed, subscribeDismissed, undoDismiss, type MessageAction, type MessageItem } from './messageBarModel';
 import { useBoostStatus } from './useBoostStatus';
-import { batchDone, queueLive } from './useVideoWork';
+import { batchCanUndo, batchDone, queueLive, type VideoWork } from './useVideoWork';
 
 export interface MessageBarInputs {
-  queues: readonly VideoQueue[];
+  /** Batches and playlists: each one adding is an item with Stop adding, Undo and Show details. */
+  work: VideoWork;
   blocks: readonly ActiveBlock[];
   /** Only transfers that aren't finished are held by rules, low space or Boost; with none, those items say nothing. */
   hasTransfers: boolean;
@@ -43,8 +44,9 @@ export interface MessageBarState {
 }
 
 /**
- * Everything that holds and is not one download, as message bar items, in the bar's order: adding, storage, what
- * holds transfers, Boost, the copied link. Also the rail and whether the bar shows (see messageBar.ts).
+ * Everything that holds and is not one download, as message bar items, in the bar's order: adding (one per batch or
+ * playlist, with its buttons; the list has no card for it), storage, what holds transfers, Boost, the copied link.
+ * Also the rail and whether the bar shows (see messageBarModel.ts).
  */
 export function useMessageBar(p: MessageBarInputs): MessageBarState {
   const router = useRouter();
@@ -58,26 +60,44 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
   // A schedule's "Resumes at" must not show a time that has passed.
   const now = useMinuteTick(shownBlocks.some((b) => b.tag === 'schedule'));
 
-  const live = useMemo(() => p.queues.filter(queueLive), [p.queues]);
+  const { queues, busy } = p.work;
+  const live = useMemo(() => queues.filter(queueLive), [queues]);
+  // Adding, or taking back what Undo removes: both stay on the bar until they end.
+  const working = useMemo(() => queues.filter((q) => queueLive(q) || q.state === 'undoing'), [queues]);
   const done = live.reduce((n, q) => n + batchDone(q), 0);
   const total = live.reduce((n, q) => n + q.total, 0);
   const rail = live.length && total > 0 ? done / total : null;
+  // Undo goes when the batch's window ends: the ids that still offer it, so the items change then and not only on a poll.
+  const undoable = working.filter((q) => batchCanUndo(q, Date.now())).map((q) => q.id).join(',');
 
   const items = useMemo(() => {
     const out: MessageItem[] = [];
-    if (live.length) {
-      const noun = live.every((q) => q.batch) ? 'links' : live.every((q) => !q.batch) ? 'videos' : null;
-      const short = copy.adding(done, total, noun);
+    const can = new Set(undoable.split(','));
+    working.forEach((q, at) => {
+      const off = !!busy[q.id];
+      const details = { label: C.showDetails, onPress: () => router.push({ pathname: '/choose-videos', params: { queue: q.id } } as never), disabled: off };
+      if (q.state === 'undoing') {
+        out.push({ key: addingKey(q.id), tone: 'neutral', icon: 'download', short: BC.line.removing, title: BC.line.removing, actions: [] });
+        return;
+      }
+      const n = batchDone(q);
+      // A batch behind another that is still running hasn't started: it waits its turn.
+      const turn = q.state === 'running' && n === 0 && working.slice(0, at).some((o) => o.state === 'running');
+      const short = copy.adding(n, q.total, q.batch ? 'links' : 'videos');
+      const actions: MessageAction[] = [{ label: C.stopAdding, onPress: () => void p.work.stop(q.id), disabled: off }];
+      if (q.usesAccount) actions.push({ label: signInCopy.queueStopAccount, onPress: () => void p.work.stopAccount(q.id), disabled: off });
+      if (can.has(q.id)) actions.push({ label: BC.undo, onPress: () => void p.work.undo(q.id), disabled: off });
+      actions.push(details);
       out.push({
-        key: addingKey(live.map((q) => q.id)),
+        key: addingKey(q.id),
         tone: 'download',
         icon: 'download',
         short,
         title: short,
-        body: live.some((q) => q.state === 'waitingNetwork') ? BC.line.waitingWifi : copy.addingBody,
-        actions: [],
+        body: q.state === 'waitingNetwork' ? BC.line.waitingWifi : turn ? BC.line.waitingTurn : undefined,
+        actions,
       });
-    }
+    });
     const held: MessageItem[] = shownBlocks.map((b) => {
       const r = reasonForBlock(b, undefined, now);
       const s = r.setting;
@@ -141,7 +161,7 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
       });
     }
     return out;
-  }, [live, done, total, shownBlocks, now, p, router, settings.network.boost.enabled, boost, readBoost]);
+  }, [working, busy, undoable, shownBlocks, now, p, router, settings.network.boost.enabled, boost, readBoost]);
 
   const dismissed = useSyncExternalStore(subscribeDismissed, getDismissed, getDismissed);
   const keys = items.map((i) => i.key).join('\n');
@@ -168,12 +188,11 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
     );
   }, [showNotice]);
 
-  const adding = items[0]?.key.startsWith('adding:') ? items[0] : null;
   return {
     items,
     rail,
     shown: barShown(items, dismissed, p.arriving),
-    addingVisible: !!adding && !dismissed.has(adding.key),
+    addingVisible: items.some((i) => i.key.startsWith('adding:') && !dismissed.has(i.key)),
     dismiss,
   };
 }

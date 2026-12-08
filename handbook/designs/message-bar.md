@@ -10,7 +10,7 @@ One event could show up three times: a box above the Transfers list, a toast, an
 
 | Thing | Transfers screen | Phone, Transfers on screen | Phone, Maglev not showing Transfers |
 |---|---|---|---|
-| Links or videos being added | A row in the list with its own bar and **Stop adding**; the message bar's line and rail | Nothing | The quiet "Adding 3 of 8…" notice on Downloading, with Stop adding |
+| Links or videos being added | A message bar item per batch or playlist with **Stop adding**, **Undo** while the batch can be undone, and **Show details**; the bar's rail | Nothing | The quiet "Adding 3 of 8…" notice on Downloading, with Stop adding |
 | A batch or playlist where everything went in | One toast ("Added all 8 links."), with **Undo** while the batch can be undone; the train docks on the bar | Nothing | "Added all 8 links." on Finished, silent, gone after 10 s, one shared id |
 | Some links or videos couldn't be added | A row with the reason, **Show details** (or **Try with my account**) and **Remove** | Nothing | Needs you, with **Show details**, until handled |
 | A shared video that couldn't be added | A row with the reason, its one fix and **Remove** | Nothing | Needs you, with the fix as its button |
@@ -32,12 +32,12 @@ Nothing is announced twice: a notice skipped because Transfers showed the event 
 
 ## Rows for work that is a transfer-to-be
 
-`components/transfers/WorkRows.tsx` draws one row per playlist queue, link batch and shared video job that has something to show (from `videoWorkList`, polled every 4 s while Transfers is focused; `components/transfers/useVideoWork.ts`). They sit at the top of the list, above the transfers, and follow the filter pills:
+`components/transfers/WorkRows.tsx` draws one row per playlist queue or link batch that ended with something to fix, and per shared video job that has something to show (from `videoWorkList`, polled every 4 s while Transfers is focused; `components/transfers/useVideoWork.ts`). They sit at the top of the list, above the transfers, and follow the filter pills:
 
 | Filter | Rows shown |
 |---|---|
 | All | every row |
-| Downloading | rows still working (adding, reading, removing) |
+| Downloading | shared videos still being read or added |
 | Errors | rows that ended with something to fix |
 | Seeding, Paused, Done | none (a finished batch is a toast, not a row) |
 
@@ -45,9 +45,6 @@ The name filter matches a row's title. A row has the transfer card's shape (surf
 
 | Row | Line | Bar | Buttons |
 |---|---|---|---|
-| Batch adding | "3 of 8 · Waiting for Wi-Fi" | Real progress (entries with a result ÷ total) | Stop adding, Undo while the window is open |
-| Playlist adding | "Adding 3 of 24" | Real progress | Stop adding (the queue's Stop), Stop using my account when it uses one |
-| Batch removing (Undo running) | "Removing what it added" | Indeterminate | — |
 | Ended with problems | "Added 5 of 6. 1 couldn't be added." in warning, reasons under it | — | Try with my account (when it applies) or Show details, Remove, Undo while the window is open |
 | Shared video being read or added | "Reading the page" | Indeterminate | Cancel |
 | Shared video failed | The reason in danger | — | Its fix (Open in browser, Try again, Free up space…) and Remove |
@@ -56,7 +53,7 @@ Remove is `videoWorkDismiss`, which also clears the queue's or job's notificatio
 
 A queue that ended with everything in never becomes a row: it gives one toast, then its record is forgotten after the Undo window, the same wait as before. The toast is raised once per queue per app run (a module-level set of ids), so tab switches and polls never repeat it, and only when Transfers saw it adding or its Undo is still open: one that ended out of sight with nothing to undo was already told by its notification. An undone batch is forgotten with no toast: Undo already says "Removed …".
 
-The "Queued 8 links." toast on Add multiple is gone: the row appears instead.
+The "Queued 8 links." toast on Add multiple is gone: the bar's adding item appears instead. A batch or playlist still adding has no row: the owner wants one container for it, and the bar already says it, so its buttons live on the bar's item (below).
 
 ## The message bar
 
@@ -64,7 +61,7 @@ The "Queued 8 links." toast on Add multiple is gone: the row appears instead.
 
 Items, in order:
 
-1. **Adding** — while any batch or playlist is adding. Line "Adding 3 of 8 links". No button: the row has Stop adding. Its progress drives the rail.
+1. **Adding** — one per batch or playlist that is adding. Line "Adding 3 of 8 links" ("videos" for a playlist), with "Waiting for Wi-Fi" or "Waiting for the list before it" under it when that holds. Buttons: **Stop adding**, **Stop using my account** when the playlist uses one, **Undo** while the batch can be undone, **Show details**. After Undo it reads "Removing the links you added" with no buttons until that ends. Their progress together drives the rail.
 2. **Storage** — low space or storage full (`lowSpace.ts` and the `storage_full` block), with Free up space.
 3. **Held by** — each rule or schedule block (`utils/blocks/reasons.ts`), with its setting button.
 4. **Boost** — `boostStripModel`, with Stop boost, Change limit or Open settings.
@@ -82,7 +79,7 @@ Dismissing remembers the keys of the items it held. The bar comes back only when
 
 | Item | Key |
 |---|---|
-| Adding | `adding:` + the sorted ids of the live queues (a new batch is new) |
+| Adding | `adding:` + the queue's id (a new batch is new) |
 | Storage | `storage` |
 | Held by | `block:` + the block's tag |
 | Boost | `boost:` + the model's title (a new Boost state is new) |

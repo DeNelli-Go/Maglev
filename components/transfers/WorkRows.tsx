@@ -11,7 +11,7 @@ import { isPostLink, videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import type { TransferFilter } from './model';
-import { batchCanUndo, batchDone, listStoppedLine, queueAllAdded, queueLive, type VideoWork } from './useVideoWork';
+import { batchCanUndo, listStoppedLine, queueAllAdded, queueLive, type VideoWork } from './useVideoWork';
 
 type Tone = 'muted' | 'download' | 'warning' | 'danger';
 
@@ -49,8 +49,8 @@ export function rowShown(working: boolean, filter: TransferFilter): boolean {
 }
 
 /**
- * One row per playlist queue, link batch and shared-video job that has something to show, in the list above the
- * transfers. A queue that went in whole is not a row: it was a toast.
+ * One row per playlist queue or link batch that ended with something to fix, and per shared-video job, in the list
+ * above the transfers. A queue still adding is on the message bar; one that went in whole was a toast.
  */
 export function useWorkRows(work: VideoWork): WorkRow[] {
   const router = useRouter();
@@ -59,32 +59,14 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
     const now = Date.now();
     const openQueue = (id: string) => router.push({ pathname: '/choose-videos', params: { queue: id } });
     const rows: WorkRow[] = [];
-    queues.forEach((q, at) => {
+    queues.forEach((q) => {
       if (queueAllAdded(q)) return;
+      // Still adding, or taking back what Undo removes: that is on the message bar, with its buttons.
+      if (queueLive(q) || q.state === 'undoing') return;
       const off = !!busy[q.id];
       const canUndo = batchCanUndo(q, now);
       const undo: RowButton[] = canUndo ? [{ label: BC.undo, variant: 'ghost', onPress: () => void work.undo(q.id) }] : [];
       const name = q.title || (q.batch ? workRowCopy.links : C.title);
-      if (queueLive(q) || q.state === 'undoing') {
-        const done = batchDone(q);
-        const turn = q.state === 'running' && done === 0 && queues.slice(0, at).some((o) => o.state === 'running');
-        const why = q.state === 'undoing' ? BC.line.removing : q.state === 'waitingNetwork' ? BC.line.waitingWifi : turn ? BC.line.waitingTurn : null;
-        const buttons: RowButton[] = [];
-        if (q.state !== 'undoing') buttons.push({ label: C.stopAdding, variant: 'secondary', onPress: () => void work.stop(q.id) });
-        if (q.usesAccount && q.state !== 'undoing') buttons.push({ label: signInCopy.queueStopAccount, variant: 'ghost', onPress: () => void work.stopAccount(q.id) });
-        rows.push({
-          key: 'q:' + q.id,
-          working: true,
-          name,
-          line: [workRowCopy.progress(done, q.total), why].filter(Boolean).join(' · '),
-          tone: q.state === 'running' && !turn ? 'download' : 'muted',
-          progress: q.total > 0 ? done / q.total : 0,
-          indeterminate: q.state === 'undoing',
-          buttons: [...buttons, ...undo].map((b) => ({ ...b, disabled: off })),
-          onPress: () => openQueue(q.id),
-        });
-        return;
-      }
       let line: string;
       const extra: string[] = [];
       if (q.batch) {
