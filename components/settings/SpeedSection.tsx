@@ -1,99 +1,88 @@
 import React, { useState } from 'react';
-import { SpeedPreset } from 'maglev-engine';
+import { SPEED_PRESET_MAP } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
 import { ListRow } from '../ui';
-import {
-  BYTES_PER_MB,
-  Card,
-  ChipGroup,
-  InputSheet,
-  formatLimit,
-  parseIntIn,
-} from './SettingsParts';
+import { BYTES_PER_MB, Card, InputSheet, parseIntIn } from './SettingsParts';
+import { SliderSetting } from './SliderSetting';
 
-const PRESETS = [
-  { value: 'UNLIMITED', label: 'Unlimited' },
-  { value: '1MB', label: '1 MB/s' },
-  { value: '2MB', label: '2 MB/s' },
-  { value: '5MB', label: '5 MB/s' },
-  { value: '10MB', label: '10 MB/s' },
-  { value: 'CUSTOM', label: 'Custom' },
-] as const;
+/**
+ * Slider stops in MB/s. Infinity is the last stop: No limit. 1, 2, 5 and 10 are the old preset buttons, so a saved
+ * preset lands exactly on its stop.
+ */
+const SPEED_STOPS = [0.25, 0.5, 1, 2, 3, 5, 7.5, 10, 15, 20, 30, 50, 75, 100, Infinity];
+const MIN_MB = 0.1;
+const MAX_MB = 1000;
+
+const formatMb = (mb: number) => (mb === Infinity ? 'No limit' : `${parseFloat(mb.toFixed(2))} MB/s`);
+
+/** Typed MB/s in [0.1, 1000], or null. A comma works as the decimal mark. */
+function parseMb(raw: string): number | null {
+  const t = raw.trim().replace(',', '.');
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(t)) return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= MIN_MB && n <= MAX_MB ? n : null;
+}
 
 /** Download and upload limits and connections per torrent. Rendered on Settings > Speed and sharing. */
 export function SpeedSection() {
   const { settings, updateSettings, setSpeedPreset } = useSettings();
   const b = settings.bandwidth;
-  const [sheet, setSheet] = useState<'download' | 'upload' | 'conns' | null>(null);
+  const [conns, setConns] = useState(false);
 
-  const pick = (dir: 'download' | 'upload', p: SpeedPreset) => {
-    if (p === 'CUSTOM') {
-      setSheet(dir);
-      return;
-    }
-    setSpeedPreset(dir, p);
+  // A preset keeps its number in SPEED_PRESET_MAP; only Custom stores the bytes itself. Both keys keep their types,
+  // so a saved value and a backup read the same as before.
+  const toMb = (preset: keyof typeof SPEED_PRESET_MAP, customBps: number) => {
+    const bps = preset === 'CUSTOM' ? customBps : SPEED_PRESET_MAP[preset];
+    return bps > 0 ? bps / BYTES_PER_MB : Infinity;
   };
-  const customLabel = (preset: SpeedPreset, bps: number) =>
-    preset === 'CUSTOM' ? `Custom: ${formatLimit(bps)}` : undefined;
+  const save = (dir: 'download' | 'upload') => (mb: number) =>
+    mb === Infinity ? setSpeedPreset(dir, 'UNLIMITED') : setSpeedPreset(dir, 'CUSTOM', Math.round(mb * BYTES_PER_MB));
+  const typing = (title: string) => ({
+    title,
+    subtitle: 'Enter a speed from 0.1 to 1000 MB/s. Drag the slider to the right end for No limit.',
+    unit: 'MB/s',
+    decimal: true,
+    toText: (mb: number) => (mb === Infinity ? '' : String(parseFloat(mb.toFixed(2)))),
+    parse: parseMb,
+    error: 'Enter a number from 0.1 to 1000.',
+  });
 
   return (
     <>
       <Card>
-        <ChipGroup
+        <SliderSetting
           label="Download limit"
-          caption={customLabel(b.downloadPreset, b.downloadLimitBytesPerSec)}
-          options={PRESETS}
-          value={b.downloadPreset}
-          onChange={(p) => pick('download', p)}
+          stops={SPEED_STOPS}
+          value={toMb(b.downloadPreset, b.downloadLimitBytesPerSec)}
+          format={formatMb}
+          onChange={save('download')}
+          typing={typing('Download limit')}
         />
-        <ChipGroup
+        <SliderSetting
           label="Upload limit"
-          caption={customLabel(b.uploadPreset, b.uploadLimitBytesPerSec)}
-          options={PRESETS}
-          value={b.uploadPreset}
-          onChange={(p) => pick('upload', p)}
+          stops={SPEED_STOPS}
+          value={toMb(b.uploadPreset, b.uploadLimitBytesPerSec)}
+          format={formatMb}
+          onChange={save('upload')}
+          typing={typing('Upload limit')}
         />
       </Card>
       <Card>
-        <ListRow
-          title="Connections per torrent"
-          value={String(b.maxConnectionsPerTorrent)}
-          onPress={() => setSheet('conns')}
-        />
+        <ListRow title="Connections per torrent" value={String(b.maxConnectionsPerTorrent)} onPress={() => setConns(true)} />
       </Card>
 
       <InputSheet
-        visible={sheet === 'download' || sheet === 'upload'}
-        title={sheet === 'upload' ? 'Custom upload limit' : 'Custom download limit'}
-        subtitle="Enter a speed from 0.1 to 1000 MB/s."
-        initial={String(
-          Math.round(((sheet === 'upload' ? b.uploadLimitBytesPerSec : b.downloadLimitBytesPerSec) / BYTES_PER_MB) * 10) / 10 || '',
-        )}
-        unit="MB/s"
-        numeric
-        decimal
-        validate={(raw) => {
-          const n = Number(raw);
-          return raw !== '' && Number.isFinite(n) && n >= 0.1 && n <= 1000 ? null : 'Enter a number from 0.1 to 1000.';
-        }}
-        onClose={() => setSheet(null)}
-        onSubmit={(raw) => {
-          if (sheet === 'download' || sheet === 'upload') setSpeedPreset(sheet, 'CUSTOM', Math.round(Number(raw) * BYTES_PER_MB));
-          setSheet(null);
-        }}
-      />
-      <InputSheet
-        visible={sheet === 'conns'}
+        visible={conns}
         title="Connections per torrent"
         subtitle="Enter a number from 10 to 500."
         initial={String(b.maxConnectionsPerTorrent)}
         numeric
         validate={(raw) => (parseIntIn(raw, 10, 500) === null ? 'Enter a whole number from 10 to 500.' : null)}
-        onClose={() => setSheet(null)}
+        onClose={() => setConns(false)}
         onSubmit={(raw) => {
           const n = parseIntIn(raw, 10, 500);
           if (n !== null) updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, maxConnectionsPerTorrent: n } }));
-          setSheet(null);
+          setConns(false);
         }}
       />
     </>
