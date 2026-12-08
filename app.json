@@ -1,7 +1,8 @@
 {
   "expo": {
     "extra": {
-      "homepage": "https://harshdayal.dev/maglev"
+      "homepage": "https://harshdayal.dev/maglev",
+      "privacyUrl": "https://harshdayal.dev/maglev/privacy"
     },
     "name": "Maglev",
     "slug": "maglev",

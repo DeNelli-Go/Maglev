@@ -7,7 +7,7 @@ import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Button, Dialog, ListRow, PressableScale } from '../../components/ui';
 import { useMaglevEngine } from '../../context/EngineContext';
-import { Card, SettingsPage } from '../../components/settings/SettingsParts';
+import { Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { Wordmark } from '../../components/settings/Wordmark';
 import { MaglevMark } from '../../components/brand/MaglevMark';
 import { errorScreenCopy, updateCopy } from '../../constants/copy';
@@ -46,11 +46,6 @@ export default function AboutSettings() {
       alive = false;
     };
   }, []);
-
-  const links = [
-    extra.homepage && { title: 'Website', url: extra.homepage, icon: 'network' },
-    extra.privacyUrl && { title: 'Privacy policy', url: extra.privacyUrl, icon: 'shield' },
-  ].filter(Boolean) as { title: string; url: string; icon: 'network' | 'shield' }[];
 
   const openUpdates = () => router.push('/settings/updates');
 
@@ -98,63 +93,85 @@ export default function AboutSettings() {
         {hasUpdate && version ? (
           <ListRow title={updateCopy.available(version)} icon="download" onPress={openUpdates} />
         ) : null}
-        <ListRow title={updateCopy.report.title} subtitle={updateCopy.report.subtitle} icon="external" onPress={openBugReport} />
-        <ListRow
-          title={aboutExtrasCopy.debugLog.title}
-          subtitle={aboutExtrasCopy.debugLog.subtitle}
-          icon="copy"
-          onPress={() => setLogWarning(true)}
-        />
-        <ListRow
-          title="Built by Kaos"
-          subtitle="Source code on GitHub"
-          icon="code"
-          onPress={() => void Linking.openURL(REPO_URL)}
-          accessibilityHint="Opens the Maglev source code on GitHub"
-        />
-        <ListRow
-          title={aboutExtrasCopy.reddit.title}
-          subtitle={aboutExtrasCopy.reddit.subtitle}
-          icon="peers"
-          accessory={external}
-          onPress={() => void Linking.openURL(REDDIT_URL)}
-          accessibilityHint={aboutExtrasCopy.reddit.hint}
-        />
-        <ListRow
-          title={aboutExtrasCopy.licence.title}
-          value={aboutExtrasCopy.licence.value}
-          icon="file"
-          onPress={() => router.push('/settings/licenses' as Href)}
-          accessibilityHint={aboutExtrasCopy.licence.hint}
-        />
+      </Card>
+      <Section title={aboutExtrasCopy.sections.help}>
+        <Card>
+          <ListRow title={updateCopy.report.title} subtitle={updateCopy.report.subtitle} icon="external" onPress={openBugReport} />
+          <ListRow
+            title={aboutExtrasCopy.debugLog.title}
+            subtitle={aboutExtrasCopy.debugLog.subtitle}
+            icon="copy"
+            onPress={() => setLogWarning(true)}
+          />
+          {crashCount > 0 ? (
+            <>
+              <ListRow
+                title={errorScreenCopy.copy}
+                subtitle={errorScreenCopy.about.subtitle}
+                icon="copy"
+                onPress={() => void copyCrashReport()}
+              />
+              <ListRow
+                title={errorScreenCopy.about.clear}
+                icon="trash"
+                onPress={() => {
+                  clearCrashLog();
+                  setCrashCount(0);
+                }}
+              />
+            </>
+          ) : null}
+        </Card>
+      </Section>
+      <Section title={aboutExtrasCopy.sections.community}>
+        <Card>
+          <ListRow
+            title={aboutExtrasCopy.reddit.title}
+            subtitle={aboutExtrasCopy.reddit.subtitle}
+            icon="peers"
+            accessory={external}
+            onPress={() => void Linking.openURL(REDDIT_URL)}
+            accessibilityHint={aboutExtrasCopy.reddit.hint}
+          />
+          <ListRow
+            title="Built by Kaos"
+            subtitle="Source code on GitHub"
+            icon="code"
+            onPress={() => void Linking.openURL(REPO_URL)}
+            accessibilityHint="Opens the Maglev source code on GitHub"
+          />
+          {extra.homepage ? (
+            <ListRow title="Website" icon="network" accessory={external} onPress={() => void Linking.openURL(extra.homepage!)} />
+          ) : null}
+        </Card>
+      </Section>
+      <Section title={aboutExtrasCopy.sections.legal}>
+        <Card>
+          {extra.privacyUrl ? (
+            <ListRow
+              title="Privacy policy"
+              icon="shield"
+              accessory={external}
+              onPress={() => void Linking.openURL(extra.privacyUrl!)}
+            />
+          ) : null}
+          <ListRow
+            title={aboutExtrasCopy.licence.title}
+            value={aboutExtrasCopy.licence.value}
+            icon="file"
+            onPress={() => router.push('/settings/licenses' as Href)}
+            accessibilityHint={aboutExtrasCopy.licence.hint}
+          />
+        </Card>
+      </Section>
+      <Card>
         <ListRow
           title={aboutExtrasCopy.releaseNotes}
           value={appVersion}
           icon="clock"
           onPress={() => router.push('/settings/whats-new' as Href)}
         />
-        {links.map((l) => (
-          <ListRow key={l.url} title={l.title} icon={l.icon} accessory={external} onPress={() => void Linking.openURL(l.url)} />
-        ))}
       </Card>
-      {crashCount > 0 ? (
-        <Card>
-          <ListRow
-            title={errorScreenCopy.copy}
-            subtitle={errorScreenCopy.about.subtitle}
-            icon="copy"
-            onPress={() => void copyCrashReport()}
-          />
-          <ListRow
-            title={errorScreenCopy.about.clear}
-            icon="trash"
-            onPress={() => {
-              clearCrashLog();
-              setCrashCount(0);
-            }}
-          />
-        </Card>
-      ) : null}
       <PressableScale
         onPress={openUpdates}
         style={s.footer}
