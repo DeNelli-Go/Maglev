@@ -88,10 +88,10 @@ async function main() {
   check('non-numbers fall back to 100', [undefined, null, 'big', NaN, Infinity, {}].every((v) => P.normalizeTextZoom(v) === 100));
   check('clamps to 50..200', P.normalizeTextZoom(10) === 50 && P.normalizeTextZoom(-5) === 50 && P.normalizeTextZoom(999) === 200 && P.normalizeTextZoom(201) === 200);
   check('rounds to the nearest 5', P.normalizeTextZoom(102) === 100 && P.normalizeTextZoom(103) === 105 && P.normalizeTextZoom(112.4) === 110);
-  const chips = [80, 90, 100, 115, 130, 150, 175, 200];
-  check('every Settings chip survives the normalizer', chips.every((v) => P.normalizeTextZoom(v) === v));
+  const stops = Array.from({ length: 16 }, (_, i) => 50 + i * 10);
+  check('every Settings slider stop survives the normalizer', stops.every((v) => P.normalizeTextZoom(v) === v));
   check('the prefs parse keeps and normalizes browserTextZoom', P.normalizeBrowserPrefs({ browserTextZoom: 130 }).browserTextZoom === 130 && P.normalizeBrowserPrefs({ browserTextZoom: 4000 }).browserTextZoom === 200);
-  check('Settings has the chip row 80 90 100 115 130 150 175 200', /\[80, 90, 100, 115, 130, 150, 175, 200\]/.test(set) && /<ChipGroup label=\{textSizeCopy\.settingsLabel\}/.test(set) && /browserTextZoom/.test(set));
+  check('Settings has a 50 to 200 step-10 slider with the value and a Reset to 100', /<StepSlider/.test(set) && /TEXT_ZOOM_STEP/.test(set) && /TEXT_ZOOM_MIN/.test(set) && /TEXT_ZOOM_MAX/.test(set) && /textSizeCopy\.reset/.test(set) && /TEXT_ZOOM_DEFAULT/.test(set) && /browserTextZoom/.test(set));
   check('the sheet steps by 10 between 50 and 200 with Reset', /TEXT_ZOOM_STEP/.test(sheet) && P.TEXT_ZOOM_STEP === 10 && P.TEXT_ZOOM_MIN === 50 && P.TEXT_ZOOM_MAX === 200 && /textSizeCopy\.reset/.test(sheet) && /FloatingSheet/.test(sheet));
 
   console.log('wiring');
