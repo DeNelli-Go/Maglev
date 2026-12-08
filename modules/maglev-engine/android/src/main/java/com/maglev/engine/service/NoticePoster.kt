@@ -375,7 +375,8 @@ object NoticePoster {
         }
     }
 
-    private fun isShowing(id: Int): Boolean = try {
+    /** Whether the system still lists notice [id]; false once the user swiped it away or tapped it. */
+    fun isShowing(id: Int): Boolean = try {
         val nm = ctx?.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         // Unknown counts as showing: a failed lookup must not turn into a post every second.
         nm?.activeNotifications?.any { it.id == id } ?: true
