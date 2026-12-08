@@ -372,6 +372,12 @@ object Notifications {
     /** The id of [notifyNote]'s notice for a download, so removing the download can take it away. */
     fun noteId(id: String): Int = 5000 + (id.hashCode() and 0xFFFF)
 
+    /**
+     * The id of [notifyCopyFailed]'s notice. It has its own range so a later note about the same download (its
+     * subtitles failing, say) can't replace the folder warning while the file is still outside the folder.
+     */
+    fun copyFailedId(id: String): Int = 0x0300_0000 + (id.hashCode() and 0xFFFF)
+
     fun notifyNote(context: Context, id: String, name: String, openFile: PendingIntent?, note: String) {
         val nid = noteId(id)
         val b = NotificationCompat.Builder(context, CH_COMPLETED)
@@ -393,7 +399,7 @@ object Notifications {
      * the action and the tap go to Storage settings, where picking the folder again makes Maglev try the copy again.
      */
     fun notifyCopyFailed(context: Context, id: String, name: String) {
-        val nid = noteId(id)
+        val nid = copyFailedId(id)
         val settings = contentIntent(context, route = "settings/storage")
         val b = NotificationCompat.Builder(context, CH_COMPLETED)
             .setSmallIcon(R.drawable.ic_tile_maglev)

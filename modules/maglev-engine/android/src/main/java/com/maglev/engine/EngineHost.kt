@@ -1484,7 +1484,10 @@ object EngineHost {
                 }
             }
         }
-        ctx?.let { Notifications.cancel(it, Notifications.noteId(id)) }
+        ctx?.let {
+            Notifications.cancel(it, Notifications.noteId(id))
+            Notifications.cancel(it, Notifications.copyFailedId(id))
+        }
     }
 
     private fun ensureServiceStarted(c: Context) {
@@ -3354,7 +3357,7 @@ object EngineHost {
                 StorageManager.markSortFallback(c, id)
                 forceEmit = true
             }
-            if (copyFailedAt.remove(id) != null) Notifications.cancel(c, Notifications.noteId(id))
+            if (copyFailedAt.remove(id) != null) Notifications.cancel(c, Notifications.copyFailedId(id))
             lastCopyError = null
             // Only when the tree resolves to a real path. Otherwise the document provider indexes it itself.
             val treePath = SafStorageManager.treeToPosixPath(tree)
@@ -3439,7 +3442,7 @@ object EngineHost {
                 StorageManager.markSortFallback(c, key)
                 forceEmit = true
             }
-            if (copyFailedAt.remove(key) != null) Notifications.cancel(c, Notifications.noteId(key.removePrefix(DL_PREFIX)))
+            if (copyFailedAt.remove(key) != null) Notifications.cancel(c, Notifications.copyFailedId(key.removePrefix(DL_PREFIX)))
             lastCopyError = null
             val treePath = SafStorageManager.treeToPosixPath(tree)
             if (treePath != null && mediaScanned.add(key)) {
