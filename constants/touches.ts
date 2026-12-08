@@ -23,7 +23,7 @@ export const REFRESH_QUICK_MS = 300;
  * once. Thirty steps in 300 ms is faster than a frame each and reads as a blur; this keeps the steps readable. The
  * refresh itself is already over, so nothing is held back but the train.
  */
-export const REFRESH_MIN_CROSS_MS = 800;
+export const REFRESH_MIN_CROSS_MS = 650;
 
 /**
  * Pull to refresh: the platform spinner is moved this many dp above the screen so its ring and shadow never show
