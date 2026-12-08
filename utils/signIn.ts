@@ -73,6 +73,8 @@ export interface SignInBlockInput {
   code: string;
   /** `EngineResult.details`: the site, and for `SIGN_IN_MISSING` where the account would have come from. */
   details?: VideoSiteErrorDetails | null;
+  /** The link is a post on a photo site, so the words say "post" where they would say "video". */
+  post?: boolean;
   /** `signInStatus(details.site)`, or null when it couldn't be read (the block then assumes a phone that can sign in). */
   status: Pick<SignInStatus, 'known' | 'browser' | 'file'> | null;
   /**
@@ -121,10 +123,11 @@ function needsAccountButtons(site: string, status: SignInBlockInput['status']): 
  * `QuickShareText` and `VideoErrorSteps`.
  */
 export function signInBlock(input: SignInBlockInput): SignInBlockModel {
-  const { code, details, status } = input;
+  const { code, details, status, post } = input;
   const site = details?.site?.trim() || 'this site';
-  const title = signInTitle(code, details);
-  const body = videoSiteErrorMessage(code, details);
+  // The titles are fixed phrases that name a video; swapping the one word keeps them in step with the body.
+  const title = post ? signInTitle(code, details).replace(/\bvideo\b/, 'post') : signInTitle(code, details);
+  const body = videoSiteErrorMessage(code, details, post);
   let line: string | null = null;
   let buttons: SignInButton[];
   let askPrivateFirst = false;

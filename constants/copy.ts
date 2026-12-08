@@ -1940,7 +1940,7 @@ export const signInCopy = {
  * The title of the error card when reading a video's options fails, by what went wrong: a slow site is not an
  * unusable link, and a missing video is not an outdated reader. Other codes get the general title.
  */
-export function videoReadErrorTitle(code: string | null | undefined): string {
+export function videoReadErrorTitle(code: string | null | undefined, post = false): string {
   switch (code) {
     case 'READ_TIMEOUT':
       return 'The site took too long';
@@ -1981,7 +1981,8 @@ export function videoReadErrorTitle(code: string | null | undefined): string {
     case 'LAN_ADDRESS':
       return empty.addDownload.badLink.title;
     default:
-      return "Couldn't read this video";
+      // A photo post is not a video: the general title names the post instead.
+      return post ? "Couldn't read this post" : "Couldn't read this video";
   }
 }
 
