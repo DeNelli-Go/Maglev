@@ -535,7 +535,8 @@ object VideoSiteInfo {
     internal fun artistOf(r: JSONObject): String? {
         val list = r.optJSONArray("artists")
         if (list != null) {
-            val names = (0 until list.length()).mapNotNull { i -> list.optString(i, "").trim().takeIf { it.isNotEmpty() && !list.isNull(i) } }
+            // Only text entries, as in the TypeScript: a number in the list is not a name.
+            val names = (0 until list.length()).mapNotNull { i -> (list.opt(i) as? String)?.trim()?.takeIf { it.isNotEmpty() } }
             if (names.isNotEmpty()) return names.distinct().joinToString(", ")
         }
         return str(r, "artist")?.trim()?.ifEmpty { null }

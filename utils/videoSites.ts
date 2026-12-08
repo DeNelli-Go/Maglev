@@ -816,11 +816,6 @@ function pickSmallestSingle(list: ExtractableSingle[]): ExtractableSingle | null
   return picked;
 }
 
-/**
- * The quality list for a page, from the trimmed format list. Never invents a size. [pick] chooses the sound: a
- * language track (by key) and a quality for every row. Without it the original language is used, Normal sound, and
- * Small sound at 144p and 240p.
- */
 /** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in VideoSiteInfo.kt. */
 export function artistOf(r: Record<string, unknown>): string | null {
   if (Array.isArray(r.artists)) {
@@ -830,6 +825,11 @@ export function artistOf(r: Record<string, unknown>): string | null {
   return typeof r.artist === 'string' && r.artist.trim() ? r.artist.trim() : null;
 }
 
+/**
+ * The quality list for a page, from the trimmed format list. Never invents a size. [pick] chooses the sound: a
+ * language track (by key) and a quality for every row. Without it the original language is used, Normal sound, and
+ * Small sound at 144p and 240p.
+ */
 export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSiteInfo {
   const r = (raw ?? {}) as Record<string, unknown>;
   const listed: RawFormat[] = Array.isArray(r.formats) ? (r.formats as RawFormat[]) : [];
