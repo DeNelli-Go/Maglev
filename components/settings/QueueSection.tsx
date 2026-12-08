@@ -1,9 +1,20 @@
-import React, { useState } from 'react';
+import React from 'react';
 import type { PeerTimeoutMins, SeedingDurationLimit, SeedingRatioLimit } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
-import { Card, ChipGroup, InputSheet, parseIntIn } from './SettingsParts';
+import { Card, ChipGroup, parseIntIn } from './SettingsParts';
+import { SliderSetting } from './SliderSetting';
 
-const COUNTS = [1, 2, 3, 5, 10];
+// Slider stops for the two queue sizes. The engine takes any whole number, but nobody runs more than 100 at once.
+const COUNT_STOPS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 40, 50, 75, 100];
+const COUNT_MAX = 100;
+const countTyping = (title: string) => ({
+  title,
+  subtitle: `Enter a number from 1 to ${COUNT_MAX}.`,
+  toText: String,
+  parse: (raw: string) => parseIntIn(raw, 1, COUNT_MAX),
+  error: `Enter a whole number from 1 to ${COUNT_MAX}.`,
+});
+
 const RATIOS: { value: SeedingRatioLimit; label: string }[] = [
   { value: 0, label: 'Unlimited' },
   { value: 1.0, label: '×1' },
@@ -26,37 +37,33 @@ const PEER_TIMEOUTS: { value: PeerTimeoutMins; label: string }[] = [
   { value: 0, label: 'Never' },
 ];
 
-type Field = 'maxActiveDownloads' | 'maxActiveUploads';
-
 /** Active downloads, sharing at once and seeding limits. Rendered on Settings > Speed and sharing. */
 export function QueueSection() {
   const { settings, updateSettings } = useSettings();
   const b = settings.bandwidth;
-  const [custom, setCustom] = useState<Field | null>(null);
 
-  const set = (field: Field, n: number) =>
+  const set = (field: 'maxActiveDownloads' | 'maxActiveUploads') => (n: number) =>
     updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, [field]: n } }));
-  const options = (v: number) => [
-    ...COUNTS.map((n) => ({ value: n, label: String(n) })),
-    { value: -1, label: COUNTS.includes(v) ? 'Custom' : `Custom: ${v}` },
-  ];
-  const pickCount = (field: Field) => (n: number) => (n === -1 ? setCustom(field) : set(field, n));
 
   return (
     <>
       <Card>
-        <ChipGroup
+        <SliderSetting
           label="Active downloads"
           caption="Extra torrents wait in the queue."
-          options={options(b.maxActiveDownloads)}
-          value={COUNTS.includes(b.maxActiveDownloads) ? b.maxActiveDownloads : -1}
-          onChange={pickCount('maxActiveDownloads')}
+          stops={COUNT_STOPS}
+          value={b.maxActiveDownloads}
+          format={String}
+          onChange={set('maxActiveDownloads')}
+          typing={countTyping('Active downloads')}
         />
-        <ChipGroup
+        <SliderSetting
           label="Sharing at once"
-          options={options(b.maxActiveUploads)}
-          value={COUNTS.includes(b.maxActiveUploads) ? b.maxActiveUploads : -1}
-          onChange={pickCount('maxActiveUploads')}
+          stops={COUNT_STOPS}
+          value={b.maxActiveUploads}
+          format={String}
+          onChange={set('maxActiveUploads')}
+          typing={countTyping('Sharing at once')}
         />
         <ChipGroup
           label="Give up on a stuck torrent after"
@@ -82,20 +89,6 @@ export function QueueSection() {
           onChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, seedingDurationLimitSeconds: v } }))}
         />
       </Card>
-      <InputSheet
-        visible={custom !== null}
-        title={custom === 'maxActiveUploads' ? 'Sharing at once' : 'Active downloads'}
-        subtitle="Enter a number from 1 to 50."
-        initial={custom ? String(b[custom]) : ''}
-        numeric
-        validate={(raw) => (parseIntIn(raw, 1, 50) === null ? 'Enter a whole number from 1 to 50.' : null)}
-        onClose={() => setCustom(null)}
-        onSubmit={(raw) => {
-          const n = parseIntIn(raw, 1, 50);
-          if (custom && n !== null) set(custom, n);
-          setCustom(null);
-        }}
-      />
     </>
   );
 }
