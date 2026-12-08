@@ -1,5 +1,6 @@
 // How many search sources actually answered. Pure: no React, no IO.
 import type { SourceStatus } from './types';
+import { REFUSED_MESSAGE } from './http.ts';
 
 /**
  * A source answered when it returned a list (with or without hits). A source that is still searching,
@@ -63,7 +64,7 @@ export function resultsSummary(count: number, t: SourceTally, stopped: boolean):
 /** A plain reason a source did not answer. Built from the state and the message the search already keeps. */
 export function unansweredReason(s: SourceStatus): string {
   if (s.state === 'timeout') return "Didn't answer in time";
-  if (s.state === 'blocked') return 'Blocked by a bot check';
+  if (s.state === 'blocked') return s.message === REFUSED_MESSAGE ? REFUSED_MESSAGE : 'Blocked by a bot check';
   if (s.state === 'challenge') return 'Needs a quick check';
   const m = s.message ?? '';
   if (m === 'Down for maintenance' || m === 'Not answering right now') return m;

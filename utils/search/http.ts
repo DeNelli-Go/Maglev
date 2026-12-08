@@ -35,6 +35,9 @@ export interface HttpOptions {
   headers?: Record<string, string>;
 }
 
+/** The plain notice for a source that answered a search with a refusal (a 401/403 that is no bot check). */
+export const REFUSED_MESSAGE = 'This source refused the search';
+
 /** Words a bot-check page carries (DDoS-Guard, Cloudflare, captcha walls). A plain maintenance page has none. */
 const BOT_CHECK_MARKERS = /ddos-guard|ddos guard|cloudflare|cf-chl|challenge-platform|just a moment|checking your browser|captcha|attention required|enable javascript and cookies|sucuri|verify you are human/i;
 
@@ -70,9 +73,13 @@ export async function httpText(url: string, opts: HttpOptions): Promise<string> 
     throw new ProviderError('challenge', 'Needs a quick check', res.status);
   }
   const isHtml = /html/i.test(type) || /^\s*<(!doctype|html)/i.test(text);
-  if (res.status === 403 || (res.status === 503 && isHtml && BOT_CHECK_MARKERS.test(text))) {
-    if (isHtml) throw new ProviderError('blocked', 'Blocked by a bot check', res.status);
+  const botCheck = isHtml && BOT_CHECK_MARKERS.test(text);
+  // A 401/403 is a refusal whatever its body: say so in plain words instead of "HTTP 403". Only a page that
+  // shows a bot check (and is no Cloudflare check Maglev can open, caught above) reads as one.
+  if (res.status === 401 || res.status === 403) {
+    throw new ProviderError('blocked', botCheck ? 'Blocked by a bot check' : REFUSED_MESSAGE, res.status);
   }
+  if (res.status === 503 && botCheck) throw new ProviderError('blocked', 'Blocked by a bot check', res.status);
   // A 502/503/504 without bot-check markers is the site being down (a maintenance page), not a bot check.
   if (res.status === 502 || res.status === 503 || res.status === 504) {
     throw new ProviderError('http', res.status === 503 ? 'Down for maintenance' : 'Not answering right now', res.status);
@@ -85,8 +92,11 @@ export function parseJson(body: string): any {
   try {
     return JSON.parse(body);
   } catch {
-    // An HTML challenge or error page served with 200.
-    if (/^\s*<(!doctype|html)/i.test(body)) throw new ProviderError('blocked', 'Blocked by a bot check');
+    // An HTML page where JSON was asked for: a bot check, or a page that is not the search at all (a source whose
+    // address now redirects to a "we moved" page). Only the first is a bot check.
+    if (/^\s*<(!doctype|html)/i.test(body)) {
+      throw new ProviderError('blocked', BOT_CHECK_MARKERS.test(body) ? 'Blocked by a bot check' : REFUSED_MESSAGE);
+    }
     throw new ProviderError('parse', 'Unexpected response');
   }
 }
