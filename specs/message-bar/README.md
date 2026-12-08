@@ -46,8 +46,9 @@ stateDiagram-v2
 | `MessageBar.cfg` | A key that leaves is forgotten from the dismissed set; a swipe stops the train. | All rules hold. |
 | `Remembers.cfg` | The dismissed set keeps a key after it leaves. | `NewThingShows` breaks: storage runs low, you swipe, space comes back, it runs low again, and the bar stays hidden. |
 | `TrainIgnoresSwipe.cfg` | The train finishes on a bar you swiped away. | `StaysAway` breaks: you swipe during the train and the bar is still drawn. |
+| `RestoresBefore.cfg` | Undo puts back the whole dismissed set from before the swipe (less what has left since). | `NewThingShows` breaks: you swipe storage away, a batch starts adding, you swipe again, the batch ends, storage clears and comes back as new, and Undo puts storage back into the set, so the new storage warning is hidden. This was the first shipped rule; CI's run of the model found it. |
 
-TLC was not run when this model was written (no TLC jar on that machine); the expected results above were traced by hand, and CI runs `npm run models` first. `dismissed` stays a subset of `items` in every step, which is why a thing that appears is never already dismissed in the shipped design.
+`dismissed` stays a subset of `items` in every step, which is why a thing that appears is never already dismissed in the shipped design. Undo takes away only `swiped`, the keys that swipe hid, so it can only show more, never hide a thing that came after the swipe.
 
 ## Actions and the code they stand for
 
@@ -56,4 +57,4 @@ TLC was not run when this model was written (no TLC jar on that machine); the ex
 | `ThingAppears`, `ThingLeaves` | `components/transfers/useMessageBar.ts` builds the items on each render (queue poll, free space read, block change, Boost poll, clipboard); its effect calls `nextDismissed` (`messageBarModel.ts`), which forgets keys that left |
 | `BatchArrives`, `TrainDocks` | `app/(tabs)/index.tsx` `onAllAdded`: a queue this screen saw adding, while the adding item was on screen, ends with everything in; the arrival ends after `ARRIVAL_HOLD_MS` |
 | `YouSwipe` | `components/transfers/MessageBar.tsx` the pan's end past a third of the width calls `onDismiss`, which is `useMessageBar`'s `dismiss` (`dismissAll`). The train stops because the bar is no longer drawn |
-| `YouUndo`, `UndoTimesOut` | `useMessageBar`'s `dismiss`: the "Message bar hidden." notice's Undo puts back the set from before the swipe (less what left meanwhile), and its 4 s timeout in `showNotice` |
+| `YouUndo`, `UndoTimesOut` | `useMessageBar`'s `dismiss`: the "Message bar hidden." notice's Undo calls `undoDismiss` (`messageBarModel.ts`) with the keys that swipe hid, and its 4 s timeout in `showNotice` |

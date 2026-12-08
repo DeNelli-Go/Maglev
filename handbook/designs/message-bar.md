@@ -76,7 +76,7 @@ Tap opens it in place: the items drop in one after another, each with its title,
 
 ### Dismissing
 
-Swipe it sideways. Past a third of its width it flies off and the list slides up; short of that it springs back. A toast says "Message bar hidden." with Undo for 4 s.
+Swipe it sideways. Past a third of its width it flies off and the list slides up; short of that it springs back. A toast says "Message bar hidden." with Undo for 4 s. Undo shows again only what that swipe hid; whatever was hidden before it, or came and went since, stays as it is now.
 
 Dismissing remembers the keys of the items it held. The bar comes back only when an item appears whose key was not held at the swipe. An item that leaves is forgotten from that set, so the same thing coming back later counts as new. Keys:
 

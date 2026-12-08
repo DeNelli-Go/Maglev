@@ -34,6 +34,16 @@ export function dismissAll(dismissed: ReadonlySet<string>, items: readonly Messa
   return new Set([...dismissed, ...items.map((i) => i.key)]);
 }
 
+/**
+ * Undo of one swipe: shows again only the keys that swipe hid, and keeps every other key as it is now. Putting back
+ * the whole set from before the swipe would be wrong: a key that left after the swipe and came back is new, and the
+ * old set would hide it again.
+ */
+export function undoDismiss(dismissed: ReadonlySet<string>, hidden: readonly string[]): ReadonlySet<string> {
+  const kept = [...dismissed].filter((k) => !hidden.includes(k));
+  return kept.length === dismissed.size ? dismissed : new Set(kept);
+}
+
 /** Forgets keys that no longer hold, so the same thing coming back later is new and brings the bar back. */
 export function nextDismissed(dismissed: ReadonlySet<string>, items: readonly MessageItem[]): ReadonlySet<string> {
   const keys = new Set(items.map((i) => i.key));

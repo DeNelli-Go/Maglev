@@ -2,35 +2,38 @@
 (* The message bar above Transfers: one bar for the things that are not one
    download (links being added, storage, a rule holding work, Boost, a copied
    link). Things come and go with the screen's polls; you can swipe the bar
-   away, take that back with Undo for 4 s, and a batch that ends with
+   away, take that back with Undo for 4 s (which puts back only what that swipe
+   hid), and a batch that ends with
    everything in plays the train before its item goes.
 
    The rules worth checking: a thing that is new since your swipe always shows
    the bar, a bar you swiped away stays away until then, and the bar is never
-   drawn with nothing in it. TLC has not been run on this copy yet: run
-   npm run models before relying on it. *)
+   drawn with nothing in it. *)
 
 CONSTANTS
   Things,    \* item keys, e.g. {"adding", "storage"}
   Adding,    \* the key whose end plays the train
-  DESIGN     \* "forgets" (MessageBar.cfg), "remembers" or "trainIgnoresSwipe"
+  DESIGN     \* "forgets" (MessageBar.cfg), "remembers", "trainIgnoresSwipe" or
+             \* "restoresBefore"
 
 VARIABLES
   items,       \* what holds now, as the last poll saw it
   dismissed,   \* the keys the bar held when you swiped it away
-  before,      \* dismissed as it was before the swipe, for Undo
+  swiped,      \* the keys your last swipe hid, which Undo shows again
+  before,      \* dismissed as it was before the swipe (only the rejected Undo reads it)
   undoOpen,    \* the "Message bar hidden." toast still offers Undo
   arriving,    \* the train is playing
   fresh,       \* ghost: things that appeared since your last swipe
   hiddenByYou  \* ghost: you swiped and nothing new has come since
 
-vars == <<items, dismissed, before, undoOpen, arriving, fresh, hiddenByYou>>
+vars == <<items, dismissed, swiped, before, undoOpen, arriving, fresh, hiddenByYou>>
 
 Shown == arriving \/ (items \ dismissed) # {}
 
 TypeOK ==
   /\ items \subseteq Things
   /\ dismissed \subseteq Things
+  /\ swiped \subseteq Things
   /\ before \subseteq Things
   /\ undoOpen \in BOOLEAN
   /\ arriving \in BOOLEAN
@@ -40,6 +43,7 @@ TypeOK ==
 Init ==
   /\ items = {}
   /\ dismissed = {}
+  /\ swiped = {}
   /\ before = {}
   /\ undoOpen = FALSE
   /\ arriving = FALSE
@@ -52,7 +56,7 @@ ThingAppears(t) ==
   /\ items' = items \cup {t}
   /\ fresh' = fresh \cup {t}
   /\ hiddenByYou' = (hiddenByYou /\ t \in dismissed)
-  /\ UNCHANGED <<dismissed, before, undoOpen, arriving>>
+  /\ UNCHANGED <<dismissed, swiped, before, undoOpen, arriving>>
 
 \* A poll no longer sees it. The shipped design forgets it was dismissed, so
 \* the same thing coming back later is new.
@@ -61,7 +65,7 @@ ThingLeaves(t) ==
   /\ items' = items \ {t}
   /\ dismissed' = IF DESIGN = "remembers" THEN dismissed ELSE dismissed \ {t}
   /\ fresh' = fresh \ {t}
-  /\ UNCHANGED <<before, undoOpen, arriving, hiddenByYou>>
+  /\ UNCHANGED <<swiped, before, undoOpen, arriving, hiddenByYou>>
 
 \* The batch the bar showed as adding ends with everything in: its item goes
 \* and the train plays on the bar.
@@ -73,18 +77,19 @@ BatchArrives ==
   /\ dismissed' = dismissed \ {Adding}
   /\ fresh' = fresh \ {Adding}
   /\ arriving' = TRUE
-  /\ UNCHANGED <<before, undoOpen, hiddenByYou>>
+  /\ UNCHANGED <<swiped, before, undoOpen, hiddenByYou>>
 
 TrainDocks ==
   /\ arriving
   /\ arriving' = FALSE
-  /\ UNCHANGED <<items, dismissed, before, undoOpen, fresh, hiddenByYou>>
+  /\ UNCHANGED <<items, dismissed, swiped, before, undoOpen, fresh, hiddenByYou>>
 
 \* You swipe the bar away. It also stops the train, unless the rejected
 \* design lets the train finish on a bar you hid.
 YouSwipe ==
   /\ Shown
   /\ ~hiddenByYou
+  /\ swiped' = items \ dismissed
   /\ before' = dismissed
   /\ dismissed' = dismissed \cup items
   /\ undoOpen' = TRUE
@@ -93,17 +98,23 @@ YouSwipe ==
   /\ hiddenByYou' = TRUE
   /\ UNCHANGED items
 
+\* Undo shows again what this swipe hid and keeps every other key as it is
+\* now. The rejected design put back the whole set from before the swipe: a
+\* key that left after the swipe and came back as new was in that old set, so
+\* Undo hid the new thing.
 YouUndo ==
   /\ undoOpen
-  /\ dismissed' = before \cap items
+  /\ dismissed' = IF DESIGN = "restoresBefore"
+                     THEN before \cap items
+                     ELSE dismissed \ swiped
   /\ undoOpen' = FALSE
   /\ hiddenByYou' = FALSE
-  /\ UNCHANGED <<items, before, arriving, fresh>>
+  /\ UNCHANGED <<items, swiped, before, arriving, fresh>>
 
 UndoTimesOut ==
   /\ undoOpen
   /\ undoOpen' = FALSE
-  /\ UNCHANGED <<items, dismissed, before, arriving, fresh, hiddenByYou>>
+  /\ UNCHANGED <<items, dismissed, swiped, before, arriving, fresh, hiddenByYou>>
 
 Next ==
   \/ \E t \in Things : ThingAppears(t) \/ ThingLeaves(t)

@@ -10,7 +10,7 @@ import { reasonForBlock, visibleBlocks } from '../../utils/blocks/reasons';
 import { useMinuteTick } from '../../utils/blocks/useMinuteTick';
 import { boostStripModel } from '../../utils/boost';
 import type { LowSpaceWarning } from './lowSpace';
-import { addingKey, barShown, dismissAll, getDismissed, nextDismissed, setDismissed, subscribeDismissed, type MessageItem } from './messageBarModel';
+import { addingKey, barShown, dismissAll, getDismissed, nextDismissed, setDismissed, subscribeDismissed, undoDismiss, type MessageItem } from './messageBarModel';
 import { useBoostStatus } from './useBoostStatus';
 import { batchDone, queueLive } from './useVideoWork';
 
@@ -156,12 +156,13 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
   itemsRef.current = items;
   const dismiss = useCallback(() => {
     const before = getDismissed();
+    const hidden = itemsRef.current.map((i) => i.key).filter((k) => !before.has(k));
     setDismissed(dismissAll(before, itemsRef.current));
     showNotice(
       {
         message: copy.notices.hidden,
         actionLabel: copy.undo,
-        onAction: () => setDismissed(nextDismissed(before, itemsRef.current)),
+        onAction: () => setDismissed(undoDismiss(getDismissed(), hidden)),
       },
       4000,
     );
