@@ -1341,7 +1341,8 @@ export default function TorrentDetailScreen() {
         ListFooterComponent={
           tab === 'pieces' ? <PiecesMatrix cells={pieces} totalPieces={detail.pieceCount} /> : undefined
         }
-        contentContainerStyle={styles.content}
+        // The last rows end above the system navigation: Screen leaves the bottom edge to tab bars, and this screen has none.
+        contentContainerStyle={[styles.content, { paddingBottom: spacing.xxxl + insets.bottom }]}
         initialNumToRender={12}
         windowSize={7}
         keyboardShouldPersistTaps="handled"
