@@ -2156,6 +2156,31 @@ export const notificationsCopy = {
   stopRetry: 'Try again',
 } as const;
 
+/**
+ * Sample words for the drawn notification previews in Settings → Notifications. They mirror the real lines built in
+ * modules/maglev-engine/android/src/main/java/com/maglev/engine/service/DownloadNoticeText.kt (severalTitle, stateText,
+ * everyOwnTitle, oneText, the PAUSE and CANCEL labels). Names and numbers are made up, never live data.
+ */
+export const notificationPreviewCopy = {
+  summaryTitle: '3 on the way · 12.4 MB/s · about 4 min left',
+  summaryText: '3 downloading · ↓ 12.4 MB/s',
+  eachSummaryTitle: '3 on the way',
+  eachSummaryText: 'Each has its own notification',
+  bigSummaryTitle: '2 on the way · 6.1 MB/s · about 2 min left',
+  bigSummaryText: '2 downloading · ↓ 6.1 MB/s',
+  files: [
+    { file: 'Holiday video.mp4', pct: 72, text: '72% · 5.2 MB/s · 2 min left' },
+    { file: 'Album.zip', pct: 41, text: '41% · 3.9 MB/s · 4 min left' },
+    { file: 'Linux.iso', pct: 18, text: '18% · 3.3 MB/s · 21 min left' },
+  ],
+  pause: 'Pause',
+  cancel: 'Cancel',
+  appName: 'Maglev',
+  spokenSummary: 'One summary. One notification shows everything that is downloading.',
+  spokenSummaryBig: 'One summary. One notification shows everything that is downloading, and big downloads get their own.',
+  spokenEach: 'One per download. Each download gets its own notification with its own progress bar.',
+} as const;
+
 /** The header menu on the Transfers tab. */
 export const transfersMenuCopy = {
   title: 'More',
