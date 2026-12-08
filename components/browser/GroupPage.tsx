@@ -168,6 +168,10 @@ function GroupTabRow({ tab, index, count, active, drag, removeTop, onLift, onOve
             haptic('select');
             onSelect(tab.id);
           }}
+          // A hold is the drag's (it lifts the row, or opens the menu when the finger stays still), so a hold must never
+          // also count as a tap: the press turns into a do-nothing long press just before the lift.
+          onLongPress={() => {}}
+          delayLongPress={LONG_PRESS_MS - 50}
           accessibilityRole="button"
           accessibilityLabel={host && host !== title ? `${title}, ${host}` : title}
           accessibilityState={{ selected: active }}
