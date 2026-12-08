@@ -5,6 +5,9 @@ import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme
 import { StepSlider } from '../ui';
 import { FocusAnchor, rowKey } from './settingsFocus';
 import { Caption, InputSheet } from './SettingsParts';
+import { nearestStop } from '../../utils/sliderStops';
+
+export { nearestStop };
 
 export interface SliderTyping {
   /** Sheet title and subtitle. */
@@ -17,15 +20,6 @@ export interface SliderTyping {
   /** The number for what was typed, or null when it is not allowed. */
   parse: (raw: string) => number | null;
   error: string;
-}
-
-/** The stop nearest to a value. A value past the last stop sits on the last stop. Infinity only matches an Infinity stop. */
-export function nearestStop(stops: readonly number[], value: number): number {
-  let best = 0;
-  for (let i = 1; i < stops.length; i++) {
-    if (Math.abs(stops[i] - value) < Math.abs(stops[best] - value)) best = i;
-  }
-  return best;
 }
 
 /**
@@ -54,6 +48,7 @@ export function SliderSetting({
   const s = useMemo(() => makeStyles(colors), [colors]);
   const [open, setOpen] = useState(false);
   const text = format(value);
+  const at = nearestStop(stops, value);
   return (
     <FocusAnchor anchorKey={rowKey(label)}>
       <View style={s.group}>
@@ -71,10 +66,11 @@ export function SliderSetting({
         </View>
         <StepSlider
           steps={stops.length}
-          index={nearestStop(stops, value)}
+          index={at}
           onChange={(i) => onChange(stops[i])}
           label={label}
-          valueText={(i) => format(stops[i])}
+          // The thumb rests on the nearest stop, but a screen reader hears the saved value (42%, not 40%).
+          valueText={(i) => (i === at ? text : format(stops[i]))}
         />
         {caption ? <Caption>{caption}</Caption> : null}
       </View>
