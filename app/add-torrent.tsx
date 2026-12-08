@@ -1,7 +1,7 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
@@ -12,7 +12,7 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
-import { Banner, Button, Chip, EmptyBlock, Screen, TextField } from '../components/ui';
+import { Banner, Button, Chip, EmptyBlock, MorphButton, Screen, TextField, useMorphSettle, type TextFieldRef } from '../components/ui';
 import { ResolveProgress } from '../components/add/ResolveProgress';
 import { AddFileRow } from '../components/add/AddFileRow';
 import { deselectVisibleFiles, filterTorrentFiles, selectVisibleFiles, visibleSelectionFlags } from '../components/add/fileFilter';
@@ -147,6 +147,30 @@ export default function AddTorrentScreen() {
   /** True while the file list is the service's: its sizes may be missing. */
   const [sizesKnown, setSizesKnown] = useState(true);
   const [sending, setSending] = useState(false);
+  const settleMorph = useMorphSettle();
+  // autoFocus runs while the screen is still sliding in, and Android then focuses the field without raising the
+  // keyboard. Focus by ref once the transition ends; the timer covers a transition that reports no end.
+  const linkRef = useRef<TextFieldRef>(null);
+  const navigation = useNavigation();
+  const focusOnArrival = !!params.multiple;
+  useEffect(() => {
+    if (!focusOnArrival) return;
+    const focus = () => linkRef.current?.focus();
+    const off = navigation.addListener('transitionEnd' as never, focus);
+    const timer = setTimeout(focus, 450);
+    return () => {
+      off();
+      clearTimeout(timer);
+    };
+  }, [navigation, focusOnArrival]);
+  // Set once the person leaves, so a finished button settle does not navigate afterwards.
+  const leftRef = useRef(false);
+  useEffect(() => {
+    leftRef.current = false;
+    return () => {
+      leftRef.current = true;
+    };
+  }, []);
   // A choice that is no longer possible (signed out, disconnected) reads as Maglev.
   const effChoice: DownloadChoice = choice !== 'maglev' && !usable.includes(choice) ? 'maglev' : choice;
   const chosenService: DebridService | null = effChoice && effChoice !== 'maglev' ? effChoice : null;
@@ -251,9 +275,13 @@ export default function AddTorrentScreen() {
         setAddError(debridCopy.sendFailed(DEBRID_NAMES[service]));
         return;
       }
-      setSending(false);
+      if (!res.ok) setSending(false);
       if (res.ok) {
         haptic('commit');
+        // The button has become the bar: let it finish before the screen goes.
+        await settleMorph();
+        if (leftRef.current) return;
+        setSending(false);
         showNotice({ message: debridCopy.sent(DEBRID_NAMES[service]) }, 6000);
         router.replace('/');
         return;
@@ -275,7 +303,7 @@ export default function AddTorrentScreen() {
     },
     // `failAdd` and `showDuplicate` are stable enough for a screen that closes when this works.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [folder, router, showNotice, showDuplicate, reloadAccounts],
+    [folder, router, showNotice, showDuplicate, reloadAccounts, settleMorph],
   );
 
   const resolve = useCallback(
@@ -714,6 +742,8 @@ export default function AddTorrentScreen() {
         if (subs.on) askSubtitles([ask], { auto: true });
         else if (subs.settingsOn) markNotThisOne([ask]);
       }
+      await settleMorph();
+      if (leftRef.current) return;
       finishAdded(res.id);
       return;
     }
@@ -1070,7 +1100,8 @@ export default function AddTorrentScreen() {
           windowSize={7}
         />
         <View style={[styles.bar, { paddingBottom: kbInset > 0 ? spacing.md : Math.max(insets.bottom, spacing.md) }]}>
-          <Button
+          <MorphButton
+            morphed={adding}
             label={
               selected.size === 0
                 ? 'Select a file to start'
@@ -1082,9 +1113,6 @@ export default function AddTorrentScreen() {
                     ? 'Add paused'
                     : `Start download · ${formatBytes(selectedBytes)}`
             }
-            size="lg"
-            fullWidth
-            loading={adding}
             disabled={selected.size === 0}
             onPress={() =>
               debridOn && debridView
@@ -1159,12 +1187,9 @@ export default function AddTorrentScreen() {
           </Card>
         ) : null}
         {view.state === 'failed' || view.state === 'willCheck' || view.state === 'ready' ? (
-          <Button
+          <MorphButton
             label={view.state === 'ready' ? debridCopy.download : debridCopy.sendTo(name)}
-            size="lg"
-            fullWidth
-            loading={sending}
-            disabled={sending}
+            morphed={sending}
             onPress={() =>
               void sendDebrid(sourceRef.current, view.service, view.state === 'failed' ? settings.debrid.notCached === 'fetch' : false)
             }
@@ -1265,6 +1290,7 @@ export default function AddTorrentScreen() {
   return (
     <Screen title={params.multiple ? addMenu.multipleTitle : 'Add a link'} onBack={close} scroll contentStyle={styles.inputContent}>
       <TextField
+        ref={linkRef}
         label="Link"
         value={text}
         onChangeText={onChangeText}
@@ -1274,7 +1300,6 @@ export default function AddTorrentScreen() {
         minLines={3}
         returnKeyType="go"
         onSubmitEditing={() => canSubmit && !manyLinks && submit(text)}
-        autoFocus={!!params.multiple}
         help={params.multiple ? 'One link on each line, or a block of text with links in it' : recognised ? recognisedCopy.line(recognised) : 'A video, web page, file, magnet or .torrent link'}
         error={phase === 'invalid' && message ? message : undefined}
         accessibilityLabel="Link"

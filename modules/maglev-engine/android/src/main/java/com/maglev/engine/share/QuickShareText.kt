@@ -151,7 +151,7 @@ object QuickShareText {
      * Error titles (banner style) per read error code. An unknown code is "Couldn't read this video". [source] only
      * matters for a missing sign-in: the cookies file has nothing for the site, or the browser isn't signed in.
      */
-    fun errorTitle(code: String?, source: String? = null): String = when (code) {
+    fun errorTitle(code: String?, source: String? = null, post: Boolean = false): String = when (code) {
         "SITE_NOT_SUPPORTED" -> "No video Maglev can read here"
         "SITE_STREAM_ONLY" -> "Save this one from Maglev's browser"
         "SITE_NO_FORMAT" -> "Maglev can't save this video"
@@ -176,27 +176,31 @@ object QuickShareText {
         "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available"
         "PLAYLIST_EMPTY" -> "Nothing to download in this playlist"
         "LAN_ADDRESS" -> "This address is on your own network"
-        else -> "Couldn't read this video"
+        // A photo post is not a video: the general title names the post instead. As `videoReadErrorTitle` in constants/copy.ts.
+        else -> if (post) "Couldn't read this post" else "Couldn't read this video"
     }
 
     /**
      * The error's body. An unknown code gets the failed read's. [site] is the site that asked for an account
      * (`details.site`) and [source] where the account would have come from (`details.source`); neither is ever yt-dlp's text.
      */
-    fun errorBody(code: String?, site: String? = null, source: String? = null): String = when (code) {
+    fun errorBody(code: String?, site: String? = null, source: String? = null, post: Boolean = false): String = when (code) {
+        // [post] is a link to a post site (`VideoHosts.isPostLink`): its words say "post", as `videoSiteErrorMessage` does.
         "SITE_NOT_SUPPORTED" -> "Open it in Maglev's browser to find the video."
         "SITE_STREAM_ONLY" -> "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Find videos."
         "SITE_NO_FORMAT" -> "The site offers it in a way Maglev can't save yet. Open it in Maglev's browser to look for another copy."
         "SITE_PROTECTED" -> "The site locks this video, so Maglev can't save it."
         "SITE_UNAVAILABLE" -> "It may be private, removed or blocked where you are."
-        "SITE_NEEDS_LOGIN" -> "${siteOr(site)} only shows this video to people who are signed in."
-        "SITE_SIGN_IN_REFUSED" -> "Your ${if (site != null) "$site " else ""}account can't watch this video. It may be for members only or private."
+        "SITE_NEEDS_LOGIN" -> "${siteOr(site)} only shows this ${if (post) "post" else "video"} to people who are signed in."
+        "SITE_SIGN_IN_REFUSED" ->
+            if (post) "Your ${if (site != null) "$site " else ""}account can't see this post. It may be for members only or private."
+            else "Your ${if (site != null) "$site " else ""}account can't watch this video. It may be for members only or private."
         "SITE_BLOCKED_WITH_SIGN_IN" -> "YouTube blocked this video even with your account. Signing in again won't help. Try again later."
         "SITE_RATE_LIMITED" -> "YouTube is limiting your account or connection for up to an hour. Try again later."
         "SIGN_IN_PRIVATE" -> "Turn off private browsing to use your account. On this phone, turning it off also signs you out of every site in Maglev's browser."
         "SIGN_IN_BROWSER_UNSUPPORTED" -> "Maglev's browser can't share its sign-in on this phone."
         "SIGN_IN_MISSING" ->
-            if (source == "file") "The cookies file you imported has nothing for ${site ?: "this site"}." else "${siteOr(site)} only shows this video to people who are signed in."
+            if (source == "file") "The cookies file you imported has nothing for ${site ?: "this site"}." else "${siteOr(site)} only shows this ${if (post) "post" else "video"} to people who are signed in."
         "SIGN_IN_FILE_UNREADABLE" -> "Maglev can't open the cookies file you imported any more."
         "SIGN_IN_UNAVAILABLE" -> "Maglev couldn't use your account just now. Try again."
         "SITE_NO_VIDEO" -> "There's no video in this post. Open it in Maglev's browser to see it."
@@ -210,7 +214,7 @@ object QuickShareText {
         "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available in this build."
         "PLAYLIST_EMPTY" -> "It's empty, or every video in it is private or removed."
         "LAN_ADDRESS" -> "Maglev doesn't read video from addresses on your own network."
-        else -> "Something went wrong on the site's side. Try again."
+        else -> if (post) "Couldn't read this post. Try again." else "Something went wrong on the site's side. Try again."
     }
 }
 

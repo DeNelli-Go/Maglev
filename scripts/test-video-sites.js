@@ -312,7 +312,17 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   for (const code of Object.keys(M).filter((c) => c !== 'SITE_NO_FORMAT' && c !== 'SITE_FAILED')) {
     // The tail of the sentence is the part Kotlin holds as plain text (it builds the site's name in front of it).
     const tail = M[code].slice(-40).replace(/"/g, '\\"');
-    check(`QuickShareText has the body of ${code}`, quickText.includes(`"${code}"`) && quickText.includes(tail), M[code]);
+    // A body that says "post" for a post link holds the noun as `${if (post) "post" else "video"}`; read it as the video wording.
+    const videoText = quickText.split('${if (post) "post" else "video"}').join('video');
+    check(`QuickShareText has the body of ${code}`, quickText.includes(`"${code}"`) && videoText.includes(tail), M[code]);
+  }
+  // A post link says "post" on the card and in the notification too: Kotlin's post hosts are exactly the post sites' hosts in the shared list.
+  {
+    const hostsKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
+    const hosts = JSON.parse(read('constants/videoHosts.json')).hosts.map((x) => x.host);
+    const postHosts = hosts.filter((h) => V.isPostLink(`https://${h}/x`));
+    check('Kotlin names every post site host', postHosts.length > 0 && postHosts.every((h) => hostsKt.includes(`"${h}"`)), postHosts.join(' '));
+    check('QuickShareText says post for a post link', quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false)') && quickText.includes('Couldn\'t read this post. Try again.') && quickText.includes('if (post) "Couldn\'t read this post" else "Couldn\'t read this video"'));
   }
   const Q = await import('../constants/copy.ts');
   const titles = Q.quickShareCopy.video.errorTitles;
@@ -492,7 +502,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('options: Photo saves one photo as a file and a carousel through the queue, each with its place', /photos\.length === 1[\s\S]{0,300}startDownload\(p\.url, \{ pageUrl: photoPage\(url, p\.position, photos\.length\)/.test(opts) && /videoQueueStart\(\{[\s\S]{0,200}quality: all \? allQueueQuality\(videoPrefs\.streamQuality\) : 'photo'/.test(opts));
     check('options: All lists every photo and video to pick, and marks each photo in the queue', /\.\.\.\(all \? \{ kind: it\.photo \? \('photo' as const\) : \('video' as const\) \} : \{\}\)/.test(opts) && /activeModeOf\(mode, choices, modeTouched\)/.test(opts) && /modeChoices\(displayed, photos\.length, videoItems\.length\)/.test(opts));
     check('queue grant: a read that used your account sends its site and the yes with the All and Photo queues, from the screen and from the card', /\.\.\.\(accountSite && accountOn \? \{ usedSite: accountSite, useAccount: true \} : \{\}\)/.test(opts) && /spec \+ mapOf\("usedSite" to askSite, "useAccount" to true\)/.test(flow) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
-    check('queue names: an All video is saved under the entry title, a playlist video under the site title', /e\.optString\("kind"\) == "video"\) e\.optString\("title"\)\.ifEmpty \{ null \} else null/.test(pq) && /addOptions\(info, row, url, folder, (?:batch|tag), named = named\)/.test(pq) && /cleanTitle\(named \?: info\.title\)/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
+    check('queue names: an All video is saved under the entry title, a playlist video under the site title', /e\.optString\("kind"\) == "video"\) e\.optString\("title"\)\.ifEmpty \{ null \} else null/.test(pq) && /addOptions\(info, row, url, folder, (?:batch|tag), named = named(?:, noSite = hidden)?\)/.test(pq) && /cleanTitle\(named \?: info\.title\)/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
     check('queue retry: each entry keeps its kind from the engine to the retry request, so a retried photo stays a photo', /"kind" to \(if \(e\.has\("kind"\)\) e\.optString\("kind"\) else null\)/.test(pq) && /kind\?: 'photo' \| 'video' \| null/.test(read('modules/maglev-engine/src/MaglevEngine.types.ts')) && /url: e\.url, \.\.\.\(e\.kind === 'photo' \|\| e\.kind === 'video' \? \{ kind: e\.kind \} : \{\}\)/.test(read('app/choose-videos.tsx')));
     check('a read of a pasted link with a place that holds a photo opens the post; only a queue read fails when its video is gone', /read\.queueId != null && requestedVideoMissing\(raw, position\)/.test(vs));
     check('queue guide: the boundary guide names the photo quality and the entry kinds', read('handbook/engine-boundary.md').includes("`quality` is `photo` for a queue of one post's photos") && read('modules/maglev-engine/src/MaglevEngine.types.ts').includes("kind?: 'photo' | 'video'"));

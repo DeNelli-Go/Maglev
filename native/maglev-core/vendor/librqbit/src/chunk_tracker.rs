@@ -873,5 +873,25 @@ mod tests {
             ct.mark_piece_downloaded(p);
         }
         assert!(ct.get_hns().finished());
+
+        // Removing every file leaves nothing selected: no piece is wanted, nothing is have, and the
+        // tracker has nothing to download. It must not read as "all files".
+        ct.remove_files_data(
+            &files,
+            &HashSet::new(),
+            &HashSet::from_iter([0, 1, 2]),
+        )
+        .unwrap();
+        assert!((0..6).all(|i| !ct.have.as_slice()[i]));
+        assert!((0..6).all(|i| !ct.queue_pieces[i]));
+        assert!(ct.per_file_have_bytes().iter().all(|b| *b == 0));
+        assert_eq!(ct.get_hns().selected_bytes, 0);
+        assert_eq!(ct.get_hns().needed_bytes, 0);
+
+        // Ticking one file again queues exactly its pieces (2 and the two boundary pieces 1 and 3).
+        ct.update_only_files(&files, &HashSet::from_iter([1])).unwrap();
+        let queued: Vec<bool> = (0..6).map(|i| ct.queue_pieces[i]).collect();
+        assert_eq!(queued, vec![false, true, true, true, false, false]);
+        assert!(!ct.get_hns().finished());
     }
 }

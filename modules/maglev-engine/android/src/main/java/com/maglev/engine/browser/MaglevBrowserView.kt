@@ -22,6 +22,7 @@ import android.os.Message
 import android.os.SystemClock
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.MotionEvent
 import org.json.JSONObject
@@ -338,6 +339,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // The injected script that finds media under a long press (prop mediaHitScript), and the dark pages switch.
     private var mediaHitJs = ""
     private var darkPages = false
+    // Maglev's resolved look. The WebView reads dark or light from its own theme, so it is built with this one, not the phone's.
+    private var appDark = false
     // Safety: a reload that never reports loaded ends after PULL_SAFETY_MS.
     private val reloadSafety = Runnable { if (!destroyed) endReload() }
 
@@ -603,9 +606,60 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     /** Allow algorithmic darkening of pages that have no dark look. Takes effect on the next page load. */
+    /**
+     * The WebView decides light or dark (darkening, prefers-color-scheme, text pages) from the theme of the context it is
+     * built with, which follows the phone. A different look than the one it was built with needs a new WebView.
+     */
+    fun setAppDark(value: Boolean) {
+        if (value == appDark) return
+        appDark = value
+        if (destroyed) return
+        if (restoreTried || webView.url != null) rebuildKeepingHistory() else swapWebView(webView)
+    }
+
+    /**
+     * Builds the new WebView for a look change without losing the tab's back/forward list: the old view's state goes
+     * into a bundle and the blank new view takes it before anything loads (the order restoreState needs). The
+     * back-button flags that go with each entry are kept too. Without a usable list it falls back to loading the address.
+     */
+    private fun rebuildKeepingHistory() {
+        val bundle = Bundle()
+        val list = try {
+            if (webView.copyBackForwardList().size == 0) null else webView.saveState(bundle)
+        } catch (_: Throwable) {
+            null
+        }
+        if (list == null || list.size == 0) {
+            rebuildForPrivacy()
+            return
+        }
+        val address = webView.url ?: curUrl
+        val flags = history.snapshot()
+        swapWebView(webView)
+        val restored = try {
+            webView.restoreState(bundle)
+        } catch (_: Throwable) {
+            null
+        }
+        if (restored == null || restored.size == 0) {
+            emitPage()
+            if (address.isNotBlank() && !address.equals("about:blank", ignoreCase = true)) loadRequested(address)
+            return
+        }
+        navigationUrl = restored.currentItem?.url
+        history.restore(flags)
+        emitPage()
+    }
+
     fun setDarkPages(value: Boolean) {
         darkPages = value
         if (!destroyed) applyDarkPages(webView)
+    }
+
+    private fun supportsDarkPages(): Boolean = try {
+        WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
+    } catch (_: Throwable) {
+        false
     }
 
     // https://developer.android.com/reference/androidx/webkit/WebSettingsCompat#setAlgorithmicDarkeningAllowed(android.webkit.WebSettings,boolean)
@@ -1129,7 +1183,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Hardware key presses (dispatchKeyEvent) and IME actions or keys (InputConnection) count as user input.
         // https://developer.android.com/reference/android/view/View#dispatchKeyEvent(android.view.KeyEvent)
         // https://developer.android.com/reference/android/view/inputmethod/InputConnectionWrapper
-        val w = object : WebView(context) {
+        val themed = ContextThemeWrapper(context, if (appDark) android.R.style.Theme_DeviceDefault else android.R.style.Theme_DeviceDefault_Light)
+        val w = object : WebView(themed) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) noteKey(event.keyCode)
                 return super.dispatchKeyEvent(event)
@@ -1152,7 +1207,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         // Before anything else touches the WebView: setProfile throws after a navigation or evaluateJavascript.
         if (privateMode) applyPrivate(w)
-        w.setBackgroundColor(Color.BLACK)
+        // Dark hides the white flash before a page paints. Plain text and JSON pages draw no background of their own, so
+        // this colour shows through them: it must match the theme the text colour comes from. Old WebViews (Android 8 and 9)
+        // show it through every page without a background, so they get white.
+        w.setBackgroundColor(if (appDark && supportsDarkPages()) Color.BLACK else Color.WHITE)
         val s = w.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
@@ -1401,12 +1459,40 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     /**
-     * Registers [StreamSniff.SCRIPT] in every frame, in the isolated world. A WebView without isolated worlds gets
-     * nothing: the page's world would let any page send fake playlists, and the address-based checks still run.
+     * Registers [StreamSniff.SCRIPT] in every frame, in the isolated world. A WebView without isolated worlds (most
+     * older ones) runs [StreamSniff.PAGE_SCRIPT] in the page's world instead, so players in other-origin frames are
+     * still found. Both paths end in [onSniffMessage]; each new WebView gets one of them from here.
+     *
+     * Why the page world is acceptable: a page there can send the listener fake messages. Every message goes through
+     * the same checks as before (size, address, response type, per-page cap), and each one only adds a row to the
+     * Files tray of that page, for an address the page could already list through its own scan. The row belongs to
+     * the current page, never to another tab, since the listener belongs to this WebView.
      */
     private fun installStreamSniff(w: WebView) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) {
+            installSniffInWorld(w)
+        } else if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            installSniffInPage(w)
+        }
+    }
+
+    private fun installSniffInPage(w: WebView) {
+        var listener = false
+        try {
+            val rules = setOf("*")
+            WebViewCompat.addWebMessageListener(w, StreamSniff.PAGE_OBJECT, rules) { _, m, origin, main, _ ->
+                onSniffMessage(m.data, origin, main)
+            }
+            listener = true
+            WebViewCompat.addDocumentStartJavaScript(w, StreamSniff.PAGE_SCRIPT, rules)
+        } catch (t: Throwable) {
+            Log.w("MaglevBrowserView", "page-world stream sniff not registered: ${t.message}")
+            if (listener) try { WebViewCompat.removeWebMessageListener(w, StreamSniff.PAGE_OBJECT) } catch (_: Throwable) {}
+        }
+    }
+
+    private fun installSniffInWorld(w: WebView) {
         var listener = false
         try {
             val rules = setOf("*")

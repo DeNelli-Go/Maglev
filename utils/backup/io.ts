@@ -93,7 +93,7 @@ async function collectBackup(opts: { includeStats?: boolean } = {}): Promise<Bac
   });
 }
 
-export type SaveOutcome = { ok: true; fileName: string; count: number } | { cancelled: true } | { ok: false };
+export type SaveOutcome = { ok: true; fileName: string; count: number } | { cancelled: true } | { ok: false; folder: boolean };
 
 /** Builds the backup and writes it to a folder the user picks. */
 export async function exportBackup(opts: { includeStats?: boolean } = {}): Promise<SaveOutcome> {
@@ -104,15 +104,21 @@ export async function exportBackup(opts: { includeStats?: boolean } = {}): Promi
     // The picker rejects when the user backs out.
     return { cancelled: true };
   }
+  let backup: Backup;
   try {
-    const backup = await collectBackup(opts);
+    backup = await collectBackup(opts);
+  } catch {
+    return { ok: false, folder: false };
+  }
+  try {
     const fileName = backupFileName(Date.now());
     const file = dir.createFile(fileName, 'application/json');
     await file.write(serializeBackup(backup));
     kvSet(LAST_BACKUP_KEY, String(Date.now()));
     return { ok: true, fileName, count: backup.torrents.length + backup.downloads.length };
   } catch {
-    return { ok: false };
+    // Making or writing the file in the picked folder failed: it was moved, deleted or its drive is gone.
+    return { ok: false, folder: true };
   }
 }
 

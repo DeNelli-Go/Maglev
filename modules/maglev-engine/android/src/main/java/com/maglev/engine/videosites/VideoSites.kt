@@ -1228,6 +1228,12 @@ object VideoSites {
     }
 
     /**
+     * The title of a post that has photos and no video. When a page has no title, the reader makes one up as
+     * "Pinterest video #123"; for photos that would name the saved file after a video, so the word becomes "photo".
+     */
+    internal fun photoTitle(title: String): String = title.replace(Regex("^(.+) video (#\\S+)$"), "$1 photo $2")
+
+    /**
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,
      * sizes and headers, and the subtitle languages (`{language: [ext]}`, no links: they expire, so subtitles are
      * fetched again at add time). A page with several videos gives its first one and says how many in `playlist_count`;
@@ -1282,7 +1288,7 @@ object VideoSites {
             }
             // A post of photos only: the post is the title, and it is one page, not a playlist to pick from.
             if ((src.optJSONArray("formats")?.length() ?: 0) == 0) {
-                if (raw.has("title") && !raw.isNull("title")) out.put("title", raw.get("title"))
+                if (raw.has("title") && !raw.isNull("title")) out.put("title", photoTitle(raw.optString("title", "")))
                 if (out.optString("_type") == "playlist") out.remove("_type")
             }
         }

@@ -45,7 +45,7 @@ async function main() {
 
   // formatEta: steps
   check('formatEta: unknown is a dash', formatEta(-1, null) === '—' && formatEta(NaN, null) === '—');
-  check('formatEta: under a minute', formatEta(0, null) === 'under a minute' && formatEta(45, null) === 'under a minute');
+  check('formatEta: under a minute', formatEta(0, null) === '<1 min' && formatEta(45, null) === '<1 min');
   check('formatEta: whole minutes', formatEta(12 * 60, null) === '12 min' && formatEta(90, null) === '2 min');
   check('formatEta: 59 minutes still minutes', formatEta(59 * 60, null) === '59 min');
   check('formatEta: hours in 5 minute steps', formatEta(4800, null) === '1 h 20 min' && formatEta(4800 + 100, null) === '1 h 20 min');
@@ -53,10 +53,10 @@ async function main() {
   check('formatEta: over a day', formatEta(90_000, null) === 'over a day' && formatEta(86_400, null) === 'over a day');
 
   // formatEta: hysteresis
-  check('hysteresis: label stands for its value', etaLabelSecs('12 min') === 720 && etaLabelSecs('1 h 20 min') === 4800 && etaLabelSecs('under a minute') < 60);
+  check('hysteresis: label stands for its value', etaLabelSecs('12 min') === 720 && etaLabelSecs('1 h 20 min') === 4800 && etaLabelSecs('<1 min') < 60);
   check('hysteresis: within 10% keeps the previous label', formatEta(11.5 * 60, '12 min') === '12 min' && formatEta(12.5 * 60, '12 min') === '12 min');
   check('hysteresis: outside 10% changes the label', formatEta(10 * 60, '12 min') === '10 min' && formatEta(14 * 60, '12 min') === '14 min');
-  check('hysteresis: crossing a step boundary changes at once', formatEta(50, '2 min') === 'under a minute' && formatEta(3700, '58 min') === '1 h');
+  check('hysteresis: crossing a step boundary changes at once', formatEta(50, '2 min') === '<1 min' && formatEta(3700, '58 min') === '1 h');
   check('hysteresis: a flicker series stays put', (() => {
     let label = formatEta(600, null);
     const seen = new Set([label]);

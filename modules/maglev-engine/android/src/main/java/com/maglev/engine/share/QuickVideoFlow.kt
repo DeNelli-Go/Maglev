@@ -120,8 +120,6 @@ class QuickVideoFlow(
      * off: a failure after the bar would have nowhere to show.
      */
     var shareNote: String? = null
-    /** Download right away is on and Video quality is Ask each time: a line under the chips says how to skip the card. */
-    var askHint = false
     var picture: Bitmap? = null
         private set
     private var pictureFrom: String? = null
@@ -134,6 +132,8 @@ class QuickVideoFlow(
     /** The page-link card also offers the browser when the link came through Open with: that person may only want to watch. */
     private var openInBrowserLine = false
 
+    /** A link to a post site: its errors say "post", not "video". */
+    private val post get() = VideoHosts.isPostLink(url)
     private val isPlaylistLink get() = VideoHosts.isPlaylist(url)
 
     // region the model's actions
@@ -160,10 +160,10 @@ class QuickVideoFlow(
     }
 
     /** The lines the share path adds to a reading or read card. */
-    private fun shareLines(): List<String> = listOfNotNull(shareNote, if (askHint && asks) QuickShareText.ASK_HINT else null)
+    private fun shareLines(): List<String> = listOfNotNull(shareNote, if (asks) QuickShareText.ASK_HINT else null)
 
     /** Change, beside the Ask each time hint: Settings › Video sites with Video quality in view. */
-    private fun changeButton(): List<VButton> = if (askHint && asks) listOf(VButton(CardAction.CHANGE_SETTINGS, QuickShareText.CHANGE, primary = false)) else emptyList()
+    private fun changeButton(): List<VButton> = if (asks) listOf(VButton(CardAction.CHANGE_SETTINGS, QuickShareText.CHANGE, primary = false)) else emptyList()
 
     fun changeSettings() {
         if (leaving) return
@@ -784,7 +784,7 @@ class QuickVideoFlow(
                 "SITE_PROTECTED", "SITE_UNAVAILABLE" -> Icon.LOCK
                 else -> Icon.WARNING
             }
-            notice = Notice(icon, QuickShareText.errorTitle(code, errSource), QuickShareText.errorBody(code, errSite, errSource), shown, error = true)
+            notice = Notice(icon, QuickShareText.errorTitle(code, errSource, post), QuickShareText.errorBody(code, errSite, errSource, post = post), shown, error = true)
             stack = listOfNotNull(stepButton(main, true), second?.let { stepButton(it, false) })
         }
         return VideoCardState(
@@ -807,7 +807,7 @@ class QuickVideoFlow(
             VideoSites.NEEDS_LOGIN, SIGN_MISSING -> {
                 if (code == SIGN_MISSING && errSource == "file") {
                     return SignInBlock(
-                        Icon.LOCK, QuickShareText.errorTitle(code, errSource), QuickShareText.errorBody(code, site, errSource),
+                        Icon.LOCK, QuickShareText.errorTitle(code, errSource, post), QuickShareText.errorBody(code, site, errSource, post = post),
                         listOf(VButton(CardAction.OTHER_WAYS, QuickShareText.OPEN_COOKIES_FILE, primary = true), close),
                     )
                 }
@@ -815,9 +815,9 @@ class QuickVideoFlow(
                 val snap = errSnap
                 if (site == null || snap == null) {
                     // Nothing known about the site: the way on is Download options, which reads again and shows the block.
-                    return SignInBlock(Icon.LOCK, title, QuickShareText.errorBody(VideoSites.NEEDS_LOGIN, site, null), listOf(stepButton(ErrorStep.OPEN, true), close))
+                    return SignInBlock(Icon.LOCK, title, QuickShareText.errorBody(VideoSites.NEEDS_LOGIN, site, null, post = post), listOf(stepButton(ErrorStep.OPEN, true), close))
                 }
-                val body = QuickShareText.errorBody(VideoSites.NEEDS_LOGIN, site, null)
+                val body = QuickShareText.errorBody(VideoSites.NEEDS_LOGIN, site, null, post = post)
                 when {
                     // A phone without profiles with private browsing in use: signing in only lasts until you leave the browser.
                     snap.privateActive && !snap.fileCovers && snap.browserAvailable ->
@@ -844,7 +844,7 @@ class QuickVideoFlow(
                 }
             }
             VideoSites.SIGN_IN_REFUSED -> SignInBlock(
-                Icon.LOCK, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site),
+                Icon.LOCK, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post),
                 listOfNotNull(
                     VButton(CardAction.CLOSE, QuickShareText.CLOSE, primary = true),
                     if (site != null && errBrowserOk) VButton(CardAction.SIGN_IN, QuickShareText.ANOTHER_ACCOUNT, primary = false) else null,
@@ -852,25 +852,25 @@ class QuickVideoFlow(
             )
             // Signing in again won't help: Try again reads once more with the same account.
             VideoSites.BLOCKED_WITH_SIGN_IN -> SignInBlock(
-                Icon.CLOCK, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site),
+                Icon.CLOCK, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post),
                 listOf(VButton(CardAction.CLOSE, QuickShareText.CLOSE, primary = true), VButton(CardAction.TRY_ACCOUNT, QuickShareText.TRY_AGAIN, primary = false)),
             )
             VideoSites.RATE_LIMITED -> SignInBlock(
-                Icon.CLOCK, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site), listOf(VButton(CardAction.CLOSE, QuickShareText.CLOSE, primary = true)),
+                Icon.CLOCK, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post), listOf(VButton(CardAction.CLOSE, QuickShareText.CLOSE, primary = true)),
             )
             SIGN_PRIVATE -> SignInBlock(
-                Icon.LOCK, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site),
+                Icon.LOCK, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post),
                 listOf(VButton(CardAction.PRIVATE_SETTINGS, QuickShareText.OPEN_SETTINGS, primary = true), close),
             )
             SIGN_BROWSER_UNSUPPORTED -> SignInBlock(
-                Icon.WARNING, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site), listOf(otherWays, close),
+                Icon.WARNING, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post), listOf(otherWays, close),
             )
             SIGN_FILE_UNREADABLE -> SignInBlock(
-                Icon.LOCK, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site),
+                Icon.LOCK, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post),
                 listOf(VButton(CardAction.OTHER_WAYS, QuickShareText.OPEN_COOKIES_FILE, primary = true), close),
             )
             SIGN_UNAVAILABLE -> SignInBlock(
-                Icon.LOCK, QuickShareText.errorTitle(code), QuickShareText.errorBody(code, site),
+                Icon.LOCK, QuickShareText.errorTitle(code, post = post), QuickShareText.errorBody(code, site, post = post),
                 listOf(VButton(CardAction.TRY_AGAIN, QuickShareText.TRY_AGAIN, primary = true), close),
             )
             else -> null
