@@ -559,8 +559,15 @@ export function probeErrorView(
   code: string | undefined,
   message: string | undefined,
   httpStatus?: number | null,
+  /** 'sheet': a sheet in the browser, which has no field to paste into, so the lines send people back to the page. */
+  where: 'add' | 'sheet' = 'add',
 ): { body: string; primary: 'pasteAnother' | 'retry' | 'blocked' | 'allowDevice' } {
   const k = (code ?? '').toUpperCase();
+  if (where === 'sheet') {
+    if (k === 'NOT_A_FILE') return { body: 'This is a web page, not a file. Open the page and use its own download button.', primary: 'pasteAnother' };
+    if (k === 'AUTH_REQUIRED') return { body: 'This site wants you to sign in. Sign in on the site, then use its download button again.', primary: 'pasteAnother' };
+    if (k === 'LINK_REFUSED') return { body: "The site refused this link. Open the page in Maglev's browser and start the download from there.", primary: 'pasteAnother' };
+  }
   // Trying again fails the same way; the user can change the setting or add it now and let it wait.
   if (k === 'LAN_ADDRESS') return { body: `${LAN_ADDRESS_TEXT} ${LAN_ADDRESS_BODY}`, primary: 'allowDevice' };
   if (k === 'BLOCKED') return { body: PROBE_BLOCKED_BODY, primary: 'blocked' };

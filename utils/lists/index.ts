@@ -107,7 +107,14 @@ const deps = (): ListDeps => ({
   apply: applyVerified,
   // The machine already moved to Downloading. Native always sends conditional requests where they are safe.
   updateAdList: () => updateFilterLists(),
-  dispatch,
+  // The file's own date moves only when a new file is published, so "Updated 23 d ago" stayed after a check that found
+  // nothing new. A check that got an answer (new or current) records its time for the row to show.
+  dispatch: (e) => {
+    if (e.type === 'sourcesResult' && (e.result.kind === 'applied' || e.result.kind === 'unchanged')) {
+      updateListPrefs({ lastSourcesOkAt: Date.now() });
+    }
+    return dispatch(e);
+  },
   isBusy: () => busy(state),
   markChecked: (at) => updateListPrefs({ lastListCheckAt: at }),
 });

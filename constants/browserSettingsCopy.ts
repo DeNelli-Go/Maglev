@@ -33,7 +33,7 @@ export const browserSettingsCopy = {
     privacy: 'Privacy and site data',
     blocking: 'Ads and pop-ups',
     blocklists: 'Filter lists',
-    extras: 'More',
+    extras: 'Found files and security',
   },
   /** Hub group headers, then the section headers on each screen. */
   groups: { browsing: 'Browsing', privacySafety: 'Privacy and safety', pages: 'Your pages', more: 'More' },

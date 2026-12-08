@@ -2588,7 +2588,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-hide-small",
     "Hide small files in Find videos",
     "browser-more",
-    "Browser · More",
+    "Browser · Found files and security",
     [
       "hide small",
       "small files",
@@ -2904,7 +2904,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "browser-https-first",
     "Try https first",
     "browser-more",
-    "Browser · More",
+    "Browser · Found files and security",
     [
       "https",
       "secure",
@@ -2960,7 +2960,7 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "browser-hub-more",
-    "More",
+    "Found files and security",
     "browser",
     "Browser",
     [
