@@ -38,6 +38,22 @@ export function hasMissingFiles(t: { health?: string | null; pausedBy?: string |
   return t.health === 'files_missing' || t.pausedBy === 'files_missing' || (t.missingFiles ?? 0) > 0;
 }
 
+/**
+ * Files were deleted from a torrent that had finished, so the row says how many are gone instead of "Done". Only a
+ * finished torrent gets this (seeding, done, or paused with every byte verified before the files went): one stopped
+ * part way keeps its percent and its pause reason.
+ */
+function missingAfterFinish(
+  t: Pick<TorrentTelemetry, 'state'> &
+    Partial<Pick<TorrentTelemetry, 'health' | 'pausedBy' | 'missingFiles' | 'allSkipped' | 'finished' | 'downloadedBytes' | 'includedBytes' | 'totalSizeBytes'>>,
+): boolean {
+  if (!hasMissingFiles(t) || t.allSkipped) return false;
+  if (t.state === 'SEEDING' || t.state === 'COMPLETED') return true;
+  if (t.state !== 'PAUSED') return false;
+  const target = t.includedBytes && t.includedBytes > 0 ? t.includedBytes : (t.totalSizeBytes ?? 0);
+  return t.finished === true || (target > 0 && (t.downloadedBytes ?? 0) >= target);
+}
+
 /** Done means the files are all here: completed, seeding, finished seeding (`seed_limit`) or seeding that waits for Wi-Fi (`seed_metered`). */
 export function matchesFilter(t: TorrentTelemetry, f: TransferFilter): boolean {
   // Files deleted outside Maglev: never Done, whatever state or pause reason the engine kept (a seed-limit stop
@@ -331,9 +347,9 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
   const total = t.totalSizeBytes > 0 ? formatBytes(t.totalSizeBytes) : '—';
   const right = amountOrSize(t, opts.shortAmount);
   const held = (lead: string, tone: StatusTone) => line(lead, tone, startedPct(t), right.value, right.slot, right.full);
-  // Deleted outside Maglev: say how many files are gone instead of "Done", whatever the state or pause reason
-  // (a seed-limit stop stays COMPLETED, and a seeding row is stopped a tick later).
-  if (hasMissingFiles(t) && !t.allSkipped && (t.state === 'SEEDING' || t.state === 'COMPLETED' || t.state === 'PAUSED')) {
+  // Deleted outside Maglev after the torrent finished: say how many files are gone instead of "Done", whatever the
+  // pause reason (a seed-limit stop stays COMPLETED, and a seeding row is stopped a tick later).
+  if (missingAfterFinish(t)) {
     return line(filesMissingCopy.lead(t.missingFiles ?? 0), 'warning', null, total, 'size');
   }
   // A finished torrent whose move into the chosen folder failed is not saved, whatever state it sits in (seeding, done or paused).
@@ -464,9 +480,14 @@ export function needsChoice(t: { pausedBy?: string | null; health?: string | nul
 }
 
 /** The card's one button, or null when nothing can be done from the list. */
-export function torrentCardAction(t: Pick<TorrentTelemetry, 'state' | 'pausedBy'> & Partial<Pick<TorrentTelemetry, 'health' | 'takingOver' | 'allSkipped' | 'missingFiles'>>, ctx: BlockContext = {}): TorrentCardAction | null {
-  // Deleted files win over every state that reads as finished: the button opens the page, whose dialog offers to download them again.
-  if (hasMissingFiles(t) && !t.allSkipped && (t.state === 'SEEDING' || t.state === 'COMPLETED' || t.state === 'PAUSED')) {
+export function torrentCardAction(
+  t: Pick<TorrentTelemetry, 'state' | 'pausedBy'> &
+    Partial<Pick<TorrentTelemetry, 'health' | 'takingOver' | 'allSkipped' | 'missingFiles' | 'finished' | 'downloadedBytes' | 'includedBytes' | 'totalSizeBytes'>>,
+  ctx: BlockContext = {},
+): TorrentCardAction | null {
+  // Deleted files win over every state that reads as finished: the button opens the page, whose dialog offers to
+  // download them again. A torrent stopped part way gets its usual button below.
+  if (missingAfterFinish(t)) {
     return { icon: 'folder', label: filesMissingCopy.action, kind: 'choose' };
   }
   switch (t.state) {
