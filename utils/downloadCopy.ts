@@ -60,8 +60,8 @@ const NO_APP_TEXT = 'No app on this phone can open this file.';
 /** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */
 export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
 /** A finished download whose move into the chosen folder failed. The file is safe in app storage and the move is tried again. */
-const COPY_FAILED_LEAD = "Couldn't save to your folder";
-const COPY_FAILED_TEXT = "Maglev couldn't move this file into your download folder. It is kept safe in the app. Pick the folder again in Storage settings and Maglev tries again.";
+export const COPY_FAILED_LEAD = "Couldn't save to your folder";
+export const COPY_FAILED_TEXT = "Maglev couldn't move this file into your download folder. It is kept safe in the app. Pick the folder again in Storage settings and Maglev tries again.";
 const FILE_MISSING_TEXT = 'The file was deleted or moved outside Maglev. Download it again, or remove it from the list.';
 const PROBE_BLOCKED_BODY =
   'Your network settings block downloads right now. Open settings to change that, or add it anyway and it starts when downloads are allowed.';

@@ -124,6 +124,8 @@ export interface TorrentTelemetry {
   sortedInto?: string | null;
   /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
   sortFallback?: boolean;
+  /** True on a finished torrent whose move into the chosen folder failed. The files wait in app storage and the move is tried again. */
+  copyFailed?: boolean;
   /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
   stats?: StatsTag | null;
 }
@@ -529,6 +531,8 @@ export interface Snapshot {
   sortedInto?: string | null;
   /** True when Maglev fell back to the root download folder because the type folder wasn't writable. */
   sortFallback?: boolean;
+  /** True on a finished torrent whose move into the chosen folder failed. The files wait in app storage and the move is tried again. */
+  copyFailed?: boolean;
   /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
   stats?: StatsTag | null;
 }
