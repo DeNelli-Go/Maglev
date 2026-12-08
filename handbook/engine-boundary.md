@@ -697,12 +697,14 @@ Search and Feeds use a short notice instead of a screen.
 | `AUTH_REQUIRED` | This link needs you to sign in again. Paste the link again. | Paste new link |
 | `LINK_REFUSED` (state `error`) | The site refused this link. Open its page again, then retry. | Paste new link |
 | `STALLED` | The server stopped sending data. | Retry |
-| `SHARE_PRIVATE` | This file is private. Ask the owner to share it with anyone who has the link. | Paste new link |
+| `SHARE_PRIVATE` | This file is private. Ask the owner to share it with anyone who has the link. | Retry (it reads the share link again once the owner shares it) |
 | `SHARE_QUOTA` | Google says too many people downloaded this today. Try later. | Retry |
 | `SHARE_NOT_A_FILE` | This is a Google Docs file, not a download. | Remove |
 | `SHARE_FOLDER` | This link is a folder. Share a link to each file instead. | Remove |
-| `SHARE_GONE` | This file was deleted, or the link is wrong. | Paste new link |
+| `SHARE_GONE` | This file was deleted, or the link is wrong. | Remove |
 | `SHARE_CHANGED` | Maglev couldn't find the file on this page. Try again later. | Retry |
+
+On Add a link, `SHARE_PRIVATE`, `SHARE_NOT_A_FILE`, `SHARE_FOLDER` and `SHARE_GONE` show the engine's words with Paste another link; `SHARE_QUOTA` and `SHARE_CHANGED` keep Retry. None of them is read for a video. The quick share card shows them as "Couldn't check this link" with Try again.
 | `fileMissing` (state `finished`) | File deleted outside Maglev | Download again, Remove from list. Open, Share and Find subtitles are hidden. |
 | state `needs_link` | One of: "Needs sign-in · Paste new link" (`AUTH_REQUIRED`), "Site refused · Paste new link" (`LINK_REFUSED`), "Link expired · Paste new link", and for a video site that can fetch a fresh link, "Video sites need an update" (`LINK_REFUSED`) or "Link expired · Update" | **Update** then **Paste new link** for a video site with a known page; **Paste new link** alone otherwise |
 | `NO_APP` (on Open) | No app on this phone can open this file. | none |

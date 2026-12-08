@@ -2194,6 +2194,8 @@ export const recognisedCopy = {
   video: (site: string) => `${site} video`,
   post: (site: string) => `${site} post`,
   song: (site: string) => `${site} song`,
+  /** A cloud share link Maglev downloads as a file: "Google Drive file", "MediaFire folder". */
+  share: (site: string, folder: boolean) => `${site} ${folder ? 'folder' : 'file'}`,
   /** Any other address. */
   other: (host: string) => `Link to ${host}`,
 };

@@ -5,6 +5,29 @@ import { isVideoLink, videoSiteName } from './videoSites.ts';
 /** Sites whose pages are posts rather than videos. */
 const POST_SITES = new Set(['Instagram', 'X', 'Reddit', 'Tumblr', 'LinkedIn']);
 
+/**
+ * A Google Drive, MediaFire or OneDrive share link, which the engine reads to the file behind it
+ * (native/maglev-core/src/http_dl/share_link.rs decides; this only names the site for the field). Null otherwise.
+ */
+function shareSite(url: string, host: string): { site: string; folder: boolean } | null {
+  const path = (/^https?:\/\/[^/?#]*([^?#]*)/i.exec(url)?.[1] ?? '').toLowerCase();
+  if (host === 'drive.google.com' || host === 'drive.usercontent.google.com' || (host === 'docs.google.com' && /^\/(?:uc|file)\b/.test(path))) {
+    if (/\/folders\/|^\/(?:embedded)?folderview/.test(path)) return { site: 'Google Drive', folder: true };
+    return /^\/(?:file\/|open|uc|download)/.test(path) ? { site: 'Google Drive', folder: false } : null;
+  }
+  if (host === 'mediafire.com') {
+    if (path.startsWith('/folder/')) return { site: 'MediaFire', folder: true };
+    return /^\/(?:file|file_premium|download|view)\/[a-z0-9]{6,}/.test(path) || /^https?:\/\/[^/?#]*\/?\?[a-z0-9]{6,}/i.test(url) ? { site: 'MediaFire', folder: false } : null;
+  }
+  if (host === '1drv.ms') return { site: 'OneDrive', folder: path.startsWith('/f/') };
+  if (host === 'onedrive.live.com' || host.endsWith('.sharepoint.com')) {
+    if (path.startsWith('/:f:/')) return { site: 'OneDrive', folder: true };
+    const shared = /^\/:[a-z]:\//.test(path) || (host === 'onedrive.live.com' && (/^\/(?:download|redir|embed)\b/.test(path) || /[?&]resid=/i.test(url)));
+    return shared ? { site: 'OneDrive', folder: false } : null;
+  }
+  return null;
+}
+
 function hostOf(url: string): string {
   const m = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)/i.exec(url);
   return m ? m[1].toLowerCase().replace(/\.$/, '').replace(/^(?:www|m|music)\./, '') : '';
@@ -23,6 +46,8 @@ export function recognisedLink(text: string): string | null {
   if (!/\.[a-z]{2,}$/i.test(host)) return null;
   // Checked first: JioSaavn is also a video-site host now, but its pages are songs.
   if (host === 'jiosaavn.com' || host.endsWith('.jiosaavn.com')) return recognisedCopy.song('JioSaavn');
+  const share = shareSite(u, host);
+  if (share) return recognisedCopy.share(share.site, share.folder);
   if (isVideoLink(u)) {
     const site = videoSiteName(u);
     if (site) return POST_SITES.has(site) ? recognisedCopy.post(site) : recognisedCopy.video(site);

@@ -128,6 +128,12 @@ function plainEngineError(code: string): string {
     case 'CHANGED_WHILE_DOWNLOADING': return 'The file on the server changed while it was downloading. Download it again.';
     case 'HTTP_STATUS': return 'The server refused the download.';
     case 'NOT_A_FILE': return 'That link is a web page, not a file.';
+    case 'SHARE_PRIVATE': return 'That file is private. Its owner has to share it with anyone who has the link.';
+    case 'SHARE_QUOTA': return 'Google says too many people downloaded this today. Try later.';
+    case 'SHARE_NOT_A_FILE': return 'That is a Google Docs file, not a download.';
+    case 'SHARE_FOLDER': return 'That link is a folder. Share a link to each file instead.';
+    case 'SHARE_GONE': return 'That file was deleted, or the link is wrong.';
+    case 'SHARE_CHANGED': return "Maglev couldn't find the file on that page. Try again later.";
     case 'CHECKSUM_MISMATCH': return "The file didn't match its checksum.";
     default: return 'Something went wrong.';
   }

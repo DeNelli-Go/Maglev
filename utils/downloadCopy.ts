@@ -105,6 +105,8 @@ type ErrorKind =
   | 'linkRefused'
   | 'stalled'
   | 'network'
+  /** A Drive, MediaFire or OneDrive link with no file behind it (a Docs file, a folder, a deleted file): a second try won't change it. */
+  | 'shareNoFile'
   | 'other';
 
 /** True for a 4xx that a second try will not change (not "request timeout" or "too many requests"). */
@@ -130,6 +132,9 @@ function errorKind(c: NonNullable<DownloadSnapshot['error']>['code'] | undefined
   if (c === 'AUTH_REQUIRED') return 'authRequired';
   if (c === 'LINK_REFUSED') return 'linkRefused';
   if (c === 'STALLED') return 'stalled';
+  // SHARE_PRIVATE, SHARE_QUOTA and SHARE_CHANGED can pass (the owner shares it, the quota resets, the page answers):
+  // they stay 'other', which shows the engine's words with Retry.
+  if (c === 'SHARE_NOT_A_FILE' || c === 'SHARE_FOLDER' || c === 'SHARE_GONE') return 'shareNoFile';
   return 'other';
 }
 
@@ -495,6 +500,7 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
         case 'checksum':
         case 'localBlocked':
         case 'httpGone':
+        case 'shareNoFile':
           return [A.remove];
         case 'authRequired':
         case 'linkRefused':
@@ -575,6 +581,8 @@ export function probeErrorView(
   if (k === 'AUTH_REQUIRED') return { body: AUTH_BODY, primary: 'pasteAnother' };
   if (k === 'LINK_REFUSED') return { body: LINK_REFUSED_PROBE_BODY, primary: 'pasteAnother' };
   const body = message || 'Something went wrong.';
+  // A share link the engine read and found no file behind: its own words, and Retry only where waiting can help.
+  if (k === 'SHARE_PRIVATE' || k === 'SHARE_NOT_A_FILE' || k === 'SHARE_FOLDER' || k === 'SHARE_GONE') return { body, primary: 'pasteAnother' };
   // A missing file will not appear on a second try; a network drop or a busy server might.
   if (k === 'HTTP_STATUS' && isFinal4xx(httpStatus)) return { body, primary: 'pasteAnother' };
   return { body, primary: 'retry' };
