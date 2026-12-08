@@ -6,7 +6,7 @@ Where the code differs from this page:
 
 - A finished MP4's length and picture height are read in Rust from the file's own boxes, not with `MediaMetadataRetriever`. Other containers read as "can't check", so their sheet leads with Download again.
 - A file counts as matching when most of its checked pieces match; pieces of only zeros don't count.
-- Two transfers on one folder: a take-over claims each file it reads, and an add whose files include a claimed one is refused with "Another transfer is using these files." There is no wider folder registry.
+- Two transfers on one folder: a take-over claims each file it reads and an add claims its files until librqbit has opened them; whichever comes second is refused with "Another transfer is using these files." (a magnet's or a debrid add waits and tries again). There is no wider folder registry.
 - A playlist counts the videos it skipped because their file was already there with the ones already in Maglev ("Already in Maglev"), not as a separate "3 already here".
 
 Mockups: [continue-existing-files.html](continue-existing-files.html) (open it in a browser; Dark and Light buttons at the top). Screen 3 comes in two variants, A (file list) and B (season grid, shown for a season and for 3 unrelated files); the owner picks one. The owner's decisions are under [Open questions for the owner](#open-questions-for-the-owner), each with the recommended answer, and the work units under [Work split](#work-split).
@@ -169,7 +169,7 @@ The flows and their sheets:
 | Own parts, picture done, sound part way (7A) | "Part already here" | two rows: Picture ✓, Sound with a bar and "40%" | **Continue** · Start over |
 | Own stream track part way | "Part already here" | one bar per track, "212 of 530 parts" | **Continue** · Start over |
 | Parts of a different quality | no sheet: new name; the old parts stay | | |
-| A playlist | no sheet per video: finished ones are skipped and counted on the playlist card ("3 already here"); parts continue | | |
+| A playlist | no sheet per video: finished ones are skipped and counted with the ones already in Maglev ("Already in Maglev"); parts continue | | |
 
 The Quick card's one-tap Download and Download right away (share) never wait on a dialog: they add the video, and the Transfers row says "Already here · choose", which opens the same sheet.
 
