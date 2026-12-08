@@ -40,7 +40,12 @@ function readSettingsWithFreshDefaults(): MaglevSettings {
 }
 
 export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [settings, setSettings] = useState<MaglevSettings>(readSettingsWithFreshDefaults);
+  const [settings, setSettings] = useState<MaglevSettings>(() => {
+    const initial = readSettingsWithFreshDefaults();
+    // Child effects run before this provider's effect, so set the flag now: an early buzz must obey a saved "off".
+    setHapticsEnabled(initial.appearance.vibration);
+    return initial;
+  });
 
   // Haptics fire from handlers outside React, so they read a plain flag that follows the Vibration setting.
   const vibration = settings.appearance.vibration;
