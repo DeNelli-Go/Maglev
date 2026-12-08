@@ -27,7 +27,7 @@ export type EncryptionMode = 'REQUIRED' | 'PREFERRED' | 'DISABLED';
 export type ProxyType = 'SOCKS5' | 'HTTP';
 export type ProxyScope = 'ALL' | 'TRACKERS_ONLY' | 'PEERS_ONLY';
 export type SpeedPreset = 'UNLIMITED' | '1MB' | '2MB' | '5MB' | '10MB' | 'CUSTOM';
-export type BatteryCutoffThreshold = 0 | 15 | 20 | 30; // 0 = disabled
+export type BatteryCutoffThreshold = number; // whole percent 0 to 100; 0 = disabled
 export type SeedingRatioLimit = 0 | 1.0 | 1.5 | 2.0 | 3.0; // 0 = unlimited
 export type SeedingDurationLimit = 0 | 3600 | 21600 | 86400; // 0 = unlimited, 1h, 6h, 24h
 export type AutoRetryMode = 'off' | 'after';
