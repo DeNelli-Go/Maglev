@@ -848,8 +848,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         d.page = e;
         if (e.loading) {
           d.crashed = false;
-          // A reload or a second visit to the same address is a new document too: the once-per-tab player notes
-          // must be able to show again, and the address check below doesn't see a same-address load.
+          // A reload is a new document: let the once-per-tab player notes show again.
           if (!wasLoading) d.notes.clear();
           // A certificate refusal belongs to the load that failed, not to every later progress event, so it follows
           // the view's own flag below instead of clearing here.
