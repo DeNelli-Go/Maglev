@@ -3354,7 +3354,7 @@ object EngineHost {
                 StorageManager.markSortFallback(c, id)
                 forceEmit = true
             }
-            copyFailedAt.remove(id)
+            if (copyFailedAt.remove(id) != null) Notifications.cancel(c, Notifications.noteId(id))
             lastCopyError = null
             // Only when the tree resolves to a real path. Otherwise the document provider indexes it itself.
             val treePath = SafStorageManager.treeToPosixPath(tree)
@@ -3362,9 +3362,10 @@ object EngineHost {
                 try { scanPaths(c, treePath, copiedRels) } catch (t: Throwable) { Log.w(TAG, "media scan failed", t) }
             }
         } else {
-            copyFailedAt[id] = SystemClock.elapsedRealtime()
+            val firstFailure = copyFailedAt.put(id, SystemClock.elapsedRealtime()) == null
             lastCopyError = error
             forceEmit = true
+            if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfTorrent(id), id, (detail["snapshot"] as? Map<*, *>)?.get("name") as? String ?: id)
         }
         emitStorageStatus()
     }
@@ -3438,7 +3439,7 @@ object EngineHost {
                 StorageManager.markSortFallback(c, key)
                 forceEmit = true
             }
-            copyFailedAt.remove(key)
+            if (copyFailedAt.remove(key) != null) Notifications.cancel(c, Notifications.noteId(key.removePrefix(DL_PREFIX)))
             lastCopyError = null
             val treePath = SafStorageManager.treeToPosixPath(tree)
             if (treePath != null && mediaScanned.add(key)) {
@@ -3446,11 +3447,22 @@ object EngineHost {
             }
             try { StorageManager.freeStagedDownload(c, folder, name, copiedRel) } catch (t: Throwable) { Log.w(TAG, "staged cleanup failed", t) }
         } else {
-            copyFailedAt[key] = SystemClock.elapsedRealtime()
+            val firstFailure = copyFailedAt.put(key, SystemClock.elapsedRealtime()) == null
             lastCopyError = error ?: "Copy failed"
             forceEmit = true
+            if (firstFailure) announceCopyFailed(c, DownloadNoticeModel.keyOfDownload(key.removePrefix(DL_PREFIX)), key.removePrefix(DL_PREFIX), name)
         }
         emitStorageStatus()
+    }
+
+    /**
+     * The file finished but could not be moved into the person's folder. A "Saved" notice with an Open for it would be
+     * wrong, so it goes (or is never announced) and a notice that says what happened takes its place. Told once per
+     * run of failures; the retries stay quiet.
+     */
+    private fun announceCopyFailed(c: Context, key: String, id: String, name: String) {
+        dropFinishedNotice(key, id)
+        Notifications.notifyCopyFailed(c, id, name)
     }
 
     /** Resolves (outputFolder, relPath, sortedInto) for a torrent file, or null. Blocking. */

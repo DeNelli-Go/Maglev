@@ -388,6 +388,27 @@ object Notifications {
         postCompletedSummary(context, nid, name)
     }
 
+    /**
+     * A finished file that could not be moved into the person's folder. It is not in the folder, so there is no Open:
+     * the action and the tap go to Storage settings, where picking the folder again makes Maglev try the copy again.
+     */
+    fun notifyCopyFailed(context: Context, id: String, name: String) {
+        val nid = noteId(id)
+        val settings = contentIntent(context, route = "settings/storage")
+        val b = NotificationCompat.Builder(context, CH_COMPLETED)
+            .setSmallIcon(R.drawable.ic_tile_maglev)
+            .setContentTitle(name)
+            .setContentText(DownloadNoticeText.COPY_FAILED)
+            .setSilent(true)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setGroup(GROUP_COMPLETED)
+            .setContentIntent(settings)
+        if (settings != null) b.addAction(0, DownloadNoticeText.STORAGE_SETTINGS, settings)
+        post(context, nid, b.build())
+        postCompletedSummary(context, nid, name)
+    }
+
     private fun postCompletedSummary(context: Context, newId: Int, newName: String) {
         try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

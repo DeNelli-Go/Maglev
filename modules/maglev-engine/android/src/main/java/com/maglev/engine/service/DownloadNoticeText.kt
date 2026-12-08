@@ -218,6 +218,10 @@ object DownloadNoticeText {
     fun batchText(saved: List<String>, sizeBytes: Long, single: Boolean): String =
         if (single) (if (sizeBytes > 0) "Saved$SEP${CompletionPolicy.size(sizeBytes)}" else "Saved") else saved.joinToString(", ")
 
+    /** The notice for a finished file that could not be moved into the person's folder. Same words as the row. */
+    const val COPY_FAILED = "Couldn't save to your folder. Pick the folder again in Storage settings."
+    const val STORAGE_SETTINGS = "Storage settings"
+
     /** Names in the expanded view: up to 5. */
     const val BATCH_LINES = 5
 

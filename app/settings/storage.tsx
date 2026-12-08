@@ -36,6 +36,12 @@ export default function StorageSettings() {
     maglevEngine.getStorageStatus().then(setLiveStorageStatus).catch(() => {});
   };
 
+  // The engine pushes a status whenever the folder's state changes (access lost, a copy failing). Following it keeps the
+  // banner true while this screen stays open, instead of showing the snapshot taken when it opened.
+  useEffect(() => {
+    if (contextStorageStatus) setLiveStorageStatus(contextStorageStatus);
+  }, [contextStorageStatus]);
+
   useEffect(() => {
     refreshStorageStatus();
   }, [folder?.uri, folder?.displayName, sortByType.enabled, folders]);
