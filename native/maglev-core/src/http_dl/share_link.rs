@@ -13,7 +13,8 @@
 //!   `confirm`, `uuid`) is the address to follow, as gdown's `_parse_confirmation_page` does
 //!   (github.com/wkentaro/gdown, gdown/download.py). A busy file answers "Too many users have viewed or downloaded
 //!   this file recently" or "Download quota is exceeded". A private file sends the request to a Google sign-in page.
-//!   Docs, Sheets and Slides have no file to download (they answer 404 on the download address).
+//!   Docs, Sheets and Slides have no file to download (they answer 404 on the download address), but their export
+//!   and publish-as-file links answer with a file, so those stay plain file links.
 //! - MediaFire: the file page holds `<a id="downloadButton" href="https://downloadNNN.mediafire.com/...">`, or the
 //!   same address base64-encoded in `data-scrambled-url` (JDownloader's MediafireCom.java, pyload's
 //!   MediafireCom.py). A removed or private file redirects to `/error.php?errno=N` (999 is private).
@@ -169,7 +170,10 @@ pub fn recognise(url: &str) -> Option<ShareLink> {
             if segs.contains(&"folders") || first == "folderview" || first == "embeddedfolderview" {
                 return Some(ShareLink::NoFile(ShareProblem::Folder, FOLDER_MSG));
             }
-            if host == "docs.google.com" {
+            // An export (`/document/d/ID/export?format=pdf`, `/presentation/d/ID/export/pptx`) or a sheet published
+            // as a file (`/spreadsheets/d/e/ID/pub?output=csv`) answers with the file itself: a plain file link.
+            let exported = segs.contains(&"export") || (segs.last() == Some(&"pub") && query(&u, "output").is_some());
+            if host == "docs.google.com" && !exported {
                 let msg = match first {
                     "document" => Some(DOCS_MSG),
                     "spreadsheets" => Some(SHEETS_MSG),

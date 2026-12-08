@@ -65,6 +65,9 @@ fn other_google_and_file_server_links_are_not_share_links() {
         "https://onedrive.live.com/",
         "https://example.com/file/d/1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ/view",
         "ftp://drive.google.com/file/d/1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ",
+        "https://docs.google.com/document/d/1h6wQX7ATSJDOSWFEjHPmv_nukJzZD_zZ30Jvy6XNiTE/export?format=pdf",
+        "https://docs.google.com/presentation/d/1h6wQX7ATSJDOSWFEjHPmv_nukJzZD_zZ30Jvy6XNiTE/export/pptx",
+        "https://docs.google.com/spreadsheets/d/e/2PACX-1vQ7ATSJDOSWFEjHPmv/pub?output=csv",
     ] {
         assert_eq!(recognise(u), None, "{u}");
     }
