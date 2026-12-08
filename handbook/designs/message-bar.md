@@ -101,7 +101,7 @@ The owner approved this motion for the message bar; it is the one place springs 
 
 | What | How |
 |---|---|
-| Open, fold | Height and chevron on a spring (damping 18, stiffness 220): settles in about 450 ms with a small overshoot |
+| Open, fold | Height and chevron on a spring (damping 18, stiffness 220): settles in about 450 ms with a small overshoot. The card fills the animated height, so its edge and the list move together, with no blank strip between them |
 | Items dropping in | Fade 150 ms and slide 6 dp down on the same spring, 40 ms apart |
 | Swipe | Follows the finger (Reanimated, gesture handler pan), tilts `dx / 60` degrees, fades to 30% at full width |
 | Fly off | 220 ms ease-out to 1.3 × width, then the bar's height collapses 220 ms ease-out and the list slides up |

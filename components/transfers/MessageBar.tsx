@@ -19,6 +19,10 @@ import { summaryLine, type MessageItem, type MessageTone } from './messageBarMod
 const SPRING = { damping: 18, stiffness: 220 } as const; // design-exception: the message bar's approved spring
 /** Items drop in one after another, this far apart. */
 const STAGGER_MS = 40;
+/** Space above and below the card, and its hairline: the animated height is the content's plus these. */
+const PAD_TOP = spacing.sm;
+const PAD_BOTTOM = spacing.xs;
+const BORDER = 1;
 /** Past this share of the bar's width a swipe hides it; short of it the bar springs back. */
 const DISMISS_SHARE = 1 / 3;
 
@@ -41,7 +45,8 @@ export interface MessageBarProps {
 
 /**
  * One line above the Transfers list for the things that are not one download. Tap to open it in place, tap again to
- * fold it, swipe it sideways to hide it. Its height animates, so the list below moves with it instead of jumping.
+ * fold it, swipe it sideways to hide it. Its height animates and the card fills it, so the list below moves with the
+ * card's edge, with no gap, instead of jumping.
  */
 export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBarProps) {
   const { colors } = useTheme();
@@ -63,7 +68,7 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
   const widthSV = useSharedValue(0);
 
   useEffect(() => {
-    const target = shown ? contentH : 0;
+    const target = shown ? contentH + PAD_TOP + PAD_BOTTOM + BORDER * 2 : 0;
     if (reduce) height.value = target;
     else if (shown) height.value = withSpring(target, SPRING);
     else height.value = withTiming(0, { duration: motion.duration.base });
@@ -141,52 +146,54 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
 
   return (
     <Animated.View style={[styles.wrap, wrapStyle]} testID="message-bar">
-      <View onLayout={onLayout} style={styles.measure}>
+      <View style={styles.pad}>
         <GestureDetector gesture={pan}>
           <Animated.View style={[styles.card, cardStyle]} onLayout={onCardLayout}>
             {arriving ? <BarTrain key={(view.arrival as Arrival).id} width={width} /> : null}
-            <Pressable
-              onPress={() => setOpen((o) => !o)}
-              disabled={count === 0}
-              style={styles.head}
-              accessibilityRole="button"
-              accessibilityLabel={arriving ? line : copy.label(count, line)}
-              accessibilityHint={open ? copy.foldHint : copy.openHint}
-              accessibilityState={{ expanded: open }}
-              accessibilityActions={[{ name: 'dismiss', label: copy.hide }]}
-              onAccessibilityAction={(e) => {
-                if (e.nativeEvent.actionName === 'dismiss') onDismiss();
-              }}
-            >
-              <PixelIcon name={arriving ? 'check' : first?.icon ?? 'bell'} size={20} color={arriving ? colors.accentText : lineColor} />
-              <Text style={[styles.line, { color: lineColor }]} numberOfLines={1}>
-                {line}
-              </Text>
-              {count > 0 ? (
-                <Animated.View style={chevronStyle}>
-                  <PixelIcon name="chevron-down" size={20} color={colors.textMuted} />
-                </Animated.View>
-              ) : null}
-            </Pressable>
-            {open
-              ? view.items.map((item, i) => (
-                  <Animated.View
-                    key={item.key}
-                    style={styles.item}
-                    entering={reduce ? undefined : FadeInDown.delay(i * STAGGER_MS).springify().damping(SPRING.damping).stiffness(SPRING.stiffness)}
-                  >
-                    <Text style={[styles.title, { color: toneColor(item.tone) }]}>{item.title}</Text>
-                    {item.body ? <Text style={styles.body}>{item.body}</Text> : null}
-                    {item.actions.length ? (
-                      <View style={styles.actions}>
-                        {item.actions.map((a, at) => (
-                          <Button key={a.label} label={a.label} variant={at === 0 ? 'secondary' : 'ghost'} disabled={a.disabled} onPress={a.onPress} />
-                        ))}
-                      </View>
-                    ) : null}
+            <View onLayout={onLayout}>
+              <Pressable
+                onPress={() => setOpen((o) => !o)}
+                disabled={count === 0}
+                style={styles.head}
+                accessibilityRole="button"
+                accessibilityLabel={arriving ? line : copy.label(count, line)}
+                accessibilityHint={open ? copy.foldHint : copy.openHint}
+                accessibilityState={{ expanded: open }}
+                accessibilityActions={[{ name: 'dismiss', label: copy.hide }]}
+                onAccessibilityAction={(e) => {
+                  if (e.nativeEvent.actionName === 'dismiss') onDismiss();
+                }}
+              >
+                <PixelIcon name={arriving ? 'check' : first?.icon ?? 'bell'} size={20} color={arriving ? colors.accentText : lineColor} />
+                <Text style={[styles.line, { color: lineColor }]} numberOfLines={1}>
+                  {line}
+                </Text>
+                {count > 0 ? (
+                  <Animated.View style={chevronStyle}>
+                    <PixelIcon name="chevron-down" size={20} color={colors.textMuted} />
                   </Animated.View>
-                ))
-              : null}
+                ) : null}
+              </Pressable>
+              {open
+                ? view.items.map((item, i) => (
+                    <Animated.View
+                      key={item.key}
+                      style={styles.item}
+                      entering={reduce ? undefined : FadeInDown.delay(i * STAGGER_MS).springify().damping(SPRING.damping).stiffness(SPRING.stiffness)}
+                    >
+                      <Text style={[styles.title, { color: toneColor(item.tone) }]}>{item.title}</Text>
+                      {item.body ? <Text style={styles.body}>{item.body}</Text> : null}
+                      {item.actions.length ? (
+                        <View style={styles.actions}>
+                          {item.actions.map((a, at) => (
+                            <Button key={a.label} label={a.label} variant={at === 0 ? 'secondary' : 'ghost'} disabled={a.disabled} onPress={a.onPress} />
+                          ))}
+                        </View>
+                      ) : null}
+                    </Animated.View>
+                  ))
+                : null}
+            </View>
             {fill !== null ? (
               <View style={styles.track} pointerEvents="none">
                 <Animated.View style={[styles.fill, { backgroundColor: arriving ? colors.accent : colors.download }, railStyle]} />
@@ -202,10 +209,13 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     wrap: { overflow: 'hidden' },
-    measure: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm, paddingBottom: spacing.xs },
+    pad: { flex: 1, paddingHorizontal: spacing.lg, paddingTop: PAD_TOP, paddingBottom: PAD_BOTTOM },
+    // The card fills the animated height, so while it springs the card itself grows and settles: no blank strip shows
+    // between it and the list.
     card: {
+      flex: 1,
       backgroundColor: c.surface,
-      borderWidth: 1,
+      borderWidth: BORDER,
       borderColor: c.border,
       borderRadius: radius.lg,
       overflow: 'hidden',
