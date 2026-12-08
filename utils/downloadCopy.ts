@@ -648,13 +648,14 @@ export const whyCopy = {
   /** A torrent that has no file list yet. */
   resolvingSentence: "Maglev needs this torrent's file list from someone who has it.",
   resolvingNoPeers: ' No one sharing it has been found yet.',
-  resolvingAsking: (n: number) => ` Asking the ${n} it found.`,
+  // Addresses the network returned: nothing says they have this torrent, so they are not called peers.
+  resolvingAsking: (n: number) => ` Trying ${n.toLocaleString('en-US')} ${n === 1 ? 'address' : 'addresses'} the network returned.`,
   askTrackers: 'Ask trackers again',
   askedWait: (secs: number) => `Asked · try again in ${secs} s`,
   linkConnecting: (host: string) => `Waiting for ${host} to send the file.`,
   linkWaiting: (host: string) => `${host} stopped sending. Maglev retries by itself.`,
   none: ', none sending',
-  labels: { found: 'Peers found', connected: 'Connected', trackers: 'Trackers replied', trying: 'Trying for', lastData: 'Last data', server: 'Server' },
+  labels: { found: 'Peers found', addresses: 'Addresses found', connected: 'Connected', trackers: 'Trackers replied', trying: 'Trying for', lastData: 'Last data', server: 'Server' },
 } as const;
 
 /** The block's content. The screen draws it; `askTrackers` says whether the "Ask trackers again" button belongs. */
@@ -779,7 +780,7 @@ export interface TorrentResolvingWhyInput {
  */
 export function torrentResolvingWhy(i: TorrentResolvingWhyInput): WhyModel {
   const L = whyCopy.labels;
-  const stats: { label: string; value: string }[] = [...foundRow(i.peersTotal), ...trackersRow(i.trackers)];
+  const stats: { label: string; value: string }[] = [...(i.peersTotal == null ? [] : [{ label: L.addresses, value: String(i.peersTotal) }]), ...trackersRow(i.trackers)];
   stats.push({ label: L.trying, value: formatClock(i.resolvingSecs * 1000) });
   return {
     kind: 'resolving',

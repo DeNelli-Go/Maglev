@@ -1105,7 +1105,7 @@ export const snapchatCopy = {
 export const quickShareCopy = {
   setting: {
     title: 'Add without asking',
-    subtitle: 'Shared magnets, torrent files and file links start at once. Web pages still show the card.',
+    subtitle: 'Shared magnets, torrent files and file links start at once with all their files. A torrent file opened from a file manager still asks which files, and web pages still show the card.',
   },
   gettingDetails: 'Getting details…',
   magnetName: 'Magnet link',
