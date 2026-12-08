@@ -70,6 +70,8 @@ export default function AboutSettings() {
 
   const [supportOpen, setSupportOpen] = useState(false);
   const releaseCarousel = useRef<(() => void) | null>(null);
+  const failedOpen = () => showNotice({ message: aboutExtrasCopy.openFailed });
+  const openLink = (url: string) => void Linking.openURL(url).catch(failedOpen);
   const external = <PixelIcon name="external" size={16} color={colors.textFaint} />;
 
   return (
@@ -96,7 +98,13 @@ export default function AboutSettings() {
       </Card>
       <Section title={aboutExtrasCopy.sections.help}>
         <Card>
-          <ListRow title={updateCopy.report.title} subtitle={updateCopy.report.subtitle} icon="external" onPress={openBugReport} />
+          <ListRow title={updateCopy.report.title} subtitle={updateCopy.report.subtitle} icon="external" onPress={() => void openBugReport().catch(failedOpen)} />
+          <ListRow
+            title={aboutExtrasCopy.releaseNotes}
+            value={appVersion}
+            icon="clock"
+            onPress={() => router.push('/settings/whats-new' as Href)}
+          />
           <ListRow
             title={aboutExtrasCopy.debugLog.title}
             subtitle={aboutExtrasCopy.debugLog.subtitle}
@@ -130,14 +138,14 @@ export default function AboutSettings() {
             subtitle={aboutExtrasCopy.reddit.subtitle}
             icon="peers"
             accessory={external}
-            onPress={() => void Linking.openURL(REDDIT_URL)}
+            onPress={() => openLink(REDDIT_URL)}
             accessibilityHint={aboutExtrasCopy.reddit.hint}
           />
           <ListRow
             title="Built by Kaos"
             subtitle="Source code on GitHub"
             icon="code"
-            onPress={() => void Linking.openURL(REPO_URL)}
+            onPress={() => openLink(REPO_URL)}
             accessibilityHint="Opens the Maglev source code on GitHub"
           />
           {extra.homepage ? (
@@ -145,7 +153,7 @@ export default function AboutSettings() {
               title={aboutExtrasCopy.website.title}
               icon="network"
               accessory={external}
-              onPress={() => void Linking.openURL(extra.homepage!)}
+              onPress={() => openLink(extra.homepage!)}
               accessibilityHint={aboutExtrasCopy.website.hint}
             />
           ) : null}
@@ -158,7 +166,7 @@ export default function AboutSettings() {
               title={aboutExtrasCopy.privacy.title}
               icon="shield"
               accessory={external}
-              onPress={() => void Linking.openURL(extra.privacyUrl!)}
+              onPress={() => openLink(extra.privacyUrl!)}
               accessibilityHint={aboutExtrasCopy.privacy.hint}
             />
           ) : null}
@@ -171,14 +179,6 @@ export default function AboutSettings() {
           />
         </Card>
       </Section>
-      <Card>
-        <ListRow
-          title={aboutExtrasCopy.releaseNotes}
-          value={appVersion}
-          icon="clock"
-          onPress={() => router.push('/settings/whats-new' as Href)}
-        />
-      </Card>
       <PressableScale
         onPress={openUpdates}
         style={s.footer}

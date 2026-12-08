@@ -24,7 +24,7 @@ export function NotificationPreview({ kind, bigOwn = false }: { kind: Notificati
         <MaglevMark height={9} />
         <Text style={s.app}>{copy.appName}</Text>
       </View>
-      <Text style={s.title} numberOfLines={1}>
+      <Text style={s.title} numberOfLines={2}>
         {title}
       </Text>
       {text ? (
@@ -54,6 +54,8 @@ export function NotificationPreview({ kind, bigOwn = false }: { kind: Notificati
     </View>
   );
   const child = (f: File) => notice(f.file, f.text, f.pct, [copy.pause, copy.cancel]);
+  // The bar is the mean of the rows under it, so the two never disagree.
+  const avg = (rows: readonly File[]) => Math.round(rows.reduce((n, r) => n + r.pct, 0) / rows.length);
   const summaryActions = [copy.pauseAll, copy.openMaglev];
   const [first, second, third] = copy.files;
 
@@ -70,12 +72,12 @@ export function NotificationPreview({ kind, bigOwn = false }: { kind: Notificati
   } else if (bigOwn) {
     body = (
       <>
-        {notice(copy.bigSummaryTitle, '', 56, summaryActions, [first, second])}
+        {notice(copy.bigSummaryTitle, '', avg([first, second]), summaryActions, [first, second])}
         {child(third)}
       </>
     );
   } else {
-    body = notice(copy.summaryTitle, '', 56, summaryActions, copy.files);
+    body = notice(copy.summaryTitle, '', avg(copy.files), summaryActions, copy.files);
   }
 
   return (

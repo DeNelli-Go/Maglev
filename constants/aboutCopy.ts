@@ -17,6 +17,7 @@ export const aboutExtrasCopy = {
   reddit: { title: 'Reddit community', subtitle: 'r/MaglevDownloader', hint: 'Opens the Maglev community on Reddit' },
   sections: { help: 'Help', community: 'Community', legal: 'Legal' },
   releaseNotes: 'Release notes',
+  openFailed: "Couldn't open that link. Try again in a browser.",
   releaseNotesFor: (version: string) => `Release notes for ${version}`,
   licences: {
     title: 'Licences',
