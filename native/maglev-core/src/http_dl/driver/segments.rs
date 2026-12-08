@@ -900,7 +900,8 @@ impl Downloads {
     ) -> Option<(reqwest::RequestBuilder, CookiePicker)> {
         self.update(id, |rec, live| {
             let hdrs = super::LinkHeaders::from_live(live);
-            let mut b = hdrs.apply(client.get(rec.url.as_str()).header(ACCEPT_ENCODING, "identity"), rec.url.as_str());
+            let url = super::target_url(rec, live);
+            let mut b = hdrs.apply(client.get(url.as_str()).header(ACCEPT_ENCODING, "identity"), url.as_str());
             if let Some((u, p)) = &live.auth {
                 b = b.basic_auth(u, Some(p));
             }
@@ -910,7 +911,7 @@ impl Downloads {
                 // Cannot happen (it came from a header), and without a range the answer is a 200: a fallback.
                 Err(_) => b,
             };
-            (b, hdrs.picker(rec.url.as_str()))
+            (b, hdrs.picker(url.as_str()))
         })
     }
 

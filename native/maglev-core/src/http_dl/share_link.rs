@@ -1,0 +1,639 @@
+//! Cloud share links: a Google Drive, MediaFire or OneDrive link opens the host's page, not the file. This module
+//! recognises those links and finds the file's own address behind them, so they download like any file link.
+//!
+//! The download keeps the share link as its link; the address found here (`Resolved`) lives in memory only. Hosts
+//! sign that address and the signature runs out (Drive's confirm token, MediaFire's download key, OneDrive's session
+//! cookie), so a restart, a refused address, Retry and Change link all read the share link again
+//! (`specs/cloud-share-links`). A page is never taken for the file: an answer is the file only when the host says so
+//! (`Content-Disposition`, or a type that is not a web page); any other page is read here or ends on a plain error.
+//!
+//! How each host is read (checked live on 2026-12-08):
+//! - Drive: `drive.usercontent.google.com/download?id=ID&export=download` answers small files directly. A file too
+//!   large to scan answers a "Virus scan warning" page whose `#download-form` (action plus hidden `id`, `export`,
+//!   `confirm`, `uuid`) is the address to follow, as gdown's `_parse_confirmation_page` does
+//!   (github.com/wkentaro/gdown, gdown/download.py). A busy file answers "Too many users have viewed or downloaded
+//!   this file recently" or "Download quota is exceeded". A private file sends the request to a Google sign-in page.
+//!   Docs, Sheets and Slides have no file to download (they answer 404 on the download address).
+//! - MediaFire: the file page holds `<a id="downloadButton" href="https://downloadNNN.mediafire.com/...">`, or the
+//!   same address base64-encoded in `data-scrambled-url` (JDownloader's MediafireCom.java, pyload's
+//!   MediafireCom.py). A removed or private file redirects to `/error.php?errno=N` (999 is private).
+//! - OneDrive: the share link with `download=1` redirects to the file, but only when the cookies the first hops set
+//!   go along; without them it ends on `login.live.com`. The anonymous `api.onedrive.com/v1.0/shares` call answers
+//!   401 since late 2024 (learn.microsoft.com/en-us/answers/questions/2138092), so it is not used.
+
+use reqwest::header::{HeaderMap, HeaderValue, ACCEPT_ENCODING, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, LOCATION, SET_COOKIE, USER_AGENT};
+use reqwest::{Client, Url};
+
+/// Hops one read may take, redirects and pages together.
+const MAX_HOPS: usize = 12;
+/// Pages one read may parse (Drive: the warning page, then the file).
+const MAX_PAGES: usize = 3;
+/// A page bigger than this is not read further (a MediaFire file page is about 320 KB).
+const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
+
+const PRIVATE_MSG: &str = "This file is private. Ask the owner to share it with anyone who has the link.";
+const QUOTA_MSG: &str = "Google says too many people downloaded this today. Try later.";
+const DOCS_MSG: &str = "This is a Google Docs file, not a download.";
+const SHEETS_MSG: &str = "This is a Google Sheets file, not a download.";
+const SLIDES_MSG: &str = "This is a Google Slides file, not a download.";
+const FORMS_MSG: &str = "This is a Google Forms page, not a download.";
+const FOLDER_MSG: &str = "This link is a folder. Share a link to each file instead.";
+const GONE_MSG: &str = "This file was deleted, or the link is wrong.";
+const CHANGED_MSG: &str = "Maglev couldn't find the file on this page. Try again later.";
+const CHECK_MSG: &str = "MediaFire asked for a browser check. Try again later.";
+
+/// Why a share link has no file to give. Each is its own error code with its own words and button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareProblem {
+    /// A sign-in page, or 401/403: the file is not shared with everyone who has the link.
+    Private,
+    /// Drive's download quota for the file is used up for now.
+    Quota,
+    /// A Google Docs, Sheets, Slides or Forms link.
+    NotAFile,
+    /// A folder link.
+    Folder,
+    /// 404 or 410, or MediaFire's error page: the file is gone or the link is wrong.
+    Gone,
+    /// A page Maglev can't read: the host changed it, or asked for a browser check.
+    Changed,
+}
+
+impl ShareProblem {
+    pub fn code(self) -> &'static str {
+        match self {
+            ShareProblem::Private => "SHARE_PRIVATE",
+            ShareProblem::Quota => "SHARE_QUOTA",
+            ShareProblem::NotAFile => "SHARE_NOT_A_FILE",
+            ShareProblem::Folder => "SHARE_FOLDER",
+            ShareProblem::Gone => "SHARE_GONE",
+            ShareProblem::Changed => "SHARE_CHANGED",
+        }
+    }
+
+    /// The error state of a download that failed this way.
+    pub fn dl_error(self) -> super::machine::DlError {
+        use super::machine::DlError;
+        match self {
+            ShareProblem::Private => DlError::SharePrivate,
+            ShareProblem::Quota => DlError::ShareQuota,
+            ShareProblem::NotAFile => DlError::ShareNotAFile,
+            ShareProblem::Folder => DlError::ShareFolder,
+            ShareProblem::Gone => DlError::ShareGone,
+            ShareProblem::Changed => DlError::ShareChanged,
+        }
+    }
+
+    /// The code `probeUrl` and Change link answer with.
+    pub fn error_code(self) -> crate::error::ErrorCode {
+        use crate::error::ErrorCode;
+        match self {
+            ShareProblem::Private => ErrorCode::SharePrivate,
+            ShareProblem::Quota => ErrorCode::ShareQuota,
+            ShareProblem::NotAFile => ErrorCode::ShareNotAFile,
+            ShareProblem::Folder => ErrorCode::ShareFolder,
+            ShareProblem::Gone => ErrorCode::ShareGone,
+            ShareProblem::Changed => ErrorCode::ShareChanged,
+        }
+    }
+
+    /// The words for a download that failed this way (the add screen may get a more exact line, see `ResolveFail`).
+    pub fn message(self) -> &'static str {
+        match self {
+            ShareProblem::Private => PRIVATE_MSG,
+            ShareProblem::Quota => QUOTA_MSG,
+            ShareProblem::NotAFile => DOCS_MSG,
+            ShareProblem::Folder => FOLDER_MSG,
+            ShareProblem::Gone => GONE_MSG,
+            ShareProblem::Changed => CHANGED_MSG,
+        }
+    }
+}
+
+/// A recognised share link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShareLink {
+    /// A Drive file, by id.
+    DriveFile(String),
+    /// A MediaFire file page.
+    MediaFire(Url),
+    /// A OneDrive or SharePoint share link, with `download=1` already set.
+    OneDrive(Url),
+    /// A link on one of these hosts that holds no file (a folder, a Google Docs file), with the words to show.
+    NoFile(ShareProblem, &'static str),
+}
+
+/// The file's own address and the cookie its host set on the way (OneDrive's needs it). Memory only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub url: String,
+    pub cookie: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum ResolveFail {
+    Problem(ShareProblem, &'static str),
+    /// Another failing status (429 from MediaFire, 5xx): handled like the same status on a file link.
+    Status(u16),
+    /// The request couldn't be sent (DNS, connect, TLS, or a refused redirect onto the local network).
+    Send(reqwest::Error),
+}
+
+fn drive_id_ok(id: &str) -> bool {
+    id.len() >= 10 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn query(u: &Url, name: &str) -> Option<String> {
+    u.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned())
+}
+
+/// The segment after `d` in `/file/d/ID`, `/file/u/0/d/ID` or `/document/d/ID`.
+fn id_after_d(segs: &[&str]) -> Option<String> {
+    let at = segs.iter().position(|s| *s == "d")?;
+    segs.get(at + 1).filter(|id| drive_id_ok(id)).map(|s| s.to_string())
+}
+
+/// Is `url` a Drive, MediaFire or OneDrive share link? Pure; no network. Direct file addresses on those hosts
+/// (`downloadNNN.mediafire.com`, Google's file servers) are not share links and stay plain file links.
+pub fn recognise(url: &str) -> Option<ShareLink> {
+    let u = Url::parse(url).ok()?;
+    if u.scheme() != "https" && u.scheme() != "http" {
+        return None;
+    }
+    let host = u.host_str()?.to_ascii_lowercase();
+    let host = host.trim_end_matches('.');
+    let segs: Vec<&str> = u.path_segments().map(|s| s.filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+    let first = segs.first().copied().unwrap_or("");
+    match host {
+        "drive.google.com" | "docs.google.com" | "drive.usercontent.google.com" => {
+            if segs.contains(&"folders") || first == "folderview" || first == "embeddedfolderview" {
+                return Some(ShareLink::NoFile(ShareProblem::Folder, FOLDER_MSG));
+            }
+            if host == "docs.google.com" {
+                let msg = match first {
+                    "document" => Some(DOCS_MSG),
+                    "spreadsheets" => Some(SHEETS_MSG),
+                    "presentation" => Some(SLIDES_MSG),
+                    "forms" => Some(FORMS_MSG),
+                    _ => None,
+                };
+                if let Some(m) = msg {
+                    return Some(ShareLink::NoFile(ShareProblem::NotAFile, m));
+                }
+            }
+            if first == "file" {
+                return id_after_d(&segs).map(ShareLink::DriveFile);
+            }
+            if matches!(first, "open" | "uc" | "download") {
+                return query(&u, "id").filter(|id| drive_id_ok(id)).map(ShareLink::DriveFile);
+            }
+            None
+        }
+        "mediafire.com" | "www.mediafire.com" => {
+            if first == "folder" {
+                return Some(ShareLink::NoFile(ShareProblem::Folder, FOLDER_MSG));
+            }
+            let key_ok = |k: &str| k.len() >= 6 && k.bytes().all(|b| b.is_ascii_alphanumeric());
+            let page = match first {
+                "file" | "file_premium" | "download" | "view" => segs.get(1).is_some_and(|k| key_ok(k)),
+                // mediafire.com/?KEY, the old short form.
+                "" => u.query().is_some_and(|q| key_ok(q.split('&').next().unwrap_or(""))),
+                _ => false,
+            };
+            if !page {
+                return None;
+            }
+            let mut p = u.clone();
+            let _ = p.set_scheme("https");
+            p.set_fragment(None);
+            Some(ShareLink::MediaFire(p))
+        }
+        "1drv.ms" => {
+            if first == "f" {
+                return Some(ShareLink::NoFile(ShareProblem::Folder, FOLDER_MSG));
+            }
+            (segs.len() >= 2).then(|| ShareLink::OneDrive(with_download(&u)))
+        }
+        "onedrive.live.com" => {
+            if first == ":f:" {
+                return Some(ShareLink::NoFile(ShareProblem::Folder, FOLDER_MSG));
+            }
+            let shared = first.starts_with(':') || matches!(first, "download" | "redir" | "embed") || query(&u, "resid").is_some();
+            shared.then(|| {
+                let mut d = u.clone();
+                if matches!(first, "redir" | "embed") {
+                    d.set_path("/download");
+                }
+                ShareLink::OneDrive(with_download(&d))
+            })
+        }
+        h if h.ends_with(".sharepoint.com") => {
+            // `/:u:/g/personal/...` is a file, `/:f:/` a folder; any other SharePoint address is a site page.
+            if !(first.len() == 3 && first.starts_with(':') && first.ends_with(':')) {
+                return None;
+            }
+            if first == ":f:" {
+                return Some(ShareLink::NoFile(ShareProblem::Folder, FOLDER_MSG));
+            }
+            Some(ShareLink::OneDrive(with_download(&u)))
+        }
+        _ => None,
+    }
+}
+
+/// True for a link `recognise` takes.
+pub fn is_share_link(url: &str) -> bool {
+    recognise(url).is_some()
+}
+
+fn with_download(u: &Url) -> Url {
+    let mut d = u.clone();
+    let _ = d.set_scheme("https");
+    d.set_fragment(None);
+    let kept: Vec<(String, String)> =
+        u.query_pairs().filter(|(k, _)| k != "download").map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    d.set_query(None);
+    {
+        let mut q = d.query_pairs_mut();
+        for (k, v) in &kept {
+            q.append_pair(k, v);
+        }
+        q.append_pair("download", "1");
+    }
+    d
+}
+
+/// The first address to ask.
+pub fn first_url(link: &ShareLink) -> Option<Url> {
+    match link {
+        ShareLink::DriveFile(id) => {
+            let mut u = Url::parse("https://drive.usercontent.google.com/download").ok()?;
+            u.query_pairs_mut().append_pair("id", id).append_pair("export", "download");
+            Some(u)
+        }
+        ShareLink::MediaFire(u) | ShareLink::OneDrive(u) => Some(u.clone()),
+        ShareLink::NoFile(..) => None,
+    }
+}
+
+/// What one page says.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Ask this address next.
+    Next(Url),
+    Fail(ShareProblem, &'static str),
+}
+
+/// Where a redirect goes, read before it is followed: a sign-in page means private, MediaFire's error page names the
+/// reason. `None`: follow it.
+pub fn read_hop(to: &Url) -> Option<Step> {
+    let host = to.host_str().unwrap_or("").to_ascii_lowercase();
+    if matches!(host.as_str(), "accounts.google.com" | "login.live.com" | "login.microsoftonline.com") {
+        return Some(Step::Fail(ShareProblem::Private, PRIVATE_MSG));
+    }
+    if (host == "www.mediafire.com" || host == "mediafire.com") && to.path() == "/error.php" {
+        // 999 is a private file; 320 removed, 323/326 flagged, 378 to 388 taken down (JDownloader's list).
+        return Some(if query(to, "errno").as_deref() == Some("999") {
+            Step::Fail(ShareProblem::Private, PRIVATE_MSG)
+        } else {
+            Step::Fail(ShareProblem::Gone, GONE_MSG)
+        });
+    }
+    None
+}
+
+/// A failing status of a share link's page or file address.
+pub fn read_status(link: &ShareLink, status: u16) -> ResolveFail {
+    let drive = matches!(link, ShareLink::DriveFile(_));
+    match status {
+        404 | 410 => ResolveFail::Problem(ShareProblem::Gone, GONE_MSG),
+        401 => ResolveFail::Problem(ShareProblem::Private, PRIVATE_MSG),
+        // Drive's 403 is a file not shared with you, MediaFire's its bot check. OneDrive sends a private file to its
+        // sign-in page instead (read_hop) and answers 403 when it blocks the connection, which is no fault of the file.
+        403 if drive => ResolveFail::Problem(ShareProblem::Private, PRIVATE_MSG),
+        403 if matches!(link, ShareLink::MediaFire(_)) => ResolveFail::Problem(ShareProblem::Changed, CHECK_MSG),
+        429 if drive => ResolveFail::Problem(ShareProblem::Quota, QUOTA_MSG),
+        s => ResolveFail::Status(s),
+    }
+}
+
+/// Is this answer the file? Only when the host says so: an attachment, or a type that is not a web page.
+pub fn is_file_answer(content_type: Option<&str>, content_disposition: Option<&str>) -> bool {
+    if content_disposition.is_some_and(|d| {
+        let d = d.to_ascii_lowercase();
+        d.contains("attachment") || d.contains("filename")
+    }) {
+        return true;
+    }
+    match content_type {
+        Some(c) => {
+            let c = c.trim().to_ascii_lowercase();
+            !(c.is_empty() || c.starts_with("text/html") || c.starts_with("application/xhtml") || c.starts_with("text/plain"))
+        }
+        None => false,
+    }
+}
+
+/// Reads a page the share link answered with instead of the file.
+pub fn read_page(link: &ShareLink, at: &Url, body: &str) -> Step {
+    match link {
+        ShareLink::DriveFile(_) => read_drive_page(at, body),
+        ShareLink::MediaFire(_) => read_mediafire_page(at, body),
+        // OneDrive gives the file through redirects alone; a page means a viewer or a sign-in it couldn't skip.
+        ShareLink::OneDrive(_) => {
+            if body.contains("login.live.com") || body.contains("login.microsoftonline.com") {
+                Step::Fail(ShareProblem::Private, PRIVATE_MSG)
+            } else {
+                Step::Fail(ShareProblem::Changed, CHANGED_MSG)
+            }
+        }
+        ShareLink::NoFile(p, m) => Step::Fail(*p, m),
+    }
+}
+
+fn is_google_host(u: &Url) -> bool {
+    let h = u.host_str().unwrap_or("").to_ascii_lowercase();
+    u.scheme() == "https" && (h == "google.com" || h.ends_with(".google.com") || h.ends_with(".googleusercontent.com"))
+}
+
+/// Drive's pages: the warning page's form, the older `/uc?export=download&confirm=` link or `downloadUrl`, the quota
+/// page, a sign-in or request-access page.
+pub fn read_drive_page(at: &Url, body: &str) -> Step {
+    if let Some(form_at) = body.find("id=\"download-form\"") {
+        let open = body[..form_at].rfind("<form").unwrap_or(form_at);
+        let end = body[form_at..].find("</form>").map(|e| form_at + e).unwrap_or(body.len());
+        let form = &body[open..end];
+        let tag_end = form.find('>').unwrap_or(form.len());
+        let action = attr(&form[..tag_end], "action").map(|a| unescape(&a));
+        if let Some(mut next) = action.and_then(|a| at.join(&a).ok()).filter(is_google_host) {
+            next.set_query(None);
+            {
+                let mut q = next.query_pairs_mut();
+                let mut rest = &form[tag_end..];
+                while let Some(i) = rest.find("<input") {
+                    let tail = &rest[i..];
+                    let close = tail.find('>').unwrap_or(tail.len());
+                    let tag = &tail[..close];
+                    if attr(tag, "type").is_some_and(|t| t.eq_ignore_ascii_case("hidden")) {
+                        if let (Some(n), Some(v)) = (attr(tag, "name"), attr(tag, "value")) {
+                            q.append_pair(&unescape(&n), &unescape(&v));
+                        }
+                    }
+                    rest = &tail[close..];
+                }
+            }
+            return Step::Next(next);
+        }
+    }
+    if let Some(i) = body.find("href=\"/uc?export=download") {
+        let start = i + "href=\"".len();
+        if let Some(len) = body[start..].find('"') {
+            if let Some(next) = at.join(&unescape(&body[start..start + len])).ok().filter(is_google_host) {
+                return Step::Next(next);
+            }
+        }
+    }
+    if let Some(i) = body.find("\"downloadUrl\":\"") {
+        let start = i + "\"downloadUrl\":\"".len();
+        if let Some(len) = body[start..].find('"') {
+            let raw = body[start..start + len]
+                .replace("\\u003d", "=")
+                .replace("\\u0026", "&")
+                .replace("\\/", "/");
+            if let Some(next) = Url::parse(&raw).ok().filter(is_google_host) {
+                return Step::Next(next);
+            }
+        }
+    }
+    let lower = body.to_ascii_lowercase();
+    if lower.contains("too many users have viewed or downloaded this file")
+        || lower.contains("download quota is exceeded")
+        || lower.contains("quota exceeded")
+    {
+        return Step::Fail(ShareProblem::Quota, QUOTA_MSG);
+    }
+    if lower.contains("accounts.google.com/servicelogin") || lower.contains("you need access") || lower.contains("request access") {
+        return Step::Fail(ShareProblem::Private, PRIVATE_MSG);
+    }
+    Step::Fail(ShareProblem::Changed, CHANGED_MSG)
+}
+
+/// MediaFire's file page: the download button's address, plain or scrambled. A bot check is named as such.
+pub fn read_mediafire_page(at: &Url, body: &str) -> Step {
+    if body.contains("<title>Just a moment...</title>") || body.contains("_cf_chl_opt") {
+        return Step::Fail(ShareProblem::Changed, CHECK_MSG);
+    }
+    if let Some(i) = body.find("id=\"downloadButton\"") {
+        let open = body[..i].rfind('<').unwrap_or(i);
+        let close = body[i..].find('>').map(|c| i + c).unwrap_or(body.len());
+        let tag = &body[open..close];
+        let scrambled =
+            attr(tag, "data-scrambled-url").and_then(|s| base64_decode(s.trim())).and_then(|b| String::from_utf8(b).ok());
+        let href = attr(tag, "href").map(|h| unescape(&h));
+        for cand in [scrambled, href].into_iter().flatten() {
+            if let Ok(next) = at.join(cand.trim()) {
+                // The button may still point at this page (`#`) or a script while the page builds it.
+                if (next.scheme() == "https" || next.scheme() == "http") && next.path() != at.path() {
+                    return Step::Next(next);
+                }
+            }
+        }
+    }
+    if body.to_ascii_lowercase().contains("this file is private") {
+        return Step::Fail(ShareProblem::Private, PRIVATE_MSG);
+    }
+    Step::Fail(ShareProblem::Changed, CHANGED_MSG)
+}
+
+/// The raw value of attribute `name` in one tag (`name="v"`, `name='v'` or bare).
+fn attr(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let needle = format!("{}=", name.to_ascii_lowercase());
+    let mut from = 0;
+    while let Some(i) = lower[from..].find(&needle) {
+        let at = from + i;
+        // A whole attribute name: `href=` must not match inside `data-href=`.
+        if lower[..at].chars().last().is_some_and(|c| c.is_whitespace()) {
+            let rest = &tag[at + needle.len()..];
+            let q = rest.chars().next()?;
+            if q == '"' || q == '\'' {
+                let end = rest[1..].find(q)?;
+                return Some(rest[1..1 + end].to_string());
+            }
+            let end = rest.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(rest.len());
+            return Some(rest[..end].to_string());
+        }
+        from = at + needle.len();
+    }
+    None
+}
+
+fn unescape(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// Standard or URL-safe base64, padding optional. `None` for anything else.
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for c in s.bytes().filter(|&c| c != b'=') {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        } as u32;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// The cookies the hops of one read set, so the next hop on the same site sends them back (OneDrive needs this).
+/// Kept for the read and the transfer it feeds; never saved.
+#[derive(Debug, Default)]
+pub struct Jar {
+    /// (domain, name, value)
+    items: Vec<(String, String, String)>,
+}
+
+impl Jar {
+    pub fn take(&mut self, from: &Url, headers: &HeaderMap) {
+        let host = from.host_str().unwrap_or("").to_ascii_lowercase();
+        for v in headers.get_all(SET_COOKIE).iter().filter_map(|v| v.to_str().ok()) {
+            let mut parts = v.split(';');
+            let Some((name, value)) = parts.next().and_then(|nv| nv.split_once('=')) else { continue };
+            let (name, value) = (name.trim().to_string(), value.trim().to_string());
+            if name.is_empty() {
+                continue;
+            }
+            let mut domain = host.clone();
+            let mut gone = false;
+            let mut foreign = false;
+            for p in parts {
+                let (k, val) = p.split_once('=').map(|(k, v)| (k.trim(), v.trim())).unwrap_or((p.trim(), ""));
+                if k.eq_ignore_ascii_case("domain") {
+                    let d = val.trim_start_matches('.').to_ascii_lowercase();
+                    // A cookie may only name its own host or a parent of it; one for another site is dropped.
+                    if host == d || host.ends_with(&format!(".{d}")) {
+                        domain = d;
+                    } else {
+                        foreign = true;
+                    }
+                } else if k.eq_ignore_ascii_case("max-age") && (val == "0" || val.starts_with('-')) {
+                    gone = true;
+                }
+            }
+            if foreign {
+                continue;
+            }
+            self.items.retain(|(d, n, _)| !(d == &domain && n == &name));
+            if !gone {
+                self.items.push((domain, name, value));
+            }
+        }
+    }
+
+    /// The `Cookie` header for a request to `url`, or `None`.
+    pub fn header_for(&self, url: &Url) -> Option<String> {
+        let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+        let pairs: Vec<String> = self
+            .items
+            .iter()
+            .filter(|(d, _, _)| host == *d || host.ends_with(&format!(".{d}")))
+            .map(|(_, n, v)| format!("{n}={v}"))
+            .collect();
+        (!pairs.is_empty()).then(|| pairs.join("; "))
+    }
+}
+
+/// Reads the share link and follows it to the file's own address. Every hop is sent by hand: the client never follows
+/// a redirect itself (`driver::build_client` refuses a hop onto the local network and hands the rest back), and https
+/// to http is refused. The file's answer is dropped unread; the probe and the transfer ask the address again.
+pub async fn resolve(client: &Client, link: &ShareLink, user_agent: Option<&str>) -> Result<Resolved, ResolveFail> {
+    if let ShareLink::NoFile(p, m) = link {
+        return Err(ResolveFail::Problem(*p, m));
+    }
+    let Some(first) = first_url(link) else {
+        return Err(ResolveFail::Problem(ShareProblem::Changed, CHANGED_MSG));
+    };
+    resolve_from(client, link, first, user_agent).await
+}
+
+/// `resolve` from a given first address (tests start on a local server).
+async fn resolve_from(client: &Client, link: &ShareLink, first: Url, user_agent: Option<&str>) -> Result<Resolved, ResolveFail> {
+    let mut url = first;
+    let mut jar = Jar::default();
+    let mut pages = 0;
+    for _ in 0..MAX_HOPS {
+        if let Some(Step::Fail(p, m)) = read_hop(&url) {
+            return Err(ResolveFail::Problem(p, m));
+        }
+        let mut b = client.get(url.clone()).header(ACCEPT_ENCODING, "identity");
+        if let Some(ua) = user_agent {
+            b = b.header(USER_AGENT, ua);
+        }
+        if let Some(c) = jar.header_for(&url) {
+            b = b.header(COOKIE, c);
+        }
+        let mut resp = b.send().await.map_err(ResolveFail::Send)?;
+        jar.take(&url, resp.headers());
+        let status = resp.status().as_u16();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let next = resp
+                .headers()
+                .get(LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|l| url.join(l.trim()).ok())
+                .filter(|n| n.scheme() == "https" || (n.scheme() == "http" && url.scheme() == "http"));
+            match next {
+                Some(n) => {
+                    url = n;
+                    continue;
+                }
+                None => return Err(ResolveFail::Problem(ShareProblem::Changed, CHANGED_MSG)),
+            }
+        }
+        if !(200..300).contains(&status) {
+            return Err(read_status(link, status));
+        }
+        let header = |h| resp.headers().get(h).and_then(|v: &HeaderValue| v.to_str().ok()).map(str::to_string);
+        let (ctype, disposition) = (header(CONTENT_TYPE), header(CONTENT_DISPOSITION));
+        if is_file_answer(ctype.as_deref(), disposition.as_deref()) {
+            return Ok(Resolved { url: url.to_string(), cookie: jar.header_for(&url) });
+        }
+        pages += 1;
+        if pages > MAX_PAGES {
+            break;
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(ResolveFail::Send)? {
+            body.extend_from_slice(&chunk);
+            if body.len() >= MAX_PAGE_BYTES {
+                break;
+            }
+        }
+        match read_page(link, &url, &String::from_utf8_lossy(&body)) {
+            Step::Next(n) => url = n,
+            Step::Fail(p, m) => return Err(ResolveFail::Problem(p, m)),
+        }
+    }
+    Err(ResolveFail::Problem(ShareProblem::Changed, CHANGED_MSG))
+}
+
+#[cfg(test)]
+#[path = "share_link_tests.rs"]
+mod tests;

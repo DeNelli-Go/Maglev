@@ -43,6 +43,7 @@ use super::rules::{
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};
+use super::share_link::{self, Resolved, ShareProblem};
 use super::stream::fetch::{host_lower, pick_cookie};
 use super::stream::{PartsSpec, StreamError, StreamKind, StreamRec, StreamSpec, PART_CHUNK};
 use crate::boost;
@@ -198,6 +199,15 @@ struct Live {
     mobile_bytes: Arc<AtomicU64>,
     /// Stream downloads: segments being fetched over mobile data right now.
     stream_mobile: u32,
+    /// Share links: the file's own address found behind the share link, with the cookie its host set on the way.
+    /// Memory only: the host signs it and the signature runs out, so it is read again after a restart, a refusal,
+    /// Retry and Change link (`specs/cloud-share-links`). `None` for any other link.
+    direct: Option<Resolved>,
+}
+
+/// The address a request for bytes goes to: the share link's file address when one was found, else the link itself.
+fn target_url(rec: &DlRecord, live: &Live) -> String {
+    live.direct.as_ref().map(|d| d.url.clone()).unwrap_or_else(|| rec.url.clone())
 }
 
 #[derive(Default)]
@@ -467,6 +477,12 @@ fn error_message(e: DlError, status: Option<u16>) -> String {
         DlError::StreamLive => crate::error::STREAM_LIVE_MSG.to_string(),
         DlError::StreamUnsupported => crate::error::STREAM_UNSUPPORTED_MSG.to_string(),
         DlError::MuxFailed => crate::error::MUX_FAILED_MSG.to_string(),
+        DlError::SharePrivate => ShareProblem::Private.message().to_string(),
+        DlError::ShareQuota => ShareProblem::Quota.message().to_string(),
+        DlError::ShareNotAFile => ShareProblem::NotAFile.message().to_string(),
+        DlError::ShareFolder => ShareProblem::Folder.message().to_string(),
+        DlError::ShareGone => ShareProblem::Gone.message().to_string(),
+        DlError::ShareChanged => ShareProblem::Changed.message().to_string(),
     }
 }
 
@@ -776,6 +792,8 @@ impl NewLinkBind<'_> {
         live.host_cookies = host_cookies;
         live.attempts = 0;
         live.denied = 0;
+        // A new link is read again by the transfer, never sent to the old link's file address.
+        live.direct = None;
     }
 }
 
@@ -1032,7 +1050,7 @@ impl Downloads {
 
     async fn compare_slices(&self, id: &str, client: &Client, ranges: &[(u64, u64)], strict: bool) -> Recheck {
         let Some((url, auth, hdrs, part, total)) = self.update(id, |r, l| {
-            (r.url.clone(), l.auth.clone(), LinkHeaders::from_live(l), part_path(Path::new(&r.folder), &r.name), r.size)
+            (target_url(r, l), l.auth.clone(), LinkHeaders::from_live(l), part_path(Path::new(&r.folder), &r.name), r.size)
         }) else {
             return Recheck::Same;
         };
@@ -1308,6 +1326,8 @@ enum ProbeFail {
     Html,
     /// The link is an HLS or DASH playlist: the app saves it as a stream.
     Playlist,
+    /// A share link (Drive, MediaFire, OneDrive) has no file to give; the words are the exact ones for this link.
+    Share(ShareProblem, &'static str),
     LocalRedirect,
     /// Not enough free storage space while preparing the type folder.
     Enospc,
@@ -1492,13 +1512,26 @@ impl LinkHeaders {
     }
 
     fn from_live(l: &Live) -> Self {
-        Self {
+        let h = Self {
             user_agent: l.user_agent.clone(),
             referer: l.referer.clone(),
             retry_origin: l.retry_origin.clone().or_else(|| l.origin.clone()),
             cookie: l.cookie.clone(),
             host_cookies: l.host_cookies.clone(),
+        };
+        match &l.direct {
+            Some(d) => h.for_direct(d),
+            None => h,
         }
+    }
+
+    /// The headers for a share link's file address: its host's own cookie (OneDrive's session) goes as the link's
+    /// cookie, and only to that host.
+    fn for_direct(&self, d: &Resolved) -> Self {
+        // The link's own cookie belongs to the share link's host; the file address gets only what its host set.
+        let mut h = self.clone();
+        h.cookie = d.cookie.clone();
+        h
     }
 
     /// The cookie for each host a request for `link_url` may be redirected to: the old host's cookie never goes
@@ -1562,7 +1595,41 @@ fn probe_error(f: ProbeFail) -> EngineError {
         ProbeFail::LanAddress => EngineError::new(ErrorCode::LanAddress, LAN_ADDRESS_COPY),
         ProbeFail::Enospc => EngineError::new(ErrorCode::DiskFull, "Not enough free storage space"),
         ProbeFail::Stream(e) => EngineError::new(e.code(), e.message()),
+        ProbeFail::Share(p, msg) => EngineError::new(p.error_code(), msg),
     }
+}
+
+/// Reads a share link to its file's own address (`share_link::resolve`), with the link's user agent. The probe, Change
+/// link and the transfer all come here, so each request for bytes starts from a fresh read.
+async fn read_share(client: &Client, link: &share_link::ShareLink, typed: &str, user_agent: Option<&str>) -> Result<Resolved, ProbeFail> {
+    share_link::resolve(client, link, user_agent).await.map_err(|f| match f {
+        share_link::ResolveFail::Problem(p, msg) => ProbeFail::Share(p, msg),
+        share_link::ResolveFail::Status(s) => ProbeFail::Status(s, None),
+        share_link::ResolveFail::Send(e) => match refusal(&e, &host_of(typed)) {
+            Some(Refusal::LanAddress) => ProbeFail::LanAddress,
+            Some(Refusal::Redirect) => ProbeFail::LocalRedirect,
+            None => ProbeFail::Net,
+        },
+    })
+}
+
+/// `probe_request` for any link. A share link is read to its file's address first and that address is probed, with
+/// the cookie its host set; the reply then names the share link as its `final_url`, so the record, its resume file
+/// and the add sheet keep the share link and never the signed address. The found address comes back for the caller to
+/// hold in memory.
+async fn probe_any(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+) -> Result<(ProbeReply, Option<Resolved>), ProbeFail> {
+    let Some(link) = share_link::recognise(url) else {
+        return probe_request(client, url, auth, hdrs).await.map(|r| (r, None));
+    };
+    let found = read_share(client, &link, url, hdrs.user_agent.as_deref()).await?;
+    let mut reply = probe_request(client, &found.url, None, &hdrs.for_direct(&found)).await?;
+    reply.final_url = url.to_string();
+    Ok((reply, Some(found)))
 }
 
 #[cfg(test)]

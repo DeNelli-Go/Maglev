@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// The machine event for a share link read that failed while downloading (the network and busy cases retry).
+fn share_read_event(d: &Downloads, id: &str, f: ProbeFail) -> Event {
+    match f {
+        ProbeFail::Share(p, _) => Event::ShareRefused(p.dl_error()),
+        ProbeFail::LocalRedirect => Event::LocalRedirect,
+        ProbeFail::LanAddress => Event::LanAddress,
+        ProbeFail::Status(s, _) => {
+            d.update(id, |r, _| r.status = Some(s));
+            Event::HttpFatal
+        }
+        _ => Event::ShareRefused(DlError::ShareChanged),
+    }
+}
+
 impl Downloads {
     // ---- tasks --------------------------------------------------------------------------------------------------------
 
@@ -60,6 +74,9 @@ impl Downloads {
             Err(ProbeFail::Stream(e)) => {
                 self.dispatch(&id, Event::StreamRefused(stream_run::stream_dl_error(e)));
             }
+            Err(ProbeFail::Share(p, _)) => {
+                self.dispatch(&id, Event::ShareRefused(p.dl_error()));
+            }
             Err(ProbeFail::Net) => {
                 if self.is_offline() {
                     // No network: wait for it instead of failing.
@@ -84,7 +101,9 @@ impl Downloads {
             return Err(ProbeFail::Net);
         }
         let client = self.client_for_id(id).map_err(|_| ProbeFail::Net)?;
-        let reply = probe_request(&client, &url, auth.as_ref(), &hdrs).await?;
+        // A share link is read again on every probe: an address found earlier may have run out.
+        let (reply, found) = probe_any(&client, &url, auth.as_ref(), &hdrs).await?;
+        self.update(id, |_, l| l.direct = found);
         self.finalize_pending_sort(id, &reply.name, reply.content_type.as_deref())?;
         // The name this download wants, and what the folder already holds under it.
         let wanted = self
@@ -174,6 +193,10 @@ impl Downloads {
                     return;
                 }
                 Err(ProbeFail::Stream(_)) => return,
+                Err(ProbeFail::Share(p, _)) => {
+                    self.dispatch(&id, Event::ShareRefused(p.dl_error()));
+                    return;
+                }
                 Err(ProbeFail::Net) => {
                     if !self.transient(&id, None).await {
                         return;
@@ -195,9 +218,15 @@ impl Downloads {
                 return;
             }
         };
+        // A share link needs its file address before any request for bytes. A failed read here is left to the loop
+        // below, which retries it or ends on its error; until then no part may ask the share link's page for bytes.
+        // A file address that is refused later is read again once per transfer; a second refusal is judged as on any
+        // link.
+        let share = share_link::is_share_link(&self.update(&id, |r, _| r.url.clone()).unwrap_or_default());
+        let direct_ok = !share || self.ensure_direct(&id, &client).await.is_ok();
         // Several connections when the file allows it (and the download has not fallen back). A fallback comes back
         // here with the sidecar already cut down to the contiguous prefix, so the single connection resumes from it.
-        if let Parts::Split { segs, fresh } = tokio::task::block_in_place(|| self.choose_parts(&id)) {
+        if let Parts::Split { segs, fresh } = if direct_ok { tokio::task::block_in_place(|| self.choose_parts(&id)) } else { Parts::Single } {
             let host = self.update(&id, |r, _| host_of(&r.url)).unwrap_or_default();
             match self.run_parts(&id, &client, segs, fresh, &host).await {
                 PartsEnd::Done | PartsEnd::Stop => return,
@@ -217,11 +246,33 @@ impl Downloads {
             .unwrap_or_default();
         // One stall window for the whole transfer, across reconnects.
         let mut clock = StallClock::new(Instant::now());
+        let mut read_again = false;
         // The next chunk of a chunked transfer follows its own previous one in the same breath: no new look at the file.
         let mut skip_recheck = false;
         loop {
             if self.state_of(&id) != Some(State::Downloading) {
                 return;
+            }
+            if share {
+                match self.ensure_direct(&id, &client).await {
+                    Ok(()) => {}
+                    Err(ProbeFail::Net) => {
+                        if !self.transient(&id, None).await {
+                            return;
+                        }
+                        continue;
+                    }
+                    Err(ProbeFail::Status(s, retry_after)) if s == 429 || s >= 500 => {
+                        if !self.transient(&id, retry_after).await {
+                            return;
+                        }
+                        continue;
+                    }
+                    Err(f) => {
+                        self.dispatch(&id, share_read_event(&self, &id, f));
+                        return;
+                    }
+                }
             }
             // A record with no validator is continued on trust of equal bytes, so every resume asks the link first.
             let bare = self.update(&id, |r, _| r.resumable && r.validator.is_none() && r.size.is_some()).unwrap_or(false);
@@ -346,6 +397,12 @@ impl Downloads {
                         }
                     }
                 }
+                Reply::Event(ev) if share && !read_again && matches!(ev, Event::Auth | Event::HttpFatal | Event::NotAFile) => {
+                    // The file address ran out (or answers a page now): read the share link again before judging.
+                    read_again = true;
+                    self.update(&id, |_, l| l.direct = None);
+                    continue;
+                }
                 Reply::Event(ev) => {
                     let (state, effects) = self.dispatch(&id, ev);
                     if ev == Event::NotAFile {
@@ -382,6 +439,8 @@ impl Downloads {
                     let n = self.update(&id, |r, l| {
                         r.status = Some(status);
                         l.denied += 1;
+                        // A share link's signed address is the usual reason: the next try reads the share link again.
+                        l.direct = None;
                         l.denied
                     });
                     if status == 401 || n.unwrap_or(3) >= 3 {
@@ -394,6 +453,21 @@ impl Downloads {
                 }
             }
         }
+    }
+
+    /// A share link's file address for the transfer: the one the probe found, or a fresh read when there is none (a
+    /// download restored after Android closed Maglev, or one whose address was refused).
+    pub(super) async fn ensure_direct(&self, id: &str, client: &Client) -> Result<(), ProbeFail> {
+        let Some((url, has, ua)) = self.update(id, |r, l| (r.url.clone(), l.direct.is_some(), l.user_agent.clone())) else {
+            return Err(ProbeFail::Net);
+        };
+        let Some(link) = share_link::recognise(&url) else { return Ok(()) };
+        if has {
+            return Ok(());
+        }
+        let found = read_share(client, &link, &url, ua.as_deref()).await?;
+        self.update(id, |_, l| l.direct = Some(found));
+        Ok(())
     }
 
     /// One failed attempt: ask the machine, wait the backoff, and say whether to go on.
@@ -498,7 +572,8 @@ impl Downloads {
     ) -> Option<(reqwest::RequestBuilder, CookiePicker, bool, Option<u64>, Option<String>, bool)> {
         self.update(id, |rec, live| {
             let hdrs = LinkHeaders::from_live(live);
-            let mut b = hdrs.apply(client.get(rec.url.as_str()).header(ACCEPT_ENCODING, "identity"), rec.url.as_str());
+            let url = target_url(rec, live);
+            let mut b = hdrs.apply(client.get(url.as_str()).header(ACCEPT_ENCODING, "identity"), url.as_str());
             if let Some((u, p)) = &live.auth {
                 b = b.basic_auth(u, Some(p));
             }
@@ -528,7 +603,7 @@ impl Downloads {
                 }
                 _ => {}
             }
-            (b, hdrs.picker(rec.url.as_str()), ranged, rec.size, rec.validator.clone(), chunked)
+            (b, hdrs.picker(url.as_str()), ranged, rec.size, rec.validator.clone(), chunked)
         })
     }
 
