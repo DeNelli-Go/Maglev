@@ -267,7 +267,6 @@ export type EngineErrorCode =
   /** Opening a finished download: no app can open it. */
   | 'LAN_ADDRESS'
   | 'NO_APP'
-  | 'INSTALL_NOT_ALLOWED'
   /** The server stopped sending data and the retries ran out. */
   | 'STALLED'
   /** The folder or drive a download writes to is gone. */
@@ -1599,7 +1598,7 @@ export interface MaglevEngineApi {
   removeDownload(id: string, deleteFiles: boolean): Promise<EngineResult>;
   /** Allows the download's host and pins its addresses. Does not retry: call `retryDownload` next. NOT_FOUND, INVALID_STATE (not LAN_ADDRESS), NETWORK (host does not resolve). */
   allowLanHost(id: string): Promise<EngineResult>;
-  /** Opens a finished download in another app. NO_APP when none can open it; INSTALL_NOT_ALLOWED for an APK while Maglev may not install apps. */
+  /** Opens a finished download in another app. NO_APP when none can open it; PERMISSION when Maglev can't read the folder it is in. An APK goes to the system installer, which asks about "Install unknown apps" itself. */
   openDownload(id: string): Promise<EngineResult>;
   /** Opens the share sheet for a finished download. NOT_FOUND, INVALID_STATE (not finished). */
   shareDownload(id: string): Promise<EngineResult>;

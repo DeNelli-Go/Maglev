@@ -14,7 +14,7 @@ import { fileName } from './torrentLabels';
 interface DoneActionsProps {
   id: string;
   files: readonly DetailFile[];
-  onNotice: (n: { tone: 'info' | 'danger'; text: string }) => void;
+  onNotice: (n: { tone: 'info' | 'danger'; text: string; actionLabel?: string; onAction?: () => void }) => void;
 }
 
 type Result = { ok: boolean; debugMessage?: string };
@@ -40,7 +40,7 @@ export function DoneActions({ id, files, onNotice }: DoneActionsProps) {
   };
   const open = (index: number) =>
     openWithHelp(() => maglevEngine.openFile(id, index), {
-      showNotice: (n) => onNotice({ tone: 'danger', text: n.message }),
+      showNotice: (n) => onNotice({ tone: 'danger', text: n.message, actionLabel: n.actionLabel, onAction: n.onAction }),
       showFolder: () => maglevEngine.openFolder(id),
     });
   const share = (index: number) => report(maglevEngine.shareFile(id, index), 'Sharing failed.');

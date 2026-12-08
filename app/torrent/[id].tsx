@@ -119,6 +119,8 @@ const TABS = [
 interface Notice {
   tone: 'info' | 'danger';
   text: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 export default function TorrentDetailScreen() {
@@ -173,7 +175,8 @@ export default function TorrentDetailScreen() {
   const showNotice = useCallback((n: Notice) => {
     setNotice(n);
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    noticeTimer.current = setTimeout(() => setNotice(null), 3500);
+    // A notice with a button stays long enough to read it and reach the button.
+    noticeTimer.current = setTimeout(() => setNotice(null), n.actionLabel ? 8000 : 3500);
   }, []);
   useEffect(() => () => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
@@ -1352,7 +1355,13 @@ export default function TorrentDetailScreen() {
           (a refusal, "Freed 2 GB") would otherwise land in the header, far above the files. */}
       {notice ? (
         <View style={[styles.noticeDock, { paddingBottom: selection ? spacing.sm : Math.max(insets.bottom, spacing.md) }]}>
-          <Banner tone={notice.tone} title={notice.text} onDismiss={() => setNotice(null)} />
+          <Banner
+            tone={notice.tone}
+            title={notice.text}
+            actionLabel={notice.actionLabel}
+            onAction={notice.onAction ? () => { setNotice(null); notice.onAction?.(); } : undefined}
+            onDismiss={() => setNotice(null)}
+          />
         </View>
       ) : null}
 

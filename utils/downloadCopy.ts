@@ -35,7 +35,7 @@ export type DownloadActionKind =
 export interface DownloadAction {
   kind: DownloadActionKind;
   /** Icon name from the generated Pixelarticons set. */
-  icon: 'pause' | 'play' | 'retry' | 'link' | 'trash' | 'folder' | 'settings' | 'external';
+  icon: 'pause' | 'play' | 'retry' | 'link' | 'trash' | 'folder' | 'settings' | 'external' | 'file-app';
   label: string;
   /** The settings screen a settings action opens, when it is not the default for its kind. */
   route?: string;
@@ -58,10 +58,8 @@ const CONNECTING_SERVER_TEXT = 'Connecting to the server';
 const STALLED_ERROR_TEXT = 'The server stopped sending data.';
 const AUTH_REQUIRED_TEXT = 'This link needs you to sign in again. Paste the link again.';
 const NO_APP_TEXT = 'No app on this phone can open this file.';
-/** Shown while the "Install unknown apps" screen opens; the install continues when the user comes back. */
-export const INSTALL_NOT_ALLOWED_TEXT = 'Allow Maglev to install apps, then come back. The install starts by itself.';
-/** After coming back with the switch still off. */
-export const INSTALL_STILL_OFF_TEXT = "Maglev still isn't allowed to install apps.";
+/** Open on a file in a folder Maglev can't read any more (the grant was withdrawn or the folder moved). */
+export const FOLDER_UNREADABLE_TEXT = "Maglev can't open that folder any more.";
 export const NO_APP_HELP_TEXT = 'No app on this phone can open this file. You can find it in the folder or share it.';
 /** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */
 export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
@@ -450,7 +448,7 @@ const A = {
   removeFromList: { kind: 'remove', icon: 'trash', label: 'Remove from list' },
   allowDevice: { kind: 'allowDevice', icon: 'link', label: 'Allow this device' },
   open: { kind: 'open', icon: 'external', label: 'Open' },
-  install: { kind: 'open', icon: 'external', label: 'Install' },
+  install: { kind: 'open', icon: 'file-app', label: 'Install' },
   newLink: { kind: 'newLink', icon: 'link', label: 'Paste new link' },
   freshLink: { kind: 'freshLink', icon: 'retry', label: 'Update' },
   debridFresh: { kind: 'freshLink', icon: 'retry', label: 'Get a fresh link' },
@@ -546,7 +544,7 @@ export function allowDeviceFailureText(code: string | undefined, message?: strin
 export function openFailureText(code: string | undefined, message?: string): string {
   const c = (code ?? '').toUpperCase();
   if (c === 'NO_APP') return NO_APP_TEXT;
-  if (c === 'INSTALL_NOT_ALLOWED') return INSTALL_NOT_ALLOWED_TEXT;
+  if (c === 'PERMISSION') return FOLDER_UNREADABLE_TEXT;
   if (c === 'NOT_FOUND') return "That file isn't there any more.";
   return message || "Couldn't open that file.";
 }

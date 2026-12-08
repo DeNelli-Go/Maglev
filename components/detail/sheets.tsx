@@ -130,10 +130,13 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [error, setError] = useState<string | null>(null);
+  // The button under the error, when Open can say what to do next (Show in folder, Pick folder again).
+  const [errorAction, setErrorAction] = useState<{ label: string; run: () => void } | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     setError(null);
+    setErrorAction(null);
     setBusy(false);
   }, [file]);
 
@@ -193,13 +196,16 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
 
   return (
     <Sheet visible={!!file} onClose={onClose} title={file ? fileName(file.path) : 'File'}>
-      {error ? <Banner tone="danger" title={banners.detail.actionFailed.title} body={error} /> : null}
+      {error ? <Banner tone="danger" title={banners.detail.actionFailed.title} body={error} actionLabel={errorAction?.label} onAction={errorAction?.run} /> : null}
       {file && done ? (
         <>
           <ListRow
             title={openLabel(file.path)}
             icon={isApk(file.path) ? 'file-app' : 'file'}
-            onPress={() => void openWithHelp(() => maglevEngine.openFile(id, file.index), { showNotice: (n) => setError(n.message), showFolder: () => maglevEngine.openFolder(id) }).then((ok) => ok && onClose())}
+            onPress={() => void openWithHelp(() => maglevEngine.openFile(id, file.index), { showNotice: (n) => {
+                  setError(n.message);
+                  setErrorAction(n.actionLabel && n.onAction ? { label: n.actionLabel, run: n.onAction } : null);
+                }, showFolder: () => maglevEngine.openFolder(id) }).then((ok) => ok && onClose())}
           />
           <ListRow title="Share" icon="share" onPress={() => run(maglevEngine.shareFile(id, file.index), 'Sharing failed.')} />
         </>
