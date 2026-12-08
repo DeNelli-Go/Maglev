@@ -144,7 +144,9 @@ export default function UpdatesSettings() {
     : listPrefs.appliedSerial > 0 && sourcesStamp
       ? listsCopy.sources.updated(relativeTime(sourcesStamp))
       : listsCopy.sources.builtIn;
-  const lines = (...parts: (string | null)[]) => parts.filter(Boolean).join('\n');
+  // A bare "Updated" result under a line that already starts with "Updated 3 h ago" says the same thing twice.
+  const lines = (...parts: (string | null)[]) =>
+    parts.filter((part, i) => part && !(i > 0 && part === listsCopy.values.updated && parts[0]?.startsWith(listsCopy.values.updated))).join('\n');
 
   const checking = update.kind === 'checking' || managedCheck.status === 'checking';
 
