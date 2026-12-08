@@ -676,6 +676,17 @@ class MaglevEngineModule : Module() {
             promise.resolve(mapOf("ok" to true))
         }
 
+        // Once, for someone who had blocked the old Problems channel: Transfers says where those notices went.
+        AsyncFunction("takeNeedsYouNote") { promise: Promise ->
+            val c = context
+            promise.resolve(
+                c != null && runCatching {
+                    Notifications.ensureChannels(c)
+                    com.maglev.engine.service.NoticeGate.takeMovedNote(c)
+                }.getOrDefault(false),
+            )
+        }
+
         // For the app's reduce-motion flag: React Native reads only the transition scale, and some ways of turning
         // animations off set only this one.
         AsyncFunction("animationsOff") { promise: Promise ->
@@ -689,8 +700,10 @@ class MaglevEngineModule : Module() {
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
             val err = if (c == null) "Module is not attached" else if (channel == "problems") {
-                // "problems" names what the screen asks about; those notices now live on Needs you.
-                Notifications.openChannelSettings(c, Notifications.CH_NEEDS_YOU)
+                // "problems" names what the screen asks about; those notices now live on Needs you. With Maglev's
+                // notifications off as a whole, a channel page can't turn them on, so the app's own page opens.
+                if (!androidx.core.app.NotificationManagerCompat.from(c).areNotificationsEnabled()) Notifications.openAppSettings(c)
+                else Notifications.openChannelSettings(c, Notifications.CH_NEEDS_YOU)
             } else {
                 Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
             }

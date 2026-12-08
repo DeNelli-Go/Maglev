@@ -133,19 +133,19 @@ object StorageHealthDriver {
     }
 
     /**
-     * Needs you notices, posted when the count changes and cancelled at 0. While Transfers is on screen a new count is
-     * not posted (the message bar and the held rows say it); it is left unsynced, so leaving the screen posts it.
+     * Needs you notices, posted when the count changes and cancelled at 0. Posted even while Transfers is on screen:
+     * storage full and a removed SD card stop every download, so they must reach the person even when the held rows
+     * are filtered out or scrolled away.
      */
     private fun syncNotifications(c: Context, torrents: List<HealthTorrent>) {
         val full = StorageHealth.countPaused(torrents, StorageHealth.FULL)
         val gone = StorageHealth.countPaused(torrents, StorageHealth.UNAVAILABLE)
-        val quiet = NoticeGate.screenShows(c)
-        if (full != shownFull && !(quiet && full > 0)) {
+        if (full != shownFull) {
             shownFull = full
             if (full > 0) Notifications.notifyStorage(c, Notifications.ID_STORAGE_FULL, StorageHealth.fullTitle(full))
             else Notifications.cancel(c, Notifications.ID_STORAGE_FULL)
         }
-        if (gone != shownGone && !(quiet && gone > 0)) {
+        if (gone != shownGone) {
             shownGone = gone
             if (gone > 0) Notifications.notifyStorage(c, Notifications.ID_SD_REMOVED, StorageHealth.removedTitle(gone))
             else Notifications.cancel(c, Notifications.ID_SD_REMOVED)

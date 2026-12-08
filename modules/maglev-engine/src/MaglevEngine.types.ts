@@ -1555,10 +1555,16 @@ export interface MaglevEngineApi {
   /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
   videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
   /**
-   * Whether Transfers is what the person sees (Maglev in front, Transfers focused). While it is, Kotlin posts no
-   * notification for what the screen already shows, and opening Transfers clears the reminders that only said "open Maglev".
+   * Whether Transfers is what the person sees (Maglev in front, Transfers focused, the All filter, no name filter, the
+   * list at its top). While it is, Kotlin skips the adding progress, "Added …" and "N saved" notices (never a Needs you
+   * one), and opening Transfers clears the reminders that only said "open Maglev".
    */
   setTransfersOnScreen(onScreen: boolean): Promise<void>;
+  /**
+   * True once per install, for someone who had blocked the old Problems channel before the update: Transfers tells
+   * them those notices now come under Needs you. Reading it clears it. False without the native module.
+   */
+  takeNeedsYouNote(): Promise<boolean>;
   /**
    * True when Android's animator duration scale is 0 (Developer options, or Remove animations on phones that set only
    * that scale). The app's reduce-motion flag reads it with React Native's own; false without the native module.

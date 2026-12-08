@@ -18,12 +18,12 @@ import org.json.JSONObject
 /**
  * Notifications for video work that runs with no screen open: the playlist queue's progress and result, and (with the
  * Quick card) a background job that couldn't add its video. A failure is never silent: Transfers keeps a row for it
- * until it's removed, so notifications being off still can't hide it, and while Transfers is not on screen it also
- * posts here with the reason and one action.
+ * until it's removed, so notifications being off still can't hide it, and it always posts here with the reason and
+ * one action.
  *
  * Progress goes on the quiet Downloading channel, a result that needs you on Needs you, and a plain "Added …" on
- * Finished, silently, for 10 seconds. While Transfers is on screen nothing is posted: its rows and toast say it
- * (handbook/designs/message-bar.md).
+ * Finished, silently, for 10 seconds. While Transfers is on screen the progress and "Added …" are not posted: the
+ * message bar and the toast say them (handbook/designs/message-bar.md).
  */
 object VideoNotices {
     private const val CH_TRANSFERS = Notifications.CH_TRANSFERS
@@ -47,7 +47,7 @@ object VideoNotices {
 
     /**
      * True when a job's failure would reach the user: Maglev's notifications are on (POST_NOTIFICATIONS granted on
-     * Android 13 and later, and not turned off) and the Problems channel isn't blocked. A share with Download right away
+     * Android 13 and later, and not turned off) and the Needs you channel isn't blocked. A share with Download right away
      * on checks this first; without it, a failure after the bar would only be a line in Transfers, so the card opens.
      */
     fun canPost(c: Context): Boolean = try {
@@ -55,9 +55,7 @@ object VideoNotices {
             false
         } else {
             ensureChannel(c)
-            if (NoticeGate.problemsMuted(c)) {
-                false
-            } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 true
             } else {
                 val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -117,7 +115,7 @@ object VideoNotices {
     /**
      * The queue's result. Everything in: "Added all 8 links." on Finished, silent, gone after 10 s, under the one shared
      * [ID_ADDED]. Something to fix: "Added 22 of 24. 2 couldn't be downloaded." on Needs you with Show details, until
-     * handled. While Transfers is on screen neither is posted (the toast or the row says it), and the progress goes.
+     * handled. While Transfers is on screen the confirmation is not posted (the toast says it), and the progress goes.
      */
     fun queueEnded(c: Context, q: JSONObject) {
         val id = q.optString("id")
@@ -129,7 +127,9 @@ object VideoNotices {
             return
         }
         val allAdded = QueueText.allAdded(state, counts)
-        if (NoticeGate.screenShows(c) || (!allAdded && NoticeGate.problemsMuted(c))) {
+        // Only the confirmation is skipped while Transfers shows it; a result that needs you is always posted, since
+        // its row can be filtered out or scrolled away.
+        if (allAdded && NoticeGate.screenShows(c)) {
             cancel(c, id)
             return
         }
@@ -169,8 +169,6 @@ object VideoNotices {
      * the job's line until it's dismissed.
      */
     fun jobFailed(c: Context, jobId: String, title: String, body: String, actionLabel: String?, route: String?, retry: Boolean) {
-        // Its row in Transfers says the same with the same fix while it's on screen; a muted Problems channel stays muted.
-        if (NoticeGate.screenShows(c) || NoticeGate.problemsMuted(c)) return
         val b = NotificationCompat.Builder(c, CH_NEEDS_YOU)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle(title)

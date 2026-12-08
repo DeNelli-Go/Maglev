@@ -905,8 +905,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         /VideoWork\.save\(c, j\)\s*notify\(c, j, code, extra\)/.test(jobs) && /VideoWork\.save\(c, fresh\)\s*\/\/[^\n]*\n\s*notify\(c, fresh, ended, null\)/.test(jobs));
       check('the duplicate check tells sound from video by the saved kind, not the extension (an original .webm sound is not a video)',
         /download\["sound"\] as\? Boolean \?: \(ext in AUDIO_EXTS\)/.test(jobs) && /if \(o\.audioOnly \|\| o\.extractAudio\) opts\["sound"\] = true/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSiteInfo.kt')));
-      check('Video sites settings counts a blocked Needs you channel as notifications off and opens that channel',
-        /"videoAlerts" to/.test(perms) && /videoAlerts === 'denied'/.test(page) && /permissionGranted \? 'problems' : 'completed'/.test(page));
+      const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
+      const gate = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/service/NoticeGate.kt');
+      check('Video sites settings counts a blocked Needs you channel as notifications off and opens that channel (or the app page while all are off)',
+        /"videoAlerts" to/.test(perms) && /videoAlerts === 'denied'/.test(page) && /openNotificationSettings\('problems'\)/.test(page) &&
+          /areNotificationsEnabled\(\)\) Notifications\.openAppSettings\(c\)\s*else Notifications\.openChannelSettings\(c, Notifications\.CH_NEEDS_YOU\)/.test(mod));
+      check('a block on the old Problems channel is not kept as a switch nobody can reach: it only queues the one-time note',
+        !/problemsMuted|problems_muted/.test(gate) && /KEY_MOVED_NOTE, true/.test(gate));
     }
     check('settings search finds the share setting', /"video-sites-share-action",\s*"When you share a link"/.test(read('utils/settingsIndex.ts')));
   }

@@ -432,8 +432,6 @@ object Notifications {
      * the action and the tap go to Storage settings, where picking the folder again makes Maglev try the copy again.
      */
     fun notifyCopyFailed(context: Context, id: String, name: String) {
-        // The row says "Couldn't move into your folder" with the same fix; while Transfers shows it, that is enough.
-        if (NoticeGate.screenShows(context)) return
         val nid = copyFailedId(id)
         val settings = contentIntent(context, route = "settings/storage")
         val b = NotificationCompat.Builder(context, CH_NEEDS_YOU)
@@ -479,6 +477,19 @@ object Notifications {
         } catch (_: Exception) {
             // The summary is cosmetic. Never let it break completion handling.
         }
+    }
+
+    /** Opens Maglev's own notification page in Android settings, where all its notifications are turned on. Null on success. */
+    fun openAppSettings(context: Context): String? = try {
+        // Literals of Settings.ACTION_APP_NOTIFICATION_SETTINGS and EXTRA_APP_PACKAGE (both API 26; they work from 21).
+        val intent = Intent("android.settings.APP_NOTIFICATION_SETTINGS")
+            .putExtra("android.provider.extra.APP_PACKAGE", context.packageName)
+            .putExtra("app_package", context.packageName)
+            .putExtra("app_uid", context.applicationInfo.uid)
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        null
+    } catch (e: Exception) {
+        e.message ?: "Notification settings are not available"
     }
 
     /** Opens the system settings page for a channel, or the app notification page below API 26. Null on success. */
@@ -650,8 +661,7 @@ object Notifications {
      * out, couldn't fetch). Same channel as the other alerts. Tap opens the job's page.
      */
     fun notifyDebridStopped(context: Context, jobId: String, title: String, text: String): Boolean =
-        // The job's row says the same with its fix while Transfers shows it: counted as told, so it isn't posted later.
-        NoticeGate.screenShows(context) || post(
+        post(
             context, debridId(jobId),
             NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(android.R.drawable.stat_sys_warning)

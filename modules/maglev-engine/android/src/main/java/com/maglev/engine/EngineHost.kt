@@ -2758,8 +2758,6 @@ object EngineHost {
     fun drainFeedAdds() {
         scope.launch {
             val c = ctx ?: return@launch
-            // The matches are being downloaded now, so their "Tap to download" notices go.
-            Notifications.cancelFeedMatches(c)
             if (!initialized) {
                 val res = startEngine("")
                 if (!isOk(res)) {
@@ -2785,6 +2783,9 @@ object EngineHost {
                     }
                 }
                 FeedStore.remove(c, done)
+                // Their "Tap to download" notices go only once nothing is left to add: a match kept for retry, or an
+                // engine that didn't start, still needs that prompt.
+                if (FeedStore.pending(c).isEmpty()) Notifications.cancelFeedMatches(c)
                 FeedStore.addedDone(c, added)
                 pollNow()
             }
