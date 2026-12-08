@@ -5,7 +5,8 @@
  *                                        the filter lists, with licences (texts of the LGPL ones in assets/licenses)
  *   constants/releaseNotes.generated.ts  release-notes/<version>.md for every version
  * Licences come from node_modules/<pkg>/package.json; librqbit's from native/maglev-core/vendor/librqbit/Cargo.toml.
- * The engine module's Gradle dependencies are read from its build.gradle, yt-dlp and CPython are listed by hand. Rust crates:
+ * The engine module's Gradle dependencies are read from its build.gradle, yt-dlp and CPython are listed by hand, and
+ * QuickJS-NG's version comes from scripts/build-quickjs.sh. Rust crates:
  * the ones maglev-core declares plus the TLS stack and the two MPL-2.0 crates adblock's css-validation brings in (versions
  * from Cargo.lock, licences typed in CRATES); the rest of the tree is left out, and we do not guess its licences.
  * Run: node scripts/gen-licenses.js   (node_modules must be installed)
@@ -108,6 +109,11 @@ for (const m of gradle.matchAll(/^\s*implementation "([^":]+):([^":]+):([^"]+)"/
 // 3.12 runtime that runs it (PSF-2.0, https://docs.python.org/3/license.html).
 rows.push({ name: 'yt-dlp', version: 'updated in the app', license: 'Unlicense', url: 'https://github.com/yt-dlp/yt-dlp' });
 rows.push({ name: 'CPython', version: '3.12', license: 'PSF-2.0', url: 'https://www.python.org/' });
+// QuickJS-NG's qjs, the JavaScript engine yt-dlp runs for YouTube, is built in CI and packaged as libqjs.so. Its version
+// is the one scripts/build-quickjs.sh pins; MIT (https://github.com/quickjs-ng/quickjs/blob/master/LICENSE).
+const qjsVersion = (fs.readFileSync(path.join(root, 'scripts/build-quickjs.sh'), 'utf8').match(/^VERSION=(\S+)$/m) || [])[1];
+if (!qjsVersion) throw new Error('scripts/build-quickjs.sh pins no VERSION');
+rows.push({ name: 'QuickJS-NG', version: qjsVersion, license: 'MIT', url: 'https://github.com/quickjs-ng/quickjs' });
 // Rust crates maglev-core declares itself, plus the TLS stack and root certificates reqwest and librqbit build on.
 // Versions come from Cargo.lock; licences are what each crate declares on crates.io, read when this list was written.
 const CRATES = {

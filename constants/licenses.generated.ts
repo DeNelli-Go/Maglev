@@ -56,6 +56,7 @@ export const LICENSES: readonly LicenseRow[] = [
   { name: "org.jetbrains.kotlinx:kotlinx-coroutines-android", version: "1.7.3", license: "Apache-2.0", url: "https://github.com/JetBrains/kotlin" },
   { name: "parking_lot", version: "0.13.0", license: "MIT OR Apache-2.0", url: "https://crates.io/crates/parking_lot" },
   { name: "pixelarticons", version: "2.4.2", license: "MIT", url: "https://github.com/halfmage/pixelarticons" },
+  { name: "QuickJS-NG", version: "0.18.0", license: "MIT", url: "https://github.com/quickjs-ng/quickjs" },
   { name: "react", version: "19.3.1", license: "MIT", url: "https://github.com/react/react/tree/HEAD/packages/react" },
   { name: "react-dom", version: "19.3.1", license: "MIT", url: "https://github.com/react/react/tree/HEAD/packages/react-dom" },
   { name: "react-native", version: "0.88.1", license: "MIT", url: "https://github.com/react/react-native/tree/HEAD/packages/react-native" },

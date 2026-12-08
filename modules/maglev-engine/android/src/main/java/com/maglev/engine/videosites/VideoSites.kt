@@ -291,7 +291,7 @@ object VideoSites {
     /** One line for the debug log: version in use, last check, result and error. */
     fun statusLine(context: Context): String {
         val s = YtDlpInstall.readStatus(context)
-        return "running=${versionLabel(context) ?: "built-in"} checked=${YtDlpInstall.runsCheckedDownload(context)} " +
+        return "running=${versionLabel(context) ?: "built-in"} checked=${YtDlpInstall.runsCheckedDownload(context)} jsEngine=${JsEngine.file(context) != null} " +
             "lastCheckAt=${s.optLong("checkedAt", 0L)} result=${s.optString("result", "none")} error=${s.optString("error", "")}"
     }
 
@@ -775,8 +775,13 @@ object VideoSites {
         if (acct == null) request.addOption("--no-warnings") else request.addOption("--cookies", acct.path)
         request.addOption("--socket-timeout", 20)
         val resp = try {
-            // The read lock keeps a swap of the yt-dlp file away while this runs.
-            YtDlpInstall.reading { YoutubeDL.execute(request, read.processId, null) }
+            // The read lock keeps a swap of the yt-dlp file away while this runs, so the version the JavaScript engine
+            // option is picked for is the copy that runs. YouTube's signature and "n" challenges need the engine; without
+            // it yt-dlp still runs, as before.
+            YtDlpInstall.reading {
+                JsEngine.runtimeOption(context, installedVersion(context))?.let { request.addOption("--js-runtimes", it) }
+                YoutubeDL.execute(request, read.processId, null)
+            }
         } catch (e: YoutubeDL.CanceledException) {
             throw VideoSitesException(CANCELLED, "Stopped.")
         } catch (t: Throwable) {

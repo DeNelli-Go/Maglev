@@ -133,6 +133,7 @@ Only numbers the code enforces. `scripts/test-power-budget.js` checks the servic
 | Link download retries | 10 attempts, 5 for stalls | `RS/http_dl/machine.rs` |
 | Stream counts as active | 60 s after the last byte served | `RS/streaming.rs` |
 | Native library | built for size (`opt-level = "s"`, LTO, stripped); CI rejects a `.so` under 3 MB or without 16 KB page alignment | `native/maglev-core/Cargo.toml`, `.github/workflows/_rust-android.yml` |
+| JavaScript engine for yt-dlp | QuickJS-NG `qjs` as `libqjs.so`, about 1.2 MB per ABI, pinned version and source checksum; passed to yt-dlp only when present | `scripts/build-quickjs.sh`, `KT/videosites/JsEngine.kt` |
 | Release JS bundle | the simulator engine can't be reached from release code, so Metro drops it | `scripts/test-bundle-slim.js` |
 
 ## Repo map
