@@ -100,8 +100,11 @@ async function main() {
   const fsx = require('fs');
   const srcOf = (f) => fsx.readFileSync(require('path').join(__dirname, '..', f), 'utf8');
   check('touches: finish flip is three 90 ms frames', K.FINISH_FLIP_FRAMES === 3 && K.FINISH_FLIP_FRAME_MS === 90);
-  check('touches: every one-shot stays within 600 ms', [K.MORPH_MS, K.REFRESH_QUICK_MS, K.COUNT_UP_MS, K.FILE_CASCADE_MS, K.FINISH_FLIP_FRAMES * K.FINISH_FLIP_FRAME_MS].every((ms) => ms <= 600), String(K.FILE_CASCADE_MS));
+  check('touches: every one-shot stays within 600 ms', [K.MORPH_MS, K.REFRESH_TRAIN_MS, K.REFRESH_SPRINT_MS, K.REFRESH_BACK_MS, K.REFRESH_COLLAPSE_MS, K.COUNT_UP_MS, K.FILE_CASCADE_MS, K.FINISH_FLIP_FRAMES * K.FINISH_FLIP_FRAME_MS].every((ms) => ms <= 600), String(K.FILE_CASCADE_MS));
   check('touches: the copied check lasts 1.2 s', K.COPIED_MS === 1200);
+  check('touches: pull to refresh arms at 90 px and disarms only below 84', K.REFRESH_PULL_PX === 90 && K.REFRESH_DISARM_PX === 84 && K.refreshArmed(90, false) && !K.refreshArmed(89, false) && K.refreshArmed(84, true) && !K.refreshArmed(83.9, true));
+  check('touches: the pull follows the finger, then resists, and never passes its cap', K.refreshPull(-20) === 0 && K.refreshPull(100) === 60 && K.refreshPull(150) === 90 && K.refreshPull(200) < 120 && K.refreshPull(1e4) === K.REFRESH_PULL_MAX_PX);
+  check('touches: refresh train timings (16-step pull, 250 ms sprint in 8, 240 ms roll back in 8, 450 ms crossing in 30, 28 px band)', K.REFRESH_PULL_STEPS === 16 && K.REFRESH_SPRINT_MS === 250 && K.REFRESH_SPRINT_STEPS === 8 && K.REFRESH_BACK_MS === 240 && K.REFRESH_BACK_STEPS === 8 && K.REFRESH_TRAIN_MS === 450 && K.REFRESH_TRAIN_STEPS === 30 && K.REFRESH_STRIP_PX === 28 && K.REFRESH_HUM_MS === 60 && K.REFRESH_WORD_PX === 40);
   check('touches: stepped holds flat levels', K.stepped(0, 4) === 0 && K.stepped(0.26, 4) === 0.25 && K.stepped(0.99, 4) === 0.75 && K.stepped(1, 4) === 1 && K.stepped(NaN, 4) === 0 && K.stepped(2, 4) === 1);
   check('touches: file rows stagger 20 ms apart', K.fileStaggerDelay(0) === 0 && K.fileStaggerDelay(3) === 60);
   check('touches: the stagger stops after the first 20 rows', K.fileStaggerDelay(19) === 380 && K.fileStaggerDelay(20) === null && K.fileStaggerDelay(-1) === null && K.fileStaggerDelay(1.5) === null);
@@ -126,9 +129,11 @@ async function main() {
   check('morph button: Add a link and the download options use it', /<MorphButton/.test(srcOf('app/add-download.tsx')) && /<MorphButton/.test(srcOf('app/download-options.tsx')));
   const train = srcOf('components/transfers/RefreshTrain.tsx');
   check('refresh train: the brand mark, never held by a minimum', /MARK_BODY/.test(train) && /useReduceMotion/.test(train) && !/setTimeout/.test(train));
-  check('refresh train: a refresh that outlasts the crossing keeps a still train until it ends', /setSettled\(true\)/.test(train) && /reduce \|\| settled \?/.test(train));
+  check('refresh train: a refresh that outlasts the crossing keeps a still train until it ends', /setSettled\(true\)/.test(train) && /\{settled \? \(/.test(train) && /if \(settledRef\.current\) scheduleOnUI\(collapse\)/.test(train));
+  check('refresh train: a refresh over during the sprint skips the crossing', /if \(!live\.value\) \{\s*collapse\(\);/.test(train));
+  check('refresh train: the pull is a gesture-handler pan on the UI thread, the list waits for it, one tick through haptics', /usePanGesture\(/.test(train) && /requireToFail=\{pull\?\.pan\}/.test(train) && /haptic\('tap'\)/.test(train) && /importantForAccessibility="no-hide-descendants"/.test(train));
   const home = srcOf('app/(tabs)/index.tsx');
-  check('Transfers: pull to refresh re-reads the list and ends with it', /<RefreshControl[^>]*onRefresh=\{pullRefresh\}/.test(home) && /refreshTransfers\(\)\.finally\(\(\) => setRefreshing\(false\)\)/.test(home));
+  check('Transfers: pull to refresh re-reads the list and ends with it', /<RefreshTrain onRefresh=\{pullRefresh\}>/.test(home) && /renderScrollComponent=\{renderRefreshScroll\}/.test(home) && /useCallback\(\(\) => refreshTransfers\(\), \[refreshTransfers\]\)/.test(home) && !/<RefreshControl/.test(home));
   const row = srcOf('components/add/AddFileRow.tsx');
   const slide = srcOf('components/ui/ArrivalSlide.tsx');
   check('file rows: stagger only while arriving, reads reduce motion', /<ArrivalSlide index=\{arrivalIndex\}>/.test(row) && /fileStaggerDelay\(index\)/.test(slide) && /m\.disabled/.test(slide) && /arrivalIndex=\{fresh \? index : undefined\}/.test(srcOf('app/add-torrent.tsx')));
@@ -136,7 +141,7 @@ async function main() {
   check('every start button becomes the bar', ['app/add-torrent.tsx', 'app/add-links.tsx', 'app/choose-videos.tsx', 'components/browser/StreamSheet.tsx'].every((f) => /<MorphButton/.test(srcOf(f)) && /settleMorph\(\)/.test(srcOf(f))));
   check('every transfer card plays the finish flip', ['components/transfers/DownloadCard.tsx', 'components/transfers/DebridCard.tsx'].every((f) => /<FinishFlip/.test(srcOf(f)) && /useFinishMoment\(/.test(srcOf(f))));
   check('Boost flow reaches torrents on the card and both detail pages', /flow=\{boosting \? "boost" : null\}/.test(srcOf('components/TransferCard.tsx')) && /torrentBoosting\(/.test(srcOf('app/torrent/[id].tsx')) && /flow=\{barFlow\}/.test(srcOf('app/download/[id].tsx')) && /flow=\{job\.phase === 'downloading'/.test(srcOf('app/debrid/[id].tsx')));
-  check('feeds refresh shows the train', /<RefreshTrain refreshing=\{refreshing\}/.test(srcOf('app/(tabs)/feeds.tsx')));
+  check('feeds refresh shows the train', /<RefreshTrain onRefresh=\{onRefresh\}>/.test(srcOf('app/(tabs)/feeds.tsx')) && /renderScrollComponent=\{renderRefreshScroll\}/.test(srcOf('app/(tabs)/feeds.tsx')));
   const stats = srcOf('app/stats.tsx');
   check('Stats: totals count up inside one provider, hero and tiles', /<CountUpProvider>/.test(stats) && /useCountUp\(fmtSize\(cards\.downloaded\)\)/.test(srcOf('components/stats/OverviewSection.tsx')) && /\{off \? '—' : total\}/.test(srcOf('components/stats/OverviewSection.tsx')) && /useCountUp/.test(srcOf('components/stats/StatCard.tsx')));
   check('Stats: the count-up clock starts when the totals load, not when the screen opens', /useStartCountUp\(loaded != null \|\| failed\)/.test(stats) && /if \(!started\) return undefined;/.test(srcOf('components/stats/CountUp.tsx')));

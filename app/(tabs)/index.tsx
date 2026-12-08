@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, Linking, RefreshControl, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, Linking, StyleSheet, View } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,7 +20,7 @@ import { useSubtitleAvailability } from '../../components/subtitles/useSubtitleE
 import { useSubtitleStateVersion } from '../../components/subtitles/useSubtitleStates';
 import { cardIconModel, type SubtitleTarget } from '../../components/subtitles/flow';
 import { recallTarget, stateFor } from '../../components/subtitles/stateStore';
-import { RefreshTrain } from '../../components/transfers/RefreshTrain';
+import { RefreshTrain, renderRefreshScroll } from '../../components/transfers/RefreshTrain';
 import { ClipboardChip } from '../../components/transfers/ClipboardChip';
 import { AddMenuSheet } from '../../components/add/AddMenuSheet';
 import { ClearFinishedSheet } from '../../components/transfers/ClearFinishedSheet';
@@ -122,12 +122,8 @@ export default function TransfersScreen() {
     getFreeSpace,
     refreshTransfers,
   } = useEngineActions();
-  const [refreshing, setRefreshing] = useState(false);
-  // Starts the re-read at once and ends with it: the train never holds the list.
-  const pullRefresh = useCallback(() => {
-    setRefreshing(true);
-    void refreshTransfers().finally(() => setRefreshing(false));
-  }, [refreshTransfers]);
+  // Starts the re-read at once; the train ends with it and never holds the list.
+  const pullRefresh = useCallback(() => refreshTransfers(), [refreshTransfers]);
   const focused = useIsFocused();
   const downloadActions = useDownloadActions();
   const subtitleAvail = useSubtitleAvailability();
@@ -728,8 +724,7 @@ export default function TransfersScreen() {
               />
             </View>
           ) : (
-            <>
-            <RefreshTrain refreshing={refreshing} />
+            <RefreshTrain onRefresh={pullRefresh}>
             <FlashList
               data={items}
               keyExtractor={keyOfItem}
@@ -737,16 +732,14 @@ export default function TransfersScreen() {
               renderItem={renderItem}
               extraData={selectedIds}
               onScrollBeginDrag={closeOpenSwipe}
-              refreshControl={
-                // The platform spinner is invisible: the Maglev train above the list is the indicator.
-                <RefreshControl refreshing={refreshing} onRefresh={pullRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" />
-              }
+              // The pull is the train's own gesture (no platform spinner); this scroll view lets it start at the top.
+              renderScrollComponent={renderRefreshScroll}
               ItemSeparatorComponent={Separator}
               contentContainerStyle={listContentStyle}
               maintainVisibleContentPosition={NO_ANCHOR}
               showsVerticalScrollIndicator={false}
             />
-            </>
+            </RefreshTrain>
           )}
         </ProgressMotionContext.Provider>
       )}
