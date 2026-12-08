@@ -101,6 +101,11 @@ export interface BrowserPrefs {
    * Kotlin reads it in the share activity with no JS running. A missing or unknown value reads as the card.
    */
   shareAction: ShareAction;
+  /**
+   * Put the title, channel, date, description, cover, chapters and chosen subtitles inside a video saved from a video
+   * site. On by default; a missing or non-boolean value reads as on. Kotlin reads it (see setVideoSitePrefs).
+   */
+  embedInVideo: boolean;
   /** Refuse cookies set by other sites than the one in the address bar. Read by the browser view. */
   blockThirdPartyCookies: boolean;
   /** Try the https:// address of an http:// page first. Read by the browser view. */
@@ -181,6 +186,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     audioFormat: 'best',
     mp3Bitrate: 'variable',
     shareAction: 'card',
+    embedInVideo: true,
     blockThirdPartyCookies: true,
     httpsFirst: true,
     globalPrivacyControl: true,
@@ -271,6 +277,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     audioFormat: (AUDIO_FORMATS as readonly unknown[]).includes(o.audioFormat) ? (o.audioFormat as AudioFormatPref) : d.audioFormat,
     mp3Bitrate: (MP3_BITRATES as readonly unknown[]).includes(o.mp3Bitrate) ? (o.mp3Bitrate as Mp3BitratePref) : d.mp3Bitrate,
     shareAction: (SHARE_ACTIONS as readonly unknown[]).includes(o.shareAction) ? (o.shareAction as ShareAction) : d.shareAction,
+    embedInVideo: o.embedInVideo !== false,
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,
     globalPrivacyControl: o.globalPrivacyControl !== false,

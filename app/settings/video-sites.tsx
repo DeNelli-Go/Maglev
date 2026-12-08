@@ -4,7 +4,7 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import { audioCopy, signInCopy, videoSitesCopy } from '../../constants/copy';
 import { useMaglevEngine } from '../../context/EngineContext';
-import { ListRow } from '../../components/ui';
+import { ListRow, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { VideoSiteUpdates } from '../../components/settings/VideoSiteUpdates';
 import { signInRowCaption } from '../../utils/signInSettings';
@@ -46,8 +46,8 @@ const MP3_RATE_OPTIONS = MP3_BITRATES.map((value) => ({ value, label: audioCopy.
 
 /**
  * The defaults for video links. They reach the Quick card, its background job and the playlist queue through the
- * governance push in SettingsContext, and Download options reads them as its starting values. "Add title and cover"
- * is not here: nothing writes tags into the saved file yet, and a switch that does nothing must not ship.
+ * governance push in SettingsContext, and Download options reads them as its starting values. "Put subtitles, cover and
+ * chapters in the video" reaches Kotlin the same way, which reads it when a video is added and when it is joined.
  */
 export default function VideoSitesSettings() {
   const [prefs, setPrefs] = useBrowserPrefs();
@@ -166,6 +166,19 @@ export default function VideoSitesSettings() {
           />
         </Card>
       ) : null}
+      <Card>
+        <ListRow
+          title={videoSitesCopy.embedInVideo.title}
+          subtitle={videoSitesCopy.embedInVideo.caption}
+          accessory={
+            <Toggle
+              value={prefs.embedInVideo}
+              onValueChange={(embedInVideo) => setPrefs({ embedInVideo })}
+              accessibilityLabel={videoSitesCopy.embedInVideo.title}
+            />
+          }
+        />
+      </Card>
       <Card>
         <ListRow
           title={signInCopy.settingsRow}

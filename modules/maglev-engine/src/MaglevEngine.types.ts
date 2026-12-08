@@ -746,6 +746,12 @@ export interface GovernanceConfig {
   mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
   /** What sharing one video link does: `card` (the Quick card) or `download` (start at once with the defaults). Saved by `QuickSharePrefs` as `share_action`. */
   shareAction?: 'card' | 'download';
+  /**
+   * "Put subtitles, cover and chapters in the video" (Settings → Video sites, on by default): a video saved from a video
+   * site carries its title, channel, date, description, cover, chapters and chosen subtitles inside the MP4. Kotlin reads
+   * it when a download with `videoTags` is added and when its video is joined.
+   */
+  embedInVideo?: boolean;
   /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
   /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
@@ -1055,6 +1061,20 @@ export interface StreamProbe {
   audioTracks: StreamAudioTrack[];
 }
 
+/**
+ * What a saved video carries inside its MP4 (`DownloadOptions.videoTags`). Every field is optional; empty ones are left
+ * out. `date` is `YYYY-MM-DD`; the description is cut to 255 bytes in the file; at most 255 chapters, each title at most
+ * 255 bytes; `thumbnail` is an https link Kotlin fetches for the cover.
+ */
+export interface VideoTags {
+  title?: string;
+  artist?: string;
+  date?: string;
+  description?: string;
+  chapters?: { startMs: number; title: string }[];
+  thumbnail?: string;
+}
+
 export interface DownloadOptions {
   name?: string | null;
   folder?: string | null;
@@ -1137,6 +1157,12 @@ export interface DownloadOptions {
   audioTrack?: number;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
+  /**
+   * What a video from a video site carries inside its MP4 once its video and sound are joined (or its stream rewrapped):
+   * Kotlin keeps it and fetches the thumbnail when the download is added; the engine never sees it. Ignored while
+   * "Put subtitles, cover and chapters in the video" is off. The subtitles asked for with `videoSitesSubtitles` go in too.
+   */
+  videoTags?: VideoTags;
   /** Override sort-by-type for this add. Absent follows settings unless folder is set. */
   sort?: boolean;
   /** Custom folder name override for the sorted subfolder when already previewed. */

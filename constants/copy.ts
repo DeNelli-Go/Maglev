@@ -2038,6 +2038,11 @@ export const videoSitesCopy = {
     captionNoNotifications: "Maglev needs notifications to tell you when a download can't start, so the card still opens.",
     turnOnNotifications: 'Turn on notifications',
   },
+  embedInVideo: {
+    title: 'Put subtitles, cover and chapters in the video',
+    caption:
+      'When Maglev joins a video and its sound, the file also gets its title, channel, date, cover, chapters and the subtitles you pick. Subtitles are still saved as their own file too.',
+  },
 } as const;
 
 /** Needs your choice when a bigger file with the same name is already in the torrent's folder. Adding it there would cut that file short. */
