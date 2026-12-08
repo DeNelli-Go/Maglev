@@ -86,6 +86,13 @@ row "Share, text"                  link -a android.intent.action.SEND -t text/pl
 # Text-selection menu: Download with Maglev.
 row "Text selection"               link -a android.intent.action.PROCESS_TEXT -t text/plain --es android.intent.extra.PROCESS_TEXT "https://example.com/file.zip"
 # Nothing usable: the "No link" card with Copy details, never a silent close.
+# Cloud share links: the card reads them to the file behind (a file card), or says it couldn't check one.
+row "Drive app, share link"         link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://drive.google.com/file/d/1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb/view?usp=sharing"
+row "Drive, large file VIEW"        link -a android.intent.action.VIEW -d "https://drive.google.com/uc?id=1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ"
+row "Drive folder, share"           link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl?usp=sharing"
+row "MediaFire, share"              link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://www.mediafire.com/file/k4makp2pk726bmb/Fonts.zip/file"
+row "OneDrive app, 1drv.ms"         link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://1drv.ms/u/s!AkSxI62eEcpbiHLweuem6riY6lVK"
+row "SharePoint, share"             link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://ucsdcloud-my.sharepoint.com/:u:/g/personal/h3dong_ucsd_edu/EZLHzG70AUlLrq3dOPLno3YBORq8ISaJf4UOCbdnKS_CgA?e=fxDPVK"
 row "No action, no data"           nolink
 # A maglev:// route Maglev can't read: the only hand-off allowed to close silently.
 row "Unreadable maglev:// route"   closed -d "maglev://not-a-route"
