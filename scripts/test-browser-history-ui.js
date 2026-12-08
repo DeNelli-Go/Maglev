@@ -83,6 +83,11 @@ check('history comes only from utils/history', [browser, settings, screen, sheet
 check('no hex colours in new or edited UI files', [...newFiles.slice(0, 3), 'app/browser.tsx', 'app/settings/browser.tsx'].every((f) => !/#[0-9a-fA-F]{3,8}\b/.test(read(f))));
 check('no fontFamily monospace', ![screen, sheet, sugg].some((s) => /fontFamily/.test(s)));
 
+console.log('range paging');
+check('the first page is cut at the range start, like paging is', /setRows\(from == null \? r : r\.filter\(\(x\) => x\.lastVisited >= from\)\)/.test(screen));
+check('paging is tied to the query that loaded the rows and paused while a new one runs', /pagedRef\.current = null;/.test(screen) && /pagedRef\.current = \{ seq: mine, from, to \}/.test(screen) && /!paged \|\| paged\.seq !== seq\.current/.test(screen));
+check('a page result is dropped unless it still belongs to the same load, and both bounds are checked', /paged\.seq !== seq\.current \|\| pagedRef\.current !== paged/.test(screen) && /x\.lastVisited >= from\) && \(to == null \|\| x\.lastVisited <= to\)/.test(screen));
+
 if (failed) {
   console.error(`\n${failed} check(s) failed`);
   process.exit(1);

@@ -144,7 +144,9 @@ export default function BrowserHistoryScreen() {
   rowsRef.current = rows;
   const seq = useRef(0);
   // The window the list was loaded with, so paging keeps the same lower edge.
-  const fromRef = useRef<number | undefined>(undefined);
+  // Set only when a first page is installed, and cleared the moment a new query starts, so a page request
+  // can only extend the list that loaded it: never one from another chip or search.
+  const pagedRef = useRef<{ seq: number; from?: number; to?: number } | null>(null);
 
   // Search: the list follows the text after a short pause.
   useEffect(() => {
@@ -166,7 +168,7 @@ export default function BrowserHistoryScreen() {
     prevRange.current = range;
     // A chip is a window on the same store: rows newer than `to` are skipped by the query, rows older than `from` end the paging.
     const { from, to } = rangeBounds(range, Date.now());
-    fromRef.current = from;
+    pagedRef.current = null;
     const keep = fresh ? PAGE : Math.max(PAGE, rowsRef.current.length);
     if (first.current) setStatus('loading');
     (async () => {
@@ -175,7 +177,8 @@ export default function BrowserHistoryScreen() {
         const r = await listHistory({ query: query || undefined, limit: keep, before: to });
         if (mine !== seq.current) return;
         first.current = false;
-        setRows(r);
+        pagedRef.current = { seq: mine, from, to };
+        setRows(from == null ? r : r.filter((x) => x.lastVisited >= from));
         setMore(r.length >= keep && (from == null || r[r.length - 1].lastVisited >= from));
         setStatus('ready');
       } catch {
@@ -188,15 +191,16 @@ export default function BrowserHistoryScreen() {
 
   const loadMore = useCallback(async () => {
     const last = rowsRef.current[rowsRef.current.length - 1];
-    if (!last || !more || loadingMore || status !== 'ready') return;
-    const mine = seq.current;
+    const paged = pagedRef.current;
+    if (!last || !more || loadingMore || status !== 'ready' || !paged || paged.seq !== seq.current) return;
     setLoadingMore(true);
     try {
       const r = await listHistory({ query: query || undefined, limit: PAGE, before: last.lastVisited });
-      if (mine !== seq.current) return;
+      if (paged.seq !== seq.current || pagedRef.current !== paged) return;
       const seen = new Set(rowsRef.current.map((x) => x.url));
-      const from = fromRef.current;
-      setRows((prev) => [...prev, ...r.filter((x) => !seen.has(x.url) && (from == null || x.lastVisited >= from))]);
+      const { from, to } = paged;
+      const inRange = (x: HistoryEntry) => (from == null || x.lastVisited >= from) && (to == null || x.lastVisited <= to);
+      setRows((prev) => [...prev, ...r.filter((x) => !seen.has(x.url) && inRange(x))]);
       setMore(r.length >= PAGE && (from == null || r[r.length - 1].lastVisited >= from));
     } catch {
       setMore(false);
