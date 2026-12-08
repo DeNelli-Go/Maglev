@@ -12,6 +12,8 @@ export const UPI_URL = `upi://pay?pa=${UPI_ID}&pn=${encodeURIComponent('Maglev')
 export const aboutExtrasCopy = {
   tagline: 'Downloads almost any link: videos, files, magnets and torrents.',
   licence: { title: 'Open-source licence', value: 'GPL-3.0', hint: 'Opens the licence page' },
+  website: { title: 'Website', hint: 'Opens the Maglev website in your browser' },
+  privacy: { title: 'Privacy policy', hint: 'Opens the privacy policy in your browser' },
   reddit: { title: 'Reddit community', subtitle: 'r/MaglevDownloader', hint: 'Opens the Maglev community on Reddit' },
   sections: { help: 'Help', community: 'Community', legal: 'Legal' },
   releaseNotes: 'Release notes',

@@ -141,7 +141,13 @@ export default function AboutSettings() {
             accessibilityHint="Opens the Maglev source code on GitHub"
           />
           {extra.homepage ? (
-            <ListRow title="Website" icon="network" accessory={external} onPress={() => void Linking.openURL(extra.homepage!)} />
+            <ListRow
+              title={aboutExtrasCopy.website.title}
+              icon="network"
+              accessory={external}
+              onPress={() => void Linking.openURL(extra.homepage!)}
+              accessibilityHint={aboutExtrasCopy.website.hint}
+            />
           ) : null}
         </Card>
       </Section>
@@ -149,10 +155,11 @@ export default function AboutSettings() {
         <Card>
           {extra.privacyUrl ? (
             <ListRow
-              title="Privacy policy"
+              title={aboutExtrasCopy.privacy.title}
               icon="shield"
               accessory={external}
               onPress={() => void Linking.openURL(extra.privacyUrl!)}
+              accessibilityHint={aboutExtrasCopy.privacy.hint}
             />
           ) : null}
           <ListRow
