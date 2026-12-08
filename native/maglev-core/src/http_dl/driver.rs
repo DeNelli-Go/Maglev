@@ -1377,10 +1377,11 @@ impl Downloads {
                     r.extract_audio,
                     r.stream.is_some(),
                     r.sort_folders.clone(),
+                    r.subfolder.clone(),
                 )
             })
         });
-        let Some((base, req_name, sort_cat, extract_audio, is_stream, frozen)) = snap else {
+        let Some((base, req_name, sort_cat, extract_audio, is_stream, frozen, sub)) = snap else {
             return Ok(());
         };
         let effective_name = req_name.as_deref().unwrap_or(probed_name);
@@ -1392,9 +1393,10 @@ impl Downloads {
             extract_audio,
             is_stream,
         );
-        if let Some(tf) = type_folder {
+        if type_folder.is_some() || sub.is_some() {
+            let tf = type_folder.unwrap_or_default();
             let (dir, sorted_into, sort_fallback) = tokio::task::block_in_place(|| {
-                crate::relocate::resolve_type_subfolder(Path::new(&base), &tf)
+                crate::relocate::resolve_type_subfolder_in(Path::new(&base), &tf, sub.as_deref())
             })
             .map_err(|_| ProbeFail::Enospc)?;
             let mut inner = self.inner.lock();

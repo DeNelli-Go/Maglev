@@ -2955,6 +2955,11 @@ object EngineHost {
         if (!opts.containsKey("sort")) {
             opts["sort"] = if (explicitFolder) false else currentSortEnabled()
         }
+        // A playlist's number ("01 - ") goes in front of the name the caller built, whatever route built it (a video, a
+        // stream, a joined pair or a sound), so every route numbers the same way.
+        (opts.remove("name_prefix") as? String)?.takeIf { it.isNotEmpty() }?.let { prefix ->
+            (opts["name"] as? String)?.let { opts["name"] = prefix + it }
+        }
         // A link download that names no count (the Quick card, playlists, the browser batch, feeds) uses the Parts
         // setting. Only link downloads read `segments` (torrents ignore it), so the default belongs here.
         // A stream or a joined pair is fetched in chunks by the stream code, which takes no count of connections.
