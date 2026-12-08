@@ -294,8 +294,8 @@ async function main() {
     /CardAction\.COPY_DETAILS, QuickShareText\.COPY_DETAILS/.test(act) && /describeHandOff\(/.test(act) && /COPY_DETAILS = "Copy details"/.test(text));
   // Download right away: one video starts at once with a bar; anything needing a choice still gets the card.
   {
-    const gate = /if \(!fromBrowser && !VideoHosts\.isYouTubePlaylist\(link\) && QuickSharePrefs\.shareDownloads\(applicationContext\)\) \{\s*shareDirect\(link\)/;
-    check('a share starts at once only with the setting on, never from a web page or for a playlist', gate.test(act));
+    const gate = /if \(!fromBrowser && !VideoHosts\.isPlaylist\(applicationContext, link\) && QuickSharePrefs\.shareDownloads\(applicationContext\)\) \{\s*shareDirect\(link\)/;
+    check('a share starts at once only with the setting on, never from a web page or for a playlist, album or set', gate.test(act));
     const direct = act.slice(act.indexOf('private fun shareDirect('), act.indexOf('private fun showBar('));
     const askAt = direct.indexOf('quality == "ask"');
     const notifAt = direct.indexOf('VideoNotices.canPost(app)');

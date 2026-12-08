@@ -142,8 +142,8 @@ class QuickShareActivity : Activity() {
         if (cls.kind == ShareKind.WEB_PAGE && VideoHosts.videoPage(applicationContext, cls.source) != null) {
             val link = cls.source ?: ""
             // Download right away: one video starts with the saved defaults and a small bar, no card. A link from a web
-            // page never starts a download without a tap, and a playlist always needs Choose videos.
-            if (!fromBrowser && !VideoHosts.isYouTubePlaylist(link) && QuickSharePrefs.shareDownloads(applicationContext)) {
+            // page never starts a download without a tap, and a playlist, album or set always needs Choose videos.
+            if (!fromBrowser && !VideoHosts.isPlaylist(applicationContext, link) && QuickSharePrefs.shareDownloads(applicationContext)) {
                 shareDirect(link)
                 return
             }

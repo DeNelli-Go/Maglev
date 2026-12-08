@@ -28,11 +28,12 @@ object VideoHosts {
             Log.w(TAG, "couldn't read $ASSET: ${t.javaClass.simpleName}")
             emptyList()
         }
-        cached = list
+        // An empty result means the asset couldn't be read (or held nothing): don't remember it, so the next call tries again.
+        if (list.isNotEmpty()) cached = list
         return list
     }
 
-    /** Parses the JSON file. Entries with a bad pattern are skipped, never guessed. */
+    /** Parses the JSON file. A host whose path pattern is bad is skipped, never guessed; a bad `list` pattern only drops that field. */
     internal fun parse(text: String): List<Host> {
         val arr = JSONObject(text).optJSONArray("hosts") ?: return emptyList()
         val out = ArrayList<Host>()
@@ -43,7 +44,7 @@ object VideoHosts {
             if (host.isEmpty() || path.isEmpty()) continue
             val re = try { Regex(path) } catch (e: Exception) { continue }
             val listText = o.optString("list", "")
-            val list = if (listText.isEmpty()) null else try { Regex(listText) } catch (e: Exception) { continue }
+            val list = if (listText.isEmpty()) null else try { Regex(listText) } catch (e: Exception) { null }
             out += Host(host, o.optString("name", host), re, o.optBoolean("music", false), list)
         }
         return out.sortedByDescending { it.host.length }
@@ -127,7 +128,7 @@ object VideoHosts {
 
     /**
      * A link to a whole YouTube playlist (`/playlist?list=…`, or `/watch?list=…` with no `v=`), not an automatic mix
-     * (`RD…`). Mirrors `isYouTubePlaylistUrl` in `utils/videoPlaylist.ts`.
+     * (`RD…`, except YouTube Music's curated `RDCLAK5uy` playlists). Mirrors `isYouTubePlaylistUrl` in `utils/videoPlaylist.ts`.
      */
     fun isYouTubePlaylist(url: String?): Boolean {
         val u = url?.trim() ?: return false
@@ -137,7 +138,7 @@ object VideoHosts {
         val watchWithoutVideo = Regex("^/watch/?$").matches(path) && Regex("[?&]v=[^&#]").find(u) == null
         if (!Regex("^/playlist/?$").matches(path) && !watchWithoutVideo) return false
         val list = Regex("[?&]list=([^&#]+)").find(u)?.groupValues?.get(1) ?: return false
-        return list.isNotEmpty() && !list.startsWith("RD", ignoreCase = true)
+        return list.isNotEmpty() && (!list.startsWith("RD", ignoreCase = true) || list.startsWith("RDCLAK5uy"))
     }
 
     /** True for instagram.com and its subdomains. */

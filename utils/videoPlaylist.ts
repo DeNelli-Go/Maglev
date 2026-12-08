@@ -58,8 +58,9 @@ function parseYouTubeUrl(rawUrl: string): { host: string; path: string; params: 
 function usableListId(list: string | null): string | null {
   const clean = (list ?? '').trim();
   if (!clean) return null;
-  // Auto-generated mixes and radios (`RD...`) are endless personalised streams, not playlists.
-  if (/^RD/i.test(clean)) return null;
+  // Auto-generated mixes and radios (`RD...`) are endless personalised streams, not playlists. YouTube Music's curated
+  // playlists (`RDCLAK5uy...`) share the prefix but are fixed lists of songs.
+  if (/^RD/i.test(clean) && !/^RDCLAK5uy/.test(clean)) return null;
   return clean;
 }
 

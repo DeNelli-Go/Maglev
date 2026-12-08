@@ -513,6 +513,30 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const PLs = await import('../utils/videoPlaylist.ts');
     const lists = ['https://www.jiosaavn.com/album/96/buIOjYZDrNA_', 'https://www.jiosaavn.com/s/playlist/2279fbe391defa793ad7076929a2f5c9/mood-english/LlJ8ZWT1ibN5084vKHRj2Q__', 'https://www.jiosaavn.com/featured/taaza-tunes/Me5RridRfDk_', 'https://www.jiosaavn.com/artist/krsna-songs/rYLBEve2z3U_'];
     check('jiosaavn: albums, playlists, featured lists and artists are playlists', lists.every((u) => PLs.isPlaylistUrl(u) && V.isVideoLink(u)), lists.filter((u) => !PLs.isPlaylistUrl(u)));
+    // The music links: each row is [link, isVideoLink, isMusicLink, isSongListUrl, isPlaylistUrl]. VideoSitesTest.kt runs the same table.
+    {
+      const table = [
+        ['https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy', true, true, false, false],
+        ['https://soundcloud.com/ethmusic/sets/summer-mix', true, true, true, true],
+        ['https://soundcloud.com/ethmusic/sets/summer-mix/s-AbC123', true, true, true, true],
+        ['https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy/s-AbC123', true, true, false, false],
+        ['https://on.soundcloud.com/AbCd123', true, true, false, false],
+        ['https://soundcloud.com/ethmusic/likes', false, true, false, false],
+        ['https://soundcloud.com/ethmusic/likes/s-AbC123', false, true, false, false],
+        ['https://soundcloud.com/ethmusic/tracks', false, true, false, false],
+        ['https://soundcloud.com/ethmusic/info', false, true, false, false],
+        ['https://soundcloud.com/ethmusic', false, true, false, false],
+        ['https://music.youtube.com/watch?v=MgNrAu2pzNs&si=x', true, true, false, false],
+        ['https://music.youtube.com/browse/MPREb_gTAcphH99wE', true, true, true, true],
+        ['https://music.youtube.com/playlist?list=OLAK5uy_kAbC123', true, true, false, true],
+        ['https://music.youtube.com/playlist?list=RDCLAK5uy_kAbC123', true, true, false, true],
+        ['https://music.youtube.com/playlist?list=RDabc123', true, true, false, false],
+      ];
+      const wrong = table.filter(([u, video, music, songs, playlist]) =>
+        V.isVideoLink(u) !== video || V.isMusicLink(u) !== music || V.isSongListUrl(u) !== songs || PLs.isPlaylistUrl(u) !== playlist);
+      check('music links: SoundCloud tracks, sets and private links, YouTube Music songs, albums and curated lists read as they should; a profile tab is not a track', wrong.length === 0, wrong.map((r) => r[0]));
+      check('a curated YouTube Music list is a playlist, an automatic mix is not', PLs.extractYouTubePlaylistUrl('https://music.youtube.com/watch?v=x&list=RDCLAK5uy_kAbC123') === 'https://www.youtube.com/playlist?list=RDCLAK5uy_kAbC123' && PLs.extractYouTubePlaylistUrl('https://www.youtube.com/watch?v=x&list=RDabc') === null);
+    }
     check('jiosaavn: a song, another host and a YouTube watch link are not', !PLs.isPlaylistUrl('https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk') && !PLs.isPlaylistUrl('https://evil.test/album/a/b') && !PLs.isPlaylistUrl('https://www.youtube.com/watch?v=abc&list=PL1') && PLs.isPlaylistUrl('https://www.youtube.com/playlist?list=PL1'));
     check('jiosaavn: a list starts on Audio whatever the Video setting', PLs.defaultPlaylistQuality('1080', 'video', lists[0]) === 'audio' && PLs.defaultPlaylistQuality('1080', 'video', 'https://www.youtube.com/playlist?list=PL1') === 'best');
     const song = V.buildVideoSiteInfo({ title: 'Leja Re', id: 'OQsEfQFVUXk', extractor_key: 'JioSaavnSong', duration: 224, formats: [128, 320].map((k) => ({ format_id: String(k), url: `https://aac.saavncdn.com/${k}.mp4`, ext: 'm4a', abr: k, vcodec: 'none', protocol: 'https' })) });
