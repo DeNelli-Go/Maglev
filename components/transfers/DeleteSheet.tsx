@@ -26,16 +26,28 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, note = 
   const noun = count === 1 ? '1 transfer' : `${count} transfers`;
   const size = bytes > 0 ? formatBytes(bytes) : null;
 
+  // Nothing on disk: there are no files to keep or delete, so the question is only about the list.
+  if (!size) {
+    return (
+      <Sheet visible={visible} onClose={onClose} title={`Remove ${noun}?`} subtitle={note ? `Nothing was downloaded, so there are no files to delete. ${note}` : 'Nothing was downloaded, so there are no files to delete.'}>
+        <View style={styles.stack}>
+          <Button label="Remove" variant="danger" icon="trash" fullWidth onPress={() => onConfirm(false)} />
+          <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+        </View>
+      </Sheet>
+    );
+  }
+
   if (confirming) {
     return (
       <Sheet
         visible={visible}
         onClose={onClose}
         title={`Delete ${noun} and files?`}
-        subtitle={size ? `This permanently deletes ${size} from your device.` : 'This permanently deletes the downloaded files.'}
+        subtitle={`This permanently deletes ${size} from your device.`}
       >
         <View style={styles.stack}>
-          <Button label={size ? `Delete ${size}` : 'Delete files'} variant="danger" icon="trash" fullWidth onPress={() => onConfirm(true)} />
+          <Button label={`Delete ${size}`} variant="danger" icon="trash" fullWidth onPress={() => onConfirm(true)} />
           <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
         </View>
       </Sheet>
