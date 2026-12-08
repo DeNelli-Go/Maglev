@@ -16,6 +16,15 @@ fn share_read_event(d: &Downloads, id: &str, f: ProbeFail) -> Event {
     }
 }
 
+/// What the transfer does after asking for a share link's file address.
+enum DirectRead {
+    Ready,
+    /// The read failed for now and the backoff was waited: ask again.
+    Again,
+    /// The download is no longer downloading (its error was sent, or it was stopped).
+    Stop,
+}
+
 impl Downloads {
     // ---- tasks --------------------------------------------------------------------------------------------------------
 
@@ -218,19 +227,36 @@ impl Downloads {
                 return;
             }
         };
-        // A share link needs its file address before any request for bytes. A failed read here is left to the loop
-        // below, which retries it or ends on its error; until then no part may ask the share link's page for bytes.
-        // A file address that is refused later is read again once per transfer; a second refusal is judged as on any
-        // link.
+        // A share link needs its file address before any request for bytes, on one connection or several: a failed
+        // read is retried or ends on its error, and no part ever asks the share link's page for bytes. A file address
+        // that is refused later is read again once per transfer; a second refusal is judged as on any link.
         let share = share_link::is_share_link(&self.update(&id, |r, _| r.url.clone()).unwrap_or_default());
-        let direct_ok = !share || self.ensure_direct(&id, &client).await.is_ok();
-        // Several connections when the file allows it (and the download has not fallen back). A fallback comes back
-        // here with the sidecar already cut down to the contiguous prefix, so the single connection resumes from it.
-        if let Parts::Split { segs, fresh } = if direct_ok { tokio::task::block_in_place(|| self.choose_parts(&id)) } else { Parts::Single } {
+        let mut read_again = false;
+        loop {
+            if share {
+                match self.direct_or_wait(&id, &client).await {
+                    DirectRead::Ready => {}
+                    DirectRead::Again => continue,
+                    DirectRead::Stop => return,
+                }
+            }
+            // Several connections when the file allows it (and the download has not fallen back). A fallback comes
+            // back here with the sidecar already cut down to the contiguous prefix, so the single connection resumes
+            // from it.
+            let Parts::Split { segs, fresh } = tokio::task::block_in_place(|| self.choose_parts(&id)) else { break };
             let host = self.update(&id, |r, _| host_of(&r.url)).unwrap_or_default();
-            match self.run_parts(&id, &client, segs, fresh, &host).await {
+            match self.run_parts(&id, &client, segs, fresh, &host, share && !read_again).await {
                 PartsEnd::Done | PartsEnd::Stop => return,
-                PartsEnd::Fallback => {}
+                PartsEnd::Fallback => break,
+                PartsEnd::Expired => {
+                    // The parts were refused at the file address: read the share link again and split on from the
+                    // saved layout.
+                    read_again = true;
+                    self.update(&id, |_, l| l.direct = None);
+                    if self.state_of(&id) != Some(State::Downloading) {
+                        return;
+                    }
+                }
             }
         }
         let (file, mut held) = match tokio::task::block_in_place(|| self.prepare_part(&id)) {
@@ -246,7 +272,6 @@ impl Downloads {
             .unwrap_or_default();
         // One stall window for the whole transfer, across reconnects.
         let mut clock = StallClock::new(Instant::now());
-        let mut read_again = false;
         // The next chunk of a chunked transfer follows its own previous one in the same breath: no new look at the file.
         let mut skip_recheck = false;
         loop {
@@ -254,24 +279,10 @@ impl Downloads {
                 return;
             }
             if share {
-                match self.ensure_direct(&id, &client).await {
-                    Ok(()) => {}
-                    Err(ProbeFail::Net) => {
-                        if !self.transient(&id, None).await {
-                            return;
-                        }
-                        continue;
-                    }
-                    Err(ProbeFail::Status(s, retry_after)) if s == 429 || s >= 500 => {
-                        if !self.transient(&id, retry_after).await {
-                            return;
-                        }
-                        continue;
-                    }
-                    Err(f) => {
-                        self.dispatch(&id, share_read_event(&self, &id, f));
-                        return;
-                    }
+                match self.direct_or_wait(&id, &client).await {
+                    DirectRead::Ready => {}
+                    DirectRead::Again => continue,
+                    DirectRead::Stop => return,
                 }
             }
             // A record with no validator is continued on trust of equal bytes, so every resume asks the link first.
@@ -435,6 +446,15 @@ impl Downloads {
                         return;
                     }
                 }
+                Reply::Denied { status } if share && !read_again => {
+                    // A 401 or 403 from the file address: its signature ran out. Read the share link again first.
+                    read_again = true;
+                    self.update(&id, |r, l| {
+                        r.status = Some(status);
+                        l.direct = None;
+                    });
+                    continue;
+                }
                 Reply::Denied { status } => {
                     let n = self.update(&id, |r, l| {
                         r.status = Some(status);
@@ -452,6 +472,26 @@ impl Downloads {
                     }
                 }
             }
+        }
+    }
+
+    /// `ensure_direct` for the transfer: a network failure or a busy host waits the backoff and asks again, any other
+    /// failure ends the download on its own error.
+    async fn direct_or_wait(self: &Arc<Self>, id: &str, client: &Client) -> DirectRead {
+        let (fail, retry_after) = match self.ensure_direct(id, client).await {
+            Ok(()) => return DirectRead::Ready,
+            Err(ProbeFail::Net) => (None, None),
+            Err(ProbeFail::Status(s, retry_after)) if s == 429 || s >= 500 => (None, retry_after),
+            Err(f) => (Some(f), None),
+        };
+        if let Some(f) = fail {
+            self.dispatch(id, share_read_event(self, id, f));
+            return DirectRead::Stop;
+        }
+        if self.transient(id, retry_after).await {
+            DirectRead::Again
+        } else {
+            DirectRead::Stop
         }
     }
 
@@ -574,7 +614,7 @@ impl Downloads {
             let hdrs = LinkHeaders::from_live(live);
             let url = target_url(rec, live);
             let mut b = hdrs.apply(client.get(url.as_str()).header(ACCEPT_ENCODING, "identity"), url.as_str());
-            if let Some((u, p)) = &live.auth {
+            if let Some((u, p)) = bytes_auth(live) {
                 b = b.basic_auth(u, Some(p));
             }
             let mut ranged = false;

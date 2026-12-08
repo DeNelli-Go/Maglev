@@ -152,6 +152,12 @@ pub(super) enum PartReply {
     Fallback,
 }
 
+/// How a share link's file address answers once it has run out: refused, gone, or a web page instead of bytes.
+fn direct_ran_out(status: u16, h: &Headers) -> bool {
+    let html = h.content_type.as_deref().is_some_and(|c| c.trim().to_ascii_lowercase().starts_with("text/html"));
+    matches!(status, 401 | 403 | 404 | 410) || html
+}
+
 /// Judges the answer to `Range: bytes=start-end` + `If-Range: <validator>` (no `If-Range` when the validator is empty).
 pub(super) fn judge_part(status: u16, h: &Headers, start: u64, end: u64, total: u64, validator: &str) -> PartReply {
     match status {
@@ -201,11 +207,14 @@ pub(super) struct PartsShared {
     mobile_active: AtomicU32,
     /// Bytes written by mobile tasks, not yet counted by the timing pass (shared with the download's `Live`).
     mobile_bytes: Arc<AtomicU64>,
+    /// The parts ask a share link's file address, and a refusal may read the share link again (`SegEnd::Expired`).
+    refresh_direct: bool,
 }
 
 impl PartsShared {
     fn new(file: File, segs: Vec<Segment>, total: u64, validator: String, limit: u64, mobile_bytes: Arc<AtomicU64>) -> Self {
         PartsShared {
+            refresh_direct: false,
             mobile_active: AtomicU32::new(0),
             mobile_bytes,
             segs: Mutex::new(segs),
@@ -312,6 +321,9 @@ enum SegEnd {
     /// A mobile part got an answer that would be a fallback on Wi-Fi: mobile data is off for this download. Nothing of
     /// that answer was written.
     MobileRefused,
+    /// A share link's file address was refused (it ran out): the coordinator stops every part, keeps the layout and
+    /// has the share link read again.
+    Expired,
 }
 
 /// What the coordinator knows about a segment task, by tokio task id.
@@ -364,11 +376,14 @@ pub(super) enum PartsEnd {
     Stop,
     /// Go on over one connection: `split_off` is set and the sidecar stands at the contiguous prefix.
     Fallback,
+    /// A share link's file address was refused. The layout is saved as it is; read the share link again and split on.
+    Expired,
 }
 
 enum Outcome {
     AllDone,
     Fallback,
+    Expired,
     Event(Event),
     Stopped,
     Stalled,
@@ -445,7 +460,8 @@ impl Downloads {
         }
     }
 
-    /// Runs a split download until it is finished, stopped, or has to fall back to one connection.
+    /// Runs a split download until it is finished, stopped, or has to fall back to one connection. With
+    /// `may_refresh`, a refused share link file address ends the run with `Expired` instead of a fallback.
     pub(super) async fn run_parts(
         self: &Arc<Self>,
         id: &str,
@@ -453,8 +469,9 @@ impl Downloads {
         segs: Vec<Segment>,
         fresh: bool,
         typed_host: &str,
+        may_refresh: bool,
     ) -> PartsEnd {
-        let Some((folder, name, total, validator, url, limit)) = self.update(id, |r, _| {
+        let Some((folder, name, total, validator, url, limit, has_direct)) = self.update(id, |r, l| {
             (
                 PathBuf::from(&r.folder),
                 r.name.clone(),
@@ -462,6 +479,7 @@ impl Downloads {
                 r.validator.clone(),
                 sidecar_url(r),
                 r.down_limit_bps,
+                l.direct.is_some(),
             )
         }) else {
             return PartsEnd::Stop;
@@ -524,7 +542,9 @@ impl Downloads {
                 live.mobile_bytes.clone()
             })
             .unwrap_or_default();
-        let shared = Arc::new(PartsShared::new(file, segs, total, validator_key, limit, mobile_bytes));
+        let mut parts = PartsShared::new(file, segs, total, validator_key, limit, mobile_bytes);
+        parts.refresh_direct = may_refresh && has_direct;
+        let shared = Arc::new(parts);
         self.update(id, |r, live| {
             live.parts = Some(shared.clone());
             r.held = held_of(&shared.snapshot());
@@ -650,6 +670,7 @@ impl Downloads {
                                 }
                             }
                             SegEnd::Fallback => break Outcome::Fallback,
+                            SegEnd::Expired => break Outcome::Expired,
                             SegEnd::Fatal(ev) => break Outcome::Event(ev),
                             SegEnd::Exhausted => break Outcome::Event(Event::Transient { attempts: MAX_ATTEMPTS }),
                             SegEnd::Stopped => break Outcome::Stopped,
@@ -811,6 +832,14 @@ impl Downloads {
                     return PartsEnd::Done;
                 }
                 Outcome::Fallback => return self.fall_back(id, &shared, &mut side, &side_path),
+                Outcome::Expired => {
+                    self.flush_parts(id, &shared, &mut side, &side_path);
+                    self.update(id, |rec, live| {
+                        rec.held = held_of(&shared.snapshot());
+                        live.bps = 0;
+                    });
+                    return PartsEnd::Expired;
+                }
                 Outcome::Event(ev) => {
                     self.flush_parts(id, &shared, &mut side, &side_path);
                     self.update(id, |rec, _| rec.held = held_of(&shared.snapshot()));
@@ -902,7 +931,7 @@ impl Downloads {
             let hdrs = super::LinkHeaders::from_live(live);
             let url = super::target_url(rec, live);
             let mut b = hdrs.apply(client.get(url.as_str()).header(ACCEPT_ENCODING, "identity"), url.as_str());
-            if let Some((u, p)) = &live.auth {
+            if let Some((u, p)) = super::bytes_auth(live) {
                 b = b.basic_auth(u, Some(p));
             }
             let b = match HeaderValue::from_str(validator) {
@@ -1004,6 +1033,11 @@ impl Downloads {
             };
             let status = resp.status().as_u16();
             let headers = read_headers(resp.headers());
+            // A share link's file address that is refused, gone or answers a page has usually run out: every part
+            // stops and the share link is read again, instead of leaving the split for good.
+            if shared.refresh_direct && direct_ran_out(status, &headers) {
+                return SegEnd::Expired;
+            }
             match judge_part(status, &headers, pos, end, shared.total, &shared.validator) {
                 PartReply::Body => {}
                 PartReply::Fallback if mobile => return SegEnd::MobileRefused,

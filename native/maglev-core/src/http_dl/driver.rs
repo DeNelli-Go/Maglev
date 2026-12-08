@@ -210,6 +210,12 @@ fn target_url(rec: &DlRecord, live: &Live) -> String {
     live.direct.as_ref().map(|d| d.url.clone()).unwrap_or_else(|| rec.url.clone())
 }
 
+/// The user name and password a request for bytes carries. A share link's file address is on another server (Google's
+/// or MediaFire's file host), which must never see the password typed for the link.
+fn bytes_auth(live: &Live) -> Option<&(String, String)> {
+    live.auth.as_ref().filter(|_| live.direct.is_none())
+}
+
 #[derive(Default)]
 struct Inner {
     records: BTreeMap<String, DlRecord>,
@@ -1050,7 +1056,7 @@ impl Downloads {
 
     async fn compare_slices(&self, id: &str, client: &Client, ranges: &[(u64, u64)], strict: bool) -> Recheck {
         let Some((url, auth, hdrs, part, total)) = self.update(id, |r, l| {
-            (target_url(r, l), l.auth.clone(), LinkHeaders::from_live(l), part_path(Path::new(&r.folder), &r.name), r.size)
+            (target_url(r, l), bytes_auth(l).cloned(), LinkHeaders::from_live(l), part_path(Path::new(&r.folder), &r.name), r.size)
         }) else {
             return Recheck::Same;
         };
