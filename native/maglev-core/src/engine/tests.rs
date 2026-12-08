@@ -1195,7 +1195,7 @@ fn a_provider_that_fails_on_the_second_look_never_marks_the_file_different() {
 #[test]
 fn one_file_is_taken_over_by_one_run_at_a_time() {
     let (engine, base, id, dir) = add_over_foreign("take-over-shared", &[("a.bin", vec![1u8; 16_384])]);
-    let other = crate::takeover::claim(vec![dir.join("a.bin").to_string_lossy().into_owned()]).unwrap();
+    let other = crate::takeover::claim(vec![crate::takeover::claim_key(&dir.join("a.bin"))]).unwrap();
     assert_eq!(engine.take_over(&id, &mut PathIo).unwrap_err().code, ErrorCode::InvalidState);
     assert!(!can_open_for_write(&dir.join("a.bin")), "still the other app's");
     assert!(!crate::takeover::temp_path(&dir.join("a.bin"), &crate::takeover::run_tag(&id)).exists());
@@ -1207,7 +1207,7 @@ fn one_file_is_taken_over_by_one_run_at_a_time() {
 }
 
 // A take-over (of another torrent, or a file link) is working on a file: a new torrent with that file is refused and
-// nothing is made in the folder; once the take-over ends, the same add goes through.
+// none of its files is made; once the take-over ends, the same add goes through.
 #[test]
 fn an_add_waits_while_a_take_over_works_on_its_files() {
     let (engine, base) = debrid_test_engine("take-over-busy-add");
@@ -1217,13 +1217,82 @@ fn an_add_waits_while_a_take_over_works_on_its_files() {
     let tpath = base.join("s.torrent");
     std::fs::write(&tpath, three_file_torrent(&pieces)).unwrap();
     let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false }).to_string();
-    let other = crate::takeover::claim(vec![dir.join("b.bin").to_string_lossy().into_owned()]).unwrap();
+    let other = crate::takeover::claim(vec![crate::takeover::claim_key(&dir.join("b.bin"))]).unwrap();
     let Err(err) = engine.add_torrent(&tpath.to_string_lossy(), &opts) else { panic!("added while a take-over held a file") };
     assert_eq!(err.code, ErrorCode::InvalidState);
-    assert!(!dir.join("a.bin").exists() && !dir.join("b.bin").exists(), "nothing made in the folder");
+    assert!(!dir.join("a.bin").exists() && !dir.join("b.bin").exists(), "none of its files made");
     drop(other);
     let added = engine.add_torrent(&tpath.to_string_lossy(), &opts).unwrap();
     assert!(engine.meta.lock().get(&added.id).is_some());
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A file link's Continue claims its download and its file, the way `take_over_part` does, here through a symlinked
+// spelling of the folder: a torrent with that file is still refused, so the claim is on the file, not on how its path
+// was written.
+#[test]
+fn a_file_link_take_over_keeps_a_torrent_add_off_its_file() {
+    let (engine, base) = debrid_test_engine("take-over-link-add");
+    let pieces: [Vec<u8>; 3] = std::array::from_fn(|n| vec![n as u8 + 9; 16_384]);
+    let dl = base.join("dl");
+    let dir = dl.join("Show");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(&dl, base.join("dl-link")).unwrap();
+    let tpath = base.join("s.torrent");
+    std::fs::write(&tpath, three_file_torrent(&pieces)).unwrap();
+    let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false }).to_string();
+    let link = crate::takeover::claim(vec![
+        "download:dl_test".to_string(),
+        crate::takeover::claim_key(&base.join("dl-link/Show/c.bin/")),
+    ])
+    .unwrap();
+    let Err(err) = engine.add_torrent(&tpath.to_string_lossy(), &opts) else { panic!("added while a file link held a file") };
+    assert_eq!((err.code, err.message.as_str()), (ErrorCode::InvalidState, "Another transfer is using these files."));
+    assert!(!dir.join("c.bin").exists(), "the file link's file untouched");
+    drop(link);
+    assert!(engine.add_torrent(&tpath.to_string_lossy(), &opts).is_ok());
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A magnet's metadata (or a debrid hand-over) arrives while a take-over holds one of its files: the pending add waits
+// with no error on its row and goes through on its own once the take-over lets go.
+#[test]
+fn a_pending_add_waits_for_a_take_over_then_goes_through() {
+    let (engine, base) = debrid_test_engine("take-over-pending-add");
+    let pieces: [Vec<u8>; 3] = std::array::from_fn(|n| vec![n as u8 + 11; 16_384]);
+    let dl = base.join("dl");
+    let dir = dl.join("Show");
+    let bytes = three_file_torrent(&pieces);
+    let tpath = base.join("s.torrent");
+    std::fs::write(&tpath, &bytes).unwrap();
+    let id = librqbit::torrent_from_bytes(&bytes).unwrap().info_hash.as_string();
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    let pending = PendingAdd {
+        source: tpath.to_string_lossy().into_owned(),
+        name: None,
+        only_files: None,
+        output_folder: Some(dl.to_string_lossy().into_owned()),
+        sequential: false,
+        file_priorities: None,
+        error: None,
+        sort: Some(false),
+        category: None,
+        sort_folders: None,
+        folder_exact: false,
+        foreign_left: Vec::new(),
+        total_bytes: 0,
+    };
+    engine.meta.lock().insert(&id, TorrentMeta { pending: Some(pending.clone()), ..Default::default() });
+    let other = crate::takeover::claim(vec![crate::takeover::claim_key(&dir.join("a.bin"))]).unwrap();
+    engine.spawn_pending(id.clone(), pending);
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert!(engine.find(hash).is_none(), "added while a take-over held a file");
+    let m = engine.meta.lock().get(&id).cloned().unwrap();
+    assert!(m.pending.as_ref().is_some_and(|p| p.error.is_none()), "waits with no error");
+    drop(other);
+    assert!(wait_added(&engine, hash).is_some(), "went through once the take-over let go");
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }

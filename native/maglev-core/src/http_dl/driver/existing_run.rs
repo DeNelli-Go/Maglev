@@ -348,7 +348,7 @@ impl Downloads {
         let fin_s = fin.to_string_lossy().into_owned();
         // One Continue at a time for this download and for this file: a second one would delete the copy the first
         // just made, and the first would then delete the original.
-        let Some(_claim) = claim(vec![format!("download:{id}"), fin_s.clone()]) else {
+        let Some(_claim) = claim(vec![format!("download:{id}"), crate::takeover::claim_key(&fin)]) else {
             return Err(EngineError::new(ErrorCode::InvalidState, "This file is already being continued."));
         };
         // Nothing is cleaned up unless the original is there: every file below is then only a copy of it.

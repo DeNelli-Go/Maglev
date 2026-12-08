@@ -60,11 +60,46 @@ static BUSY: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::M
 #[derive(Debug)]
 pub struct Claim(Vec<String>);
 
-/// True when a take-over is working on any of these real paths. An add checks it first: librqbit would open a file in
-/// the middle of its swap, and the swap's rename never replaces a file, so the copy would end up beside it.
-pub fn busy_any(keys: &[String]) -> bool {
-    let busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-    keys.iter().any(|k| busy.contains(k))
+/// The claim key of a file: one name for one file, however the caller spelled its folder. The deepest folder on the
+/// way that exists is resolved (symlinks, `.`, `..`), Android's other names for shared storage (`/sdcard`,
+/// `/data/media/0`) become `/storage/emulated/0`, and trailing slashes go. Without this a take-over given
+/// `/sdcard/Download/a` and an add given `/storage/emulated/0/Download/a` would each claim the same file.
+pub fn claim_key(path: &Path) -> String {
+    // The file itself is never resolved: a symlink at its name is a file of its own to librqbit's rename.
+    let (mut base, mut rest) = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => (parent.to_path_buf(), vec![name.to_os_string()]),
+        _ => (path.to_path_buf(), Vec::new()),
+    };
+    let resolved = loop {
+        if let Ok(real) = base.canonicalize() {
+            break Some(real);
+        }
+        match (base.file_name().map(|n| n.to_os_string()), base.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                base = parent.to_path_buf();
+            }
+            _ => break None,
+        }
+    };
+    let full = match resolved {
+        Some(mut real) => {
+            real.extend(rest.iter().rev());
+            real
+        }
+        None => path.to_path_buf(),
+    };
+    let mut key = full.to_string_lossy().into_owned();
+    for alias in ["/sdcard", "/data/media/0"] {
+        if key == alias || key.starts_with(&format!("{alias}/")) {
+            key = format!("/storage/emulated/0{}", &key[alias.len()..]);
+            break;
+        }
+    }
+    while key.len() > 1 && key.ends_with('/') {
+        key.pop();
+    }
+    key
 }
 
 /// Claims every key, or none when one is already claimed: two runs on one file would each delete what the other
@@ -532,6 +567,24 @@ pub fn recover(session_dir: &Path) -> Recovered {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // One file, one key: a symlinked folder, a folder not made yet, trailing slashes and Android's other names for
+    // shared storage all come out as the same name.
+    #[test]
+    fn claim_keys_name_one_file_one_way() {
+        let d = tmp("claim-key");
+        let real = d.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, d.join("link")).unwrap();
+        let key = claim_key(&real.join("a.bin"));
+        assert_eq!(claim_key(&d.join("link").join("a.bin")), key);
+        assert_eq!(claim_key(&d.join("link").join(".").join("a.bin")), key);
+        assert_eq!(claim_key(&d.join("link/new/a.bin")), claim_key(&real.join("new/a.bin")));
+        assert_eq!(claim_key(Path::new("/sdcard/Download/x/a.bin")), "/storage/emulated/0/Download/x/a.bin");
+        assert_eq!(claim_key(Path::new("/data/media/0/Download/x/")), "/storage/emulated/0/Download/x");
+        assert_eq!(claim_key(Path::new("/sdcardx/a.bin")), "/sdcardx/a.bin");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("maglev-take-{name}-{}", std::process::id()));

@@ -104,6 +104,21 @@ pub(super) async fn fetch_exact_source(url: &str, proxy: Option<&str>) -> Result
     Ok(Bytes::from(body))
 }
 
+/// What an add answers while another transfer holds one of its files.
+const FILES_BUSY: &str = "Another transfer is using these files.";
+/// A magnet's or a debrid hand-over's add tries again after this, then twice as long each time up to the most.
+const PENDING_BUSY_FIRST_WAIT: Duration = Duration::from_millis(250);
+const PENDING_BUSY_MAX_WAIT: Duration = Duration::from_secs(5);
+
+fn files_busy() -> EngineError {
+    EngineError::new(ErrorCode::InvalidState, FILES_BUSY)
+}
+
+/// True for the refusal `files_busy` makes: the add waits for the other transfer instead of failing.
+fn is_files_busy(e: &EngineError) -> bool {
+    e.code == ErrorCode::InvalidState && e.message == FILES_BUSY
+}
+
 impl MaglevEngine {
     // ---- adding ---------------------------------------------------------------------------------
 
@@ -389,12 +404,15 @@ impl MaglevEngine {
             .filter(|f| only_files.as_ref().is_none_or(|o| o.contains(&(f.index as usize))))
             .map(|f| (f.index as u32, f.path.clone(), f.length))
             .collect();
-        // Another torrent, or a file link, is taking over one of these files right now: refused, so two transfers never
-        // work on the same file at once. Nothing is held or written; the add can be tried again once that check ends.
-        let paths: Vec<String> = rel.iter().map(|p| dir.join(p).to_string_lossy().into_owned()).collect();
-        if crate::takeover::busy_any(&paths) {
-            return Err(EngineError::new(ErrorCode::InvalidState, "Another transfer is using these files."));
-        }
+        // The included files are claimed from the first look at them until librqbit has opened them, the same claim a
+        // take-over (of another torrent, or a file link) holds while it swaps a file. Whichever comes second waits, so
+        // librqbit never opens a file in the middle of a swap and a swap never starts under an add that has looked.
+        // Refused here, no file is opened, held or written; only the type folder the add sorts into may exist by now.
+        // The add can be tried again once the other one ends (`run_pending` does that on its own).
+        let keys: Vec<String> = rel.iter().map(|p| crate::takeover::claim_key(&dir.join(p))).collect();
+        let Some(_claim) = crate::takeover::claim(keys) else {
+            return Err(files_busy());
+        };
         // Looked at by name and size before librqbit opens anything: the counts for the sheet, and which files are
         // Maglev's own (their check result decides below whether the torrent may start).
         let (existing, own) = existing_in(&dir, &indexed, &can_open_for_write);
@@ -758,11 +776,21 @@ impl MaglevEngine {
                 // has no such read after it.
                 keep_missing_files: false,
             };
-            // Removed, or answered differently, while the metadata was being read: add nothing.
-            if !self.pending_still_wanted(&id, &pending) {
-                return Err(EngineError::not_found());
+            // Another transfer holding one of these files is a wait, not an error: tried again, a little later each
+            // time, until it lets go. Removed, or answered differently, meanwhile: add nothing.
+            let mut wait = PENDING_BUSY_FIRST_WAIT;
+            loop {
+                if !self.pending_still_wanted(&id, &pending) {
+                    return Err(EngineError::not_found());
+                }
+                match self.add_resolved(&resolved, &opts).await {
+                    Err(e) if is_files_busy(&e) => {
+                        tokio::time::sleep(wait).await;
+                        wait = (wait * 2).min(PENDING_BUSY_MAX_WAIT);
+                    }
+                    other => break other,
+                }
             }
-            self.add_resolved(&resolved, &opts).await
         }
         .await;
         let mut held_copy: Option<PathBuf> = None;
