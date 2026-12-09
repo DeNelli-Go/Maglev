@@ -27,6 +27,8 @@ interface Props {
   onFindSubtitles?: () => void;
   /** Show in notifications: left out unless the torrent is unfinished. */
   follow?: { on: boolean; onChange: (on: boolean) => void };
+  /** "Stop when done" for this torrent: `on` is what applies to it, `own` is true when it differs from Settings. */
+  stopWhenDone?: { on: boolean; own: boolean; onChange: (on: boolean) => void };
 }
 
 /** Detail overflow: four quick actions, then the settings-like rows, then Fix problems. */
@@ -46,6 +48,7 @@ export function TorrentMoreSheet({
   subtitles = 'hidden',
   onFindSubtitles,
   follow,
+  stopWhenDone,
 }: Props) {
   const busy = state === 'CHECKING' || state === 'INITIALIZING' || state === 'MOVING';
   const styles = useMemo(() => makeStyles(), []);
@@ -66,6 +69,14 @@ export function TorrentMoreSheet({
           subtitle={notificationsCopy.followBody}
           icon="bell"
           accessory={<Toggle value={follow.on} onValueChange={follow.onChange} accessibilityLabel={notificationsCopy.followTitle} />}
+        />
+      ) : null}
+      {stopWhenDone ? (
+        <ListRow
+          title="Stop when done"
+          subtitle={stopWhenDone.own ? 'Only this torrent' : 'Same as in Settings'}
+          icon="upload"
+          accessory={<Toggle value={stopWhenDone.on} onValueChange={stopWhenDone.onChange} accessibilityLabel="Stop when done" />}
         />
       ) : null}
       <ListRow

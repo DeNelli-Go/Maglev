@@ -1,6 +1,7 @@
 import React from 'react';
 import type { PeerTimeoutMins, SeedingDurationLimit, SeedingRatioLimit } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
+import { ListRow, Toggle } from '../ui';
 import { Card, ChipGroup, parseIntIn } from './SettingsParts';
 import { SliderSetting } from './SliderSetting';
 
@@ -28,6 +29,11 @@ const DURATIONS: { value: SeedingDurationLimit; label: string }[] = [
   { value: 21600, label: '6 hours' },
   { value: 86400, label: '24 hours' },
 ];
+
+const stopCopy = {
+  title: 'Stop when done',
+  subtitle: 'Finished torrents stop instead of sharing.',
+} as const;
 
 const PEER_TIMEOUTS: { value: PeerTimeoutMins; label: string }[] = [
   { value: 10, label: '10 min' },
@@ -74,20 +80,36 @@ export function QueueSection() {
         />
       </Card>
       <Card>
-        <ChipGroup
-          label="Share until I have uploaded N× the size"
-          caption="Stop sharing after you upload this many times the size. 1.0 means one full copy."
-          options={RATIOS}
-          value={b.seedingRatioLimit}
-          onChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, seedingRatioLimit: v } }))}
+        <ListRow
+          title={stopCopy.title}
+          subtitle={stopCopy.subtitle}
+          accessory={
+            <Toggle
+              value={b.stopWhenDone}
+              onValueChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, stopWhenDone: v } }))}
+              accessibilityLabel={stopCopy.title}
+            />
+          }
         />
-        <ChipGroup
-          label="Share for at most"
-          caption="Stop sharing after this long."
-          options={DURATIONS}
-          value={b.seedingDurationLimitSeconds}
-          onChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, seedingDurationLimitSeconds: v } }))}
-        />
+        {/* Nothing shares while the switch is on, so the two sharing limits have nothing to limit. */}
+        {b.stopWhenDone ? null : (
+          <>
+            <ChipGroup
+              label="Share until I have uploaded N× the size"
+              caption="Stop sharing after you upload this many times the size. 1.0 means one full copy."
+              options={RATIOS}
+              value={b.seedingRatioLimit}
+              onChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, seedingRatioLimit: v } }))}
+            />
+            <ChipGroup
+              label="Share for at most"
+              caption="Stop sharing after this long."
+              options={DURATIONS}
+              value={b.seedingDurationLimitSeconds}
+              onChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, seedingDurationLimitSeconds: v } }))}
+            />
+          </>
+        )}
       </Card>
     </>
   );

@@ -104,7 +104,7 @@ const row = (o = {}) => ({
   check('selection mode skips held torrents', /isHeldByFiles\(t\)/.test(read('app/(tabs)/index.tsx')) && /skipTorrent/.test(read('app/(tabs)/index.tsx')));
   const more = read('components/detail/TorrentMoreSheet.tsx');
   check('the ⋮ menu has no Resume row (the header button does it)', !/Resume|onTogglePause/.test(more));
-  check('the detail page hides the header Resume when held', /MOVING' \|\| heldByFiles(?: \|\| snap\.allSkipped)? \? null/.test(read('app/torrent/[id].tsx')));
+  check('the detail page hides the header Resume when held', /MOVING' \|\| heldByFiles(?: \|\| snap\.allSkipped)?(?: \|\| doneForGood)? \? null/.test(read('app/torrent/[id].tsx')));
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
   const ra = kt.slice(kt.indexOf('fun resumeAll('), kt.indexOf('fun resumeAll(') + 4000);
   check('Kotlin resumeAll (app and notification) skips file-health holds', /heldByFiles/.test(ra) && /files_changed/.test(ra) && /files_missing/.test(ra) && /files_foreign/.test(ra) && /files_mismatch/.test(ra) && /!heldByFiles/.test(ra));

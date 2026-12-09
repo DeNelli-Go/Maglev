@@ -1475,7 +1475,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       case 'battery': return { plain: 'Battery is low.', fixes: ['Charge the phone', 'Change the battery cutoff'] };
       case 'charging_only': return { plain: 'Waiting for the charger.', fixes: ['Plug in the charger'] };
       case 'schedule': return { plain: 'Paused by your schedule.', fixes: ['Change the schedule'] };
-      case 'seed_limit': return { plain: 'Finished sharing to your limit.', fixes: [] };
+      case 'seed_limit': return { plain: 'Finished sharing, as you set it to.', fixes: [] };
       case 'fgs_timeout': return { plain: 'Android stopped the background service.', fixes: ['Resume'] };
       case 'network_unvalidated': return { plain: 'Connected, but the network has no internet. A sign-in page may be blocking it.', fixes: ['Sign in to the network'] };
       case 'vpn_required': return { plain: 'VPN-only is on and no VPN is connected.', fixes: ['Connect the VPN', 'Turn off VPN-only'] };
