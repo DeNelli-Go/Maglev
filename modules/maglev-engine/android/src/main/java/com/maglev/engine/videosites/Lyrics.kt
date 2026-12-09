@@ -66,7 +66,7 @@ object Lyrics {
     data class Found(val text: String, val synced: Boolean)
 
     /**
-     * The questions to ask LRCLIB, best first, at most two. The read's own song name and song artist ([track],
+     * The questions to ask LRCLIB, best first, at most two, the last one without an album. The read's own song name and song artist ([track],
      * [songArtist]) come first when it has both. Then the title with [artist] (the song artist, else the uploader, which
      * loses a " - Topic" or "VEVO" ending), and a title like "Artist - Song (Official Video)" split into artist and song,
      * which is how most music videos are named.
@@ -89,6 +89,12 @@ object Lyrics {
             val left = cleanArtist(title.substring(0, dash))
             val right = cleanTitle(title.substring(dash + 3))
             if (left.isNotEmpty() && right.isNotEmpty()) add(Query(right, left, null, secs))
+        }
+        // LRCLIB misses a record whose album is named differently from the site's, so the last try names no album; the
+        // duration stays, as it keeps a live take or a remix from matching.
+        val last = out.lastOrNull()
+        if (last?.album != null) {
+            if (out.size == 2) out[1] = last.copy(album = null) else out += last.copy(album = null)
         }
         return out
     }
@@ -208,7 +214,8 @@ object Lyrics {
         if (cp == null || cp == 0 || cp > 0x10FFFF || cp in 0xD800..0xDFFF) null else String(Character.toChars(cp))
 
     private val LRC_STAMP = Regex("""^(\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?])+""")
-    private val LRC_META = Regex("""^\s*\[[a-zA-Z#]+:[^\]]*]\s*$""")
+    /** LRC's own header keys only: a section line such as "[Chorus: Drake]" is part of the words. */
+    private val LRC_META = Regex("""^\s*\[(?:ar|ti|al|au|by|re|ve|length|offset|#):[^\]]*]\s*$""", RegexOption.IGNORE_CASE)
 
     /**
      * The words of LRC as plain lines, for the tags inside the file: many players show an unsynced lyrics tag as it is,

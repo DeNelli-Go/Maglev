@@ -27,7 +27,10 @@ class LyricsTest {
 
     @Test fun theReadsOwnTrackAndArtistAreAskedFirstAndTwoQueriesAtMost() {
         val q = Lyrics.queriesOf("Band - Song (Official Video)", "Band", "Album", 201.4, track = "Song", songArtist = "Band")
-        assertEquals(listOf(Lyrics.Query("Song", "Band", "Album", 201), Lyrics.Query("Band - Song", "Band", "Album", 201)), q)
+        assertEquals(listOf(Lyrics.Query("Song", "Band", "Album", 201), Lyrics.Query("Band - Song", "Band", null, 201)), q)
+        // A single query with an album gets a second try without it, duration kept.
+        val one = Lyrics.queriesOf("Song", "Band", "Album", 201.0)
+        assertEquals(listOf(Lyrics.Query("Song", "Band", "Album", 201), Lyrics.Query("Song", "Band", null, 201)), one)
         val two = Lyrics.queriesOf("Uploader - Other (Live)", "Uploader VEVO", "", 90.0, track = "Real Song", songArtist = "Real Band")
         assertEquals(listOf(Lyrics.Query("Real Song", "Real Band", null, 90), Lyrics.Query("Uploader - Other", "Uploader", null, 90)), two)
         val split = Lyrics.queriesOf("Band - Song [4K]", "Some Channel - Topic", "", null)
@@ -81,6 +84,8 @@ class LyricsTest {
     @Test fun tagsGetPlainTextWithoutTimestamps() {
         val lrc = "[ar:Band]\n[ti:Song]\n[00:01.00]One\n[00:02.50][01:02.50]Two\n\n[00:03.00] Three "
         assertEquals("One\nTwo\n\nThree", Lyrics.plainOf(lrc))
+        // A section line is words, not an LRC header.
+        assertEquals("[Chorus: Drake]\nOne", Lyrics.plainOf("[length:03:20]\n[Chorus: Drake]\n[00:01.00]One"))
         assertEquals("Plain one\nPlain two", Lyrics.plainOf("Plain one\nPlain two"))
     }
 
