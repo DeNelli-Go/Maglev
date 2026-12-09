@@ -49,6 +49,7 @@ function toneFor(d: DownloadSnapshot): ProgressTone {
   switch (d.state) {
     case 'finished':
       // Still moving into the chosen folder: the row says "Finishing", so the bar is still a download's.
+      if (d.copyFailed || d.fileMissing) return 'error';
       return d.copyPending ? 'download' : 'seed';
     case 'paused':
       return 'paused';

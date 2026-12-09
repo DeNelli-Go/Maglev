@@ -83,7 +83,7 @@ export function downloadMatchesFilter(d: DownloadSnapshot, f: TransferFilter): b
     case 'all':
       return true;
     case 'downloading':
-      return d.state === 'resolving' || d.state === 'queued' || d.state === 'downloading' || d.state === 'verifying';
+      return d.state === 'resolving' || d.state === 'queued' || d.state === 'downloading' || d.state === 'verifying' || (d.state === 'finished' && !!d.copyPending && !d.copyFailed);
     case 'seeding':
       return false;
     case 'paused':
@@ -92,7 +92,7 @@ export function downloadMatchesFilter(d: DownloadSnapshot, f: TransferFilter): b
       // A copy still moving or failed is not Done yet: Clear finished must not touch it.
       return d.state === 'finished' && !d.copyPending && !d.copyFailed;
     case 'errors':
-      return d.state === 'error' || d.state === 'needs_link';
+      return d.state === 'error' || d.state === 'needs_link' || (d.state === 'finished' && !!d.copyFailed);
   }
 }
 

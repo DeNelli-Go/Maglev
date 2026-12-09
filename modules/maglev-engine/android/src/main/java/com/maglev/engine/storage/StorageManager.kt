@@ -367,10 +367,11 @@ object StorageManager {
         synchronized(copiedSetLock) {
             val next = HashSet(p.getStringSet(KEY_COPIED, emptySet()) ?: emptySet())
             if (next.removeAll { it.startsWith("$id|") }) { ed.putStringSet(KEY_COPIED, next); touched = true; copiedCache = null }
+            val fb = HashSet(p.getStringSet(KEY_SORT_FALLBACK, emptySet()) ?: emptySet())
+            if (fb.remove(id)) { ed.putStringSet(KEY_SORT_FALLBACK, fb); touched = true }
+            // Applied under the lock, like markCopied, so a racing mark cannot be overwritten by this stale set.
+            if (touched) ed.apply()
+            copiedCache = null
         }
-        val fb = HashSet(p.getStringSet(KEY_SORT_FALLBACK, emptySet()) ?: emptySet())
-        if (fb.remove(id)) { ed.putStringSet(KEY_SORT_FALLBACK, fb); touched = true }
-        if (touched) ed.apply()
-        synchronized(copiedSetLock) { copiedCache = null }
     }
 }

@@ -69,7 +69,7 @@ type RemoveStep = 'closed' | 'choose' | 'confirmDelete';
 function barTone(d: DownloadSnapshot): ProgressTone {
   switch (d.state) {
     case 'finished':
-      return d.fileMissing ? 'error' : d.copyPending ? 'download' : 'seed';
+      return d.copyFailed || d.fileMissing ? 'error' : d.copyPending ? 'download' : 'seed';
     case 'paused':
       return 'paused';
     case 'error':
