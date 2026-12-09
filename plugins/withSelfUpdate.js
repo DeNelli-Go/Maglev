@@ -3,7 +3,8 @@
 //   UPDATE_PACKAGES_WITHOUT_USER_ACTION   (API 31+) lets an update by the installer of record skip the confirm screen.
 //   ENFORCE_UPDATE_OWNERSHIP              (API 34+, normal permission) lets setRequestUpdateOwnership(true) work.
 // PLAY BUILD: a Play build must remove the updater and all three permissions (Play does not allow self-updating
-// apps). Drop this plugin from app.json and the updater code paths; scripts/test-manifest-permissions.js says so.
+// apps). Drop this plugin from app.json and the updater code paths, and set extra.canInstallApks to false so Open
+// stops saying Install (utils/installFlag.ts); scripts/test-manifest-permissions.js says so.
 const PERMISSIONS = [
   'android.permission.REQUEST_INSTALL_PACKAGES',
   'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION',
