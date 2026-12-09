@@ -76,8 +76,8 @@ const LIST_END = 96;
 /** How often free space is read while Transfers is on screen. */
 const FREE_SPACE_EVERY_MS = 30_000;
 
-/** The train glides and docks, then the line holds a moment before the bar folds. */
-const ARRIVAL_HOLD_MS = TRAIN_MS + 900;
+/** The arrival's line, rail and train last as long as the train's run (glide, dock, sparks), then the bar folds. */
+const ARRIVAL_HOLD_MS = TRAIN_MS;
 
 /** The shortest a "went in" toast stays; one with Undo stays for what is left of the batch's Undo window. */
 const ADDED_TOAST_MS = 4000;
@@ -289,7 +289,7 @@ export default function TransfersScreen() {
           : { message: messageBarCopy.notices.added(q.total, !!q.batch) },
         Math.max(ADDED_TOAST_MS, undoLeft),
       );
-      // With Remove animations on the arrival still shows: the line, the full rail and the train standing at the dock.
+      // With Remove animations on the arrival still shows: the line with its check and the full rail, with no train.
       if (sawItAdding && addingVisibleRef.current) setArrival({ id: Date.now(), label: messageBarCopy.arrived(q.total, !!q.batch) });
     },
     [showNotice],

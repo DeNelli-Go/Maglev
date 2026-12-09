@@ -23,6 +23,9 @@ const STAGGER_MS = 40;
 const PAD_TOP = spacing.sm;
 const PAD_BOTTOM = spacing.xs;
 const BORDER = 1;
+/** The chevron's size, and the rail's thickness along the bar's bottom edge. */
+const CHEVRON = 20;
+const RAIL = 2;
 /** The opened items scroll inside this share of the screen's height, so the transfers below never get pushed off. */
 const OPEN_MAX_SHARE = 0.4;
 /** Past this share of the bar's width a swipe hides it; short of it the bar springs back. */
@@ -174,7 +177,8 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
       <View style={styles.pad}>
         <GestureDetector gesture={pan}>
           <Animated.View style={[styles.card, cardStyle]} onLayout={onCardLayout}>
-            {arriving ? <BarTrain key={(view.arrival as Arrival).id} width={width} /> : null}
+            {/* The train rides in the head's padding, on the rail, and stops short of the chevron and the gap before it. */}
+            {arriving ? <BarTrain key={(view.arrival as Arrival).id} left={spacing.md} right={spacing.md + CHEVRON + spacing.sm} bottom={RAIL} /> : null}
             <View onLayout={onLayout}>
               <Pressable
                 onPress={() => setOpen((o) => !o)}
@@ -195,7 +199,7 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
                 </Text>
                 {count > 0 ? (
                   <Animated.View style={chevronStyle}>
-                    <PixelIcon name="chevron-down" size={20} color={colors.textMuted} />
+                    <PixelIcon name="chevron-down" size={CHEVRON} color={colors.textMuted} />
                   </Animated.View>
                 ) : null}
               </Pressable>
@@ -259,6 +263,6 @@ const makeStyles = (c: ThemeColors) =>
     title: { ...type.bodyStrong, fontSize: type.size.md },
     body: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
-    track: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 2, backgroundColor: c.surfaceRaised }, // design-exception: the rail is a 2 dp line
-    fill: { height: 2 }, // design-exception: the rail is a 2 dp line
+    track: { position: 'absolute', left: 0, right: 0, bottom: 0, height: RAIL, backgroundColor: c.surfaceRaised }, // design-exception: the rail is a 2 dp line
+    fill: { height: RAIL }, // design-exception: the rail is a 2 dp line
   });

@@ -94,7 +94,7 @@ The set lives in memory for the app run (module state), so switching tabs does n
 
 A 2 dp rail runs along the bar's bottom edge while something is being added, filled in `download` with the adding progress.
 
-When a batch or playlist that the bar was showing as adding ends with everything in, the bar plays the arrival (about 1.6 s): the line becomes "All 8 links added" in `accentText` with a check, the rail fills with the accent, a small pixel maglev train (the brand's body, speed lines and rails from `components/brand/markPaths.ts`, 14 dp tall) glides along the rail from the left, docks at the right with a small bounce, and drops four lime sparks. Then the adding item goes; if nothing else holds, the bar folds away. The toast "Added all 8 links." comes at the same time. A batch that ended with problems has no train: its row stays.
+When a batch or playlist that the bar was showing as adding ends with everything in, the bar plays the arrival (about 1.6 s): the line becomes "All 8 links added" in `accentText` with a check, the rail fills with the accent, a small pixel maglev train (the brand's body, window band, nose, speed lines and rails from `components/brand/markPaths.ts`, drawn as 1 dp pixels, 19 dp tall) rides on the rail inside the bar's padding: it comes in from the left, clipped by a straight edge (not the card's round corner), glides right, docks just left of the chevron with one small overshoot, and four lime (`accent`) sparks pop up from its nose and fade. The chevron is never covered. Then the adding item goes; if nothing else holds, the bar folds away. The toast "Added all 8 links." comes at the same time. A batch that ended with problems has no train: its row stays.
 
 The arrival plays only while the bar is on screen and not dismissed, and only on Transfers in front.
 
@@ -110,9 +110,9 @@ The owner approved this motion for the message bar; it is the one place springs 
 | Fly off | 220 ms ease-out to 1.3 × width, then the bar's height collapses 220 ms ease-out and the list slides up |
 | Spring back | Spring to 0 |
 | Rail | Width animates 220 ms ease-out to each new value |
-| Train | Glides 0 → 55% of the clock to the dock, bounces back 4 dp and forward again by 70%, holds; sparks fade out over 700 ms, rising 8–14 dp |
+| Train | The arrival lasts 1.6 s. Glides 760 ms ease-out to 3 dp past the dock, settles back 200 ms; moves land on whole device pixels. Sparks start as it reaches the dock: fully lit, rising 6–14 dp over 600 ms, fading over the last 45% |
 
-With Android's **Remove animations** on (`useReduceMotion`, which also counts an animator duration scale of 0): no glide, no sparks, no spring and no bounce. Open and fold jump; a swipe past the third hides the bar at once; the arrival still shows, standing still: the line, the full rail and the train at the dock, for the same time, then the bar folds. The swipe itself still follows the finger, because that is direct manipulation, not animation.
+With Android's **Remove animations** on (`useReduceMotion`, which also counts an animator duration scale of 0): no glide, no sparks, no spring and no bounce. Open and fold jump; a swipe past the third hides the bar at once; the arrival still shows, standing still: the line with its check and the full rail, with no train, for the same 1.6 s, then the bar folds. The swipe itself still follows the finger, because that is direct manipulation, not animation.
 
 ## Notifications
 
