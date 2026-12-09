@@ -2575,6 +2575,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     ["file icon", "file type", "icon", "icons", "media", "video", "audio", "kind of file", "transfers", "downloads"],
   ),
   e(
+    "browser-links-in-group",
+    "Open links in this group",
+    "browser-general",
+    "Browser · General",
+    ["tab groups", "group", "groups", "links", "new tab", "tabs", "browser"],
+    "Tabs",
+  ),
+  e(
     "browser-dark-pages",
     "Dark pages",
     "browser-general",
@@ -2961,7 +2969,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "General",
     "browser",
     "Browser",
-    ["search engine", "text size", "zoom", "dark pages", "desktop site", "settings"],
+    ["search engine", "text size", "zoom", "dark pages", "desktop site", "tab groups", "settings"],
     "Browsing",
   ),
   e(

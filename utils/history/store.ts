@@ -54,10 +54,19 @@ const SCHEMA = [
     last_active INTEGER NOT NULL
   )`,
   'CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)',
+  // Tab groups. A saved tab's group is `tabs.group_id` (added below to older databases); private groups are never saved.
+  `CREATE TABLE IF NOT EXISTS tab_groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL,
+    position INTEGER NOT NULL
+  )`,
 ];
 
-/** A saved tab. `url` is '' for a page that isn't http(s). */
-export type TabRow = { id: string; url: string; title: string; position: number; opener: string | null; lastActive: number };
+/** A saved tab. `url` is '' for a page that isn't http(s). `group` is its group's id, or null. */
+export type TabRow = { id: string; url: string; title: string; position: number; opener: string | null; lastActive: number; group: string | null };
+/** A saved tab group. */
+export type GroupRow = { id: string; name: string; color: string; position: number };
 
 
 type Row = { url: string; title: string; host: string; first_visited: number; last_visited: number; visits: number };
@@ -114,6 +123,18 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
   let saves = 0;
   let initPromise: Promise<void> | null = null;
 
+  /**
+   * Every write runs here, one after another. A tab save keeps a transaction open across several awaits on the one
+   * connection; a history delete run in between would join that transaction, report success, and come back if the save
+   * rolled back or Android closed Maglev before COMMIT.
+   */
+  let writes: Promise<unknown> = Promise.resolve();
+  function serial<T>(fn: () => Promise<T>): Promise<T> {
+    const job = writes.then(fn);
+    writes = job.catch(() => {});
+    return job;
+  }
+
   const notify = () => {
     version++;
     listeners.forEach((l) => l());
@@ -132,7 +153,7 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
 
   /** Each statement on its own try: an older database may have no tabs table. */
   async function wipeTabs(): Promise<void> {
-    for (const sql of ['DELETE FROM tabs', "DELETE FROM meta WHERE key = 'active_tab'"]) {
+    for (const sql of ['DELETE FROM tabs', 'DELETE FROM tab_groups', "DELETE FROM meta WHERE key = 'active_tab'"]) {
       try {
         await db.run(sql);
       } catch {
@@ -145,6 +166,9 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     if (!initPromise) {
       initPromise = (async () => {
         for (const sql of SCHEMA) await db.exec(sql);
+        // Databases from before tab groups have no group column; their tabs read as in no group.
+        const cols = await db.all<{ name: string }>('PRAGMA table_info(tabs)');
+        if (!cols.some((c) => c.name === 'group_id')) await db.exec('ALTER TABLE tabs ADD COLUMN group_id TEXT');
         if (prefs().clearHistoryOnClose) {
           await db.run('DELETE FROM pages');
           await wipeTabs();
@@ -159,7 +183,11 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     return initPromise;
   }
 
-  async function recordVisit(input: { url: string; title: string }, now: number = Date.now()): Promise<RecordResult> {
+  function recordVisit(input: { url: string; title: string }, now: number = Date.now()): Promise<RecordResult> {
+    return serial(() => writeVisit(input, now));
+  }
+
+  async function writeVisit(input: { url: string; title: string }, now: number): Promise<RecordResult> {
     if (!prefs().saveHistory || prefs().privateBrowsing) return 'skipped'; // private browsing writes nothing
     const page = parsePage(input.url);
     if (!page) return 'skipped';
@@ -245,7 +273,9 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     return rows;
   }
 
-  async function removePages(urls: string[]): Promise<HistoryEntry[]> {
+  const removePages = (urls: string[]): Promise<HistoryEntry[]> => serial(() => removePagesNow(urls));
+
+  async function removePagesNow(urls: string[]): Promise<HistoryEntry[]> {
     await init();
     const removed: HistoryEntry[] = [];
     const unique = [...new Set(urls)];
@@ -256,12 +286,16 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     return removed;
   }
 
-  async function removeHost(host: string): Promise<HistoryEntry[]> {
-    await init();
-    return removeWhere('host = ?', [hostOf(host)]);
+  function removeHost(host: string): Promise<HistoryEntry[]> {
+    return serial(async () => {
+      await init();
+      return removeWhere('host = ?', [hostOf(host)]);
+    });
   }
 
-  async function restorePages(rows: HistoryEntry[]): Promise<void> {
+  const restorePages = (rows: HistoryEntry[]): Promise<void> => serial(() => restorePagesNow(rows));
+
+  async function restorePagesNow(rows: HistoryEntry[]): Promise<void> {
     await init();
     for (const r of rows) {
       await db.run('INSERT OR REPLACE INTO pages (url, title, host, first_visited, last_visited, visits) VALUES (?, ?, ?, ?, ?, ?)', [
@@ -276,55 +310,92 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     if (rows.length) notify();
   }
 
-  async function clearRange(range: HistoryRange, now: number = Date.now()): Promise<number> {
-    await init(now);
-    const r = range === 'all' ? await db.run('DELETE FROM pages') : await db.run('DELETE FROM pages WHERE last_visited >= ?', [startOf(range, now)]);
-    if (r.changes > 0) notify();
-    return r.changes;
+  function clearRange(range: HistoryRange, now: number = Date.now()): Promise<number> {
+    return serial(async () => {
+      await init(now);
+      const r = range === 'all' ? await db.run('DELETE FROM pages') : await db.run('DELETE FROM pages WHERE last_visited >= ?', [startOf(range, now)]);
+      if (r.changes > 0) notify();
+      return r.changes;
+    });
   }
 
-  let tabsQueue: Promise<unknown> = Promise.resolve();
   let tabsBroken = false;
+  let tabFailures = 0;
+  /** One failed save may be a passing hiccup (locked database, low memory), so the first is retried by the next save; a second in a row stops saving for the session. */
+  function tabsFailed(): false {
+    tabFailures += 1;
+    if (tabFailures >= 2 && !tabsBroken) {
+      tabsBroken = true;
+      console.warn('Saving tabs failed twice in a row; tabs stay in memory for this session.');
+    }
+    return false;
+  }
 
   /**
-   * Replaces the saved tabs (upsert each row, then delete the rest, then the active id). Saves run one after another.
-   * Returns false when it couldn't save; after a failure saving is a no-op for the session (24.10 Errors).
+   * Replaces the saved tabs and groups (upsert each row, then delete the rest, then the active id), all in one
+   * transaction: Android may close Maglev between two statements, and the disk must never hold a tab whose group is
+   * missing or a group with no tab. Saves run one after another. Returns false when it couldn't save; after two failures in a row
+   * saving is a no-op for the session.
    */
-  function saveTabs(rows: TabRow[], activeId: string | null): Promise<boolean> {
-    const job = tabsQueue.then(async () => {
+  function saveTabs(rows: TabRow[], activeId: string | null, groups: GroupRow[] = []): Promise<boolean> {
+    return serial(async () => {
       if (tabsBroken) return false;
       // With "Save history" off tabs stay in memory.
       if (!prefs().saveHistory || prefs().privateBrowsing) return false; // private: tabs stay in memory
       try {
         await init();
+      } catch {
+        return tabsFailed();
+      }
+      // Only groups that hold a saved tab, and only references to saved groups, so what is on disk is whole.
+      const used = new Set(rows.map((r) => r.group).filter((g): g is string => !!g));
+      const keep = groups.filter((g) => used.has(g.id));
+      const known = new Set(keep.map((g) => g.id));
+      try {
+        await db.exec('BEGIN');
+      } catch {
+        return tabsFailed();
+      }
+      try {
+        for (const g of keep) {
+          await db.run('INSERT OR REPLACE INTO tab_groups (id, name, color, position) VALUES (?, ?, ?, ?)', [g.id, g.name, g.color, g.position]);
+        }
         for (const r of rows) {
-          await db.run('INSERT OR REPLACE INTO tabs (id, url, title, position, opener, last_active) VALUES (?, ?, ?, ?, ?, ?)', [
+          await db.run('INSERT OR REPLACE INTO tabs (id, url, title, position, opener, last_active, group_id) VALUES (?, ?, ?, ?, ?, ?, ?)', [
             r.id,
             r.url,
             r.title,
             r.position,
             r.opener,
             r.lastActive,
+            r.group && known.has(r.group) ? r.group : null,
           ]);
         }
         const ids = rows.map((r) => r.id);
         if (ids.length) await db.run(`DELETE FROM tabs WHERE id NOT IN (${ids.map(() => '?').join(',')})`, ids);
         else await db.run('DELETE FROM tabs');
+        const gids = keep.map((g) => g.id);
+        if (gids.length) await db.run(`DELETE FROM tab_groups WHERE id NOT IN (${gids.map(() => '?').join(',')})`, gids);
+        else await db.run('DELETE FROM tab_groups');
         if (activeId) await db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('active_tab', ?)", [activeId]);
         else await db.run("DELETE FROM meta WHERE key = 'active_tab'");
+        await db.exec('COMMIT');
+        tabFailures = 0;
         return true;
       } catch {
-        tabsBroken = true;
-        return false;
+        try {
+          await db.exec('ROLLBACK');
+        } catch {
+          // Nothing to roll back.
+        }
+        return tabsFailed();
       }
     });
-    tabsQueue = job;
-    return job;
   }
 
   /** Deletes every saved tab and the active id (after "Save history" turns off). Runs after pending saves. Never throws. */
   function deleteTabs(): Promise<void> {
-    const job = tabsQueue.then(async () => {
+    return serial(async () => {
       try {
         await init();
       } catch {
@@ -332,18 +403,26 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
       }
       await wipeTabs();
     });
-    tabsQueue = job;
-    return job;
   }
 
-  /** The saved tabs in position order. A missing table or any error gives an empty result. Never throws. */
-  async function loadTabs(): Promise<{ tabs: TabRow[]; activeId: string | null }> {
+  /**
+   * The saved tabs in position order, and the saved groups. A missing table or any error gives an empty result; a
+   * missing groups table gives no groups. Never throws. Bad rows are repaired by restoreTabs in utils/browser/tabs.ts.
+   */
+  async function loadTabs(): Promise<{ tabs: TabRow[]; activeId: string | null; groups: GroupRow[] }> {
     try {
       await init().catch(() => {});
-      const rows = await db.all<{ id: string; url: string; title: string; position: number; opener: string | null; last_active: number }>(
+      const rows = await db.all<{ id: string; url: string; title: string; position: number; opener: string | null; last_active: number; group_id?: string | null }>(
         'SELECT * FROM tabs ORDER BY position ASC',
       );
       const meta = await db.all<{ value: string }>("SELECT value FROM meta WHERE key = 'active_tab'");
+      let groups: GroupRow[] = [];
+      try {
+        const g = await db.all<{ id: string; name: string; color: string; position: number }>('SELECT * FROM tab_groups ORDER BY position ASC');
+        groups = g.map((r) => ({ id: String(r.id), name: String(r.name ?? ''), color: String(r.color ?? ''), position: Number(r.position) }));
+      } catch {
+        // An older database: no groups.
+      }
       return {
         tabs: rows.map((r) => ({
           id: String(r.id),
@@ -352,11 +431,13 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
           position: Number(r.position),
           opener: r.opener == null ? null : String(r.opener),
           lastActive: Number(r.last_active),
+          group: r.group_id == null ? null : String(r.group_id),
         })),
         activeId: meta[0]?.value != null ? String(meta[0].value) : null,
+        groups,
       };
     } catch {
-      return { tabs: [], activeId: null };
+      return { tabs: [], activeId: null, groups: [] };
     }
   }
 
@@ -365,7 +446,7 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     saveTabs,
     loadTabs,
     deleteTabs,
-    prune,
+    prune: (now?: number): Promise<number> => serial(() => prune(now)),
     recordVisit,
     list,
     suggest,
