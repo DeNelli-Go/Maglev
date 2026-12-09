@@ -129,7 +129,7 @@ Only numbers the code enforces. `scripts/test-power-budget.js` checks the servic
 | Notification updates | at most every 2 s | `NOTIFY_MIN_INTERVAL_MS` |
 | Rust runtime | one tokio runtime, 2 worker threads | `RS/engine.rs` |
 | Live browser tabs | 3 live WebViews, 50 tabs; older ones sleep | `utils/browser/tabs.ts` `MAX_LIVE`, `MAX_TABS` |
-| Free-space reserve | The storage guard's line, 500 MiB to 1 GiB (2% of the volume), kept by admission and the engine alike; "tight" within 1 GB ([the rule](engine-boundary.md#free-space-and-admission)) | `components/transfers/freeSpace.ts`, `utils/admission.ts`, `KT/storage/Admission.kt`, `RS/http_dl/rules.rs` |
+| Free-space reserve | The storage guard's line, 500 MiB to 1 GiB (2% of the volume), kept by the guard and by admission of new downloads; the engine's own check keeps a 200 MB floor; "tight" within 1 GB ([the rule](engine-boundary.md#free-space-and-admission)) | `components/transfers/freeSpace.ts`, `utils/admission.ts`, `KT/storage/Admission.kt`, `RS/http_dl/rules.rs` |
 | Link download retries | 10 attempts, 5 for stalls | `RS/http_dl/machine.rs` |
 | Stream counts as active | 60 s after the last byte served | `RS/streaming.rs` |
 | Native library | built for size (`opt-level = "s"`, LTO, stripped); CI rejects a `.so` under 3 MB or without 16 KB page alignment | `native/maglev-core/Cargo.toml`, `.github/workflows/_rust-android.yml` |

@@ -374,7 +374,7 @@ export const spaceCheckCopy = {
   /** The download holding the most space, and the rest when there are others. */
   holder: (name: string, more: string, others: number, othersMore: string) =>
     `${name} needs ${more} more${others > 0 ? `, and ${others === 1 ? '1 other download needs' : `${others} other downloads need`} ${othersMore}` : ''}.`,
-  /** Pausing it alone makes room: a paused download holds no space. */
+  /** Pausing it alone makes room: a link download the user paused holds no space. Shown only when it can be paused. */
   pauseToFit: 'Pause it to download this first.',
 } as const;
 

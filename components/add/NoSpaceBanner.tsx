@@ -11,25 +11,32 @@ interface Props {
    * before the next screen can show; it passes a function that closes it and then runs `go`.
    */
   leave?: (go: () => void) => void;
+  /**
+   * The sheet can't be closed to leave (Change link is waiting on it): only Check again is offered, no action that
+   * opens another screen.
+   */
+  stay?: boolean;
 }
-
-/** The shortest time Check again shows it is working, so a fast answer still reads as a check. */
-const MIN_CHECK_MS = 500;
 
 /**
  * "Not enough space" on a download sheet: the space to free and what holds it, with Check again (reads free space at
  * once), Free up space (the screen that lists finished downloads to remove) and, when another download holds the
  * space, Open it. Nothing shows while the download fits.
  */
-export function NoSpaceBanner({ admission, leave }: Props) {
+export function NoSpaceBanner({ admission, leave, stay = false }: Props) {
   const router = useRouter();
   const { doesntFit, noSpace, holder, recheck } = admission;
   const [checking, setChecking] = useState(false);
   const alive = useRef(true);
-  useEffect(() => () => void (alive.current = false), []);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const checkAgain = useCallback(async () => {
     setChecking(true);
-    await Promise.all([recheck(), new Promise((r) => setTimeout(r, MIN_CHECK_MS))]);
+    await recheck();
     if (alive.current) setChecking(false);
   }, [recheck]);
   const go = useCallback((fn: () => void) => (leave ? leave(fn) : fn()), [leave]);
@@ -42,8 +49,8 @@ export function NoSpaceBanner({ admission, leave }: Props) {
       extraAction={
         <>
           <Button label={spaceCheckCopy.checkAgain} variant="secondary" loading={checking} onPress={() => void checkAgain()} />
-          <Button label={spaceCheckCopy.freeUp} variant="ghost" onPress={() => go(() => router.push('/free-space'))} />
-          {holder ? (
+          {stay ? null : <Button label={spaceCheckCopy.freeUp} variant="ghost" onPress={() => go(() => router.push('/free-space'))} />}
+          {holder && !stay ? (
             <Button
               label={spaceCheckCopy.openHolder}
               variant="ghost"

@@ -112,7 +112,11 @@ export function FoundDownloadSheet({
   useEffect(() => {
     // Closing the sheet counts as a new probe too, so an answer that lands after it can't open the stream sheet.
     const mine = ++token.current;
-    if (!url || !target) return;
+    if (!url || !target) {
+      // Closed: nothing is ready any more, so the space check stops reading until a file is tapped again.
+      setPhase('probing');
+      return;
+    }
     editedRef.current = false;
     setPhase('probing');
     setProbe(null);
@@ -151,7 +155,7 @@ export function FoundDownloadSheet({
   }, [url, tries, probeUrl]);
 
   const size = probe?.size ?? t?.size ?? null;
-  const space = useDownloadAdmission(size, phase === 'ready');
+  const space = useDownloadAdmission(size, target != null && phase === 'ready');
   const { doesntFit } = space;
   const effectiveName = (name.trim() || probe?.name || t?.name || '').trim();
   const sortEnabled = settings.storage.sortByType.enabled;
@@ -299,7 +303,7 @@ export function FoundDownloadSheet({
         <SaveToChoice value={sub} onChange={setSub} root={root} previewFolder={previewFolder} disabled={adding} />
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         {t.installer ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
-        <NoSpaceBanner admission={space} leave={(go) => { dismiss(); afterSheetCloses(go); }} />
+        <NoSpaceBanner admission={space} leave={(go) => { dismiss(); afterSheetCloses(go); }} stay={relink != null} />
         {message ? <Banner tone="danger" title={message} /> : null}
         <View style={styles.actions}>
           <Button label="Cancel" variant="ghost" onPress={dismiss} disabled={adding || relinking} />

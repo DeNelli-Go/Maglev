@@ -57,8 +57,6 @@ export interface PendingTorrent {
   id?: string;
   name?: string;
   finished?: boolean;
-  /** `user` when the person paused it: it holds no space until they resume it. */
-  pausedBy?: string | null;
   includedBytes?: number;
   downloadedBytes: number;
 }
@@ -68,7 +66,10 @@ export interface PendingDownload {
   id?: string;
   name?: string;
   state: string;
-  /** `user` when the person paused it: it holds no space until they resume it. */
+  /**
+   * `user` when the person paused it: it holds no space until they resume it, since that resume is checked for space
+   * again. Only for link downloads: a torrent's resume has no space check, so a paused torrent still holds its bytes.
+   */
   pausedBy?: string | null;
   /** Bytes, or null/0 while the server has not said. A stream's size is an estimate. */
   size: number | null;
@@ -105,9 +106,12 @@ function downloadStillWrites(d: Pick<PendingDownload, 'state' | 'error' | 'pause
   }
 }
 
-/** What one torrent still has to write: included minus downloaded, 0 when finished or paused by the user. */
+/**
+ * What one torrent still has to write: included minus downloaded, 0 when finished. A torrent the user paused still
+ * counts: resuming it has no space check, so the room it needs must stay free for it.
+ */
 export function torrentNeedOf(t: PendingTorrent): number {
-  if (t.finished || t.pausedBy === 'user') return 0;
+  if (t.finished) return 0;
   return Math.max(0, (t.includedBytes ?? 0) - t.downloadedBytes);
 }
 
@@ -120,7 +124,7 @@ export function downloadNeedOf(d: PendingDownload): number {
 /**
  * pendingNeed: sum of max(0, includedBytes - progressBytes) over unfinished torrents, plus
  * max(0, size - downloaded) over link downloads that will still write and have a known size.
- * Anything the user paused counts as 0 (see `downloadStillWrites`).
+ * A link download the user paused counts as 0 (see `downloadStillWrites`); a torrent the user paused still counts.
  * Streams count with their estimated size, and an unknown size counts as 0.
  * Both lists are required: leaving the downloads out lets two big links be admitted against the same free space.
  * No staging factor here, for either kind: only the new selection is doubled.
@@ -141,19 +145,24 @@ export interface PendingHolder {
   remaining: number;
   /** How many unfinished downloads hold space, this one included. */
   count: number;
+  /**
+   * The person can pause it, and pausing it gives its room back: a link download that is queued, resolving or
+   * downloading. Not a torrent (a paused torrent still holds its room) and not one already paused or in an error.
+   */
+  pausable: boolean;
 }
 
 /** The download with the largest pending need (the same count as `pendingNeedOf`), or null when none holds any. */
 export function biggestPending(torrents: readonly PendingTorrent[], downloads: readonly PendingDownload[]): PendingHolder | null {
   let best: PendingHolder | null = null;
   let count = 0;
-  const consider = (kind: PendingHolder['kind'], id: string | undefined, name: string | undefined, remaining: number) => {
+  const consider = (kind: PendingHolder['kind'], id: string | undefined, name: string | undefined, remaining: number, pausable: boolean) => {
     if (remaining <= 0) return;
     count++;
-    if (id && (!best || remaining > best.remaining)) best = { kind, id, name: name || 'Unnamed download', remaining, count: 0 };
+    if (id && (!best || remaining > best.remaining)) best = { kind, id, name: name || 'Unnamed download', remaining, count: 0, pausable };
   };
-  for (const t of torrents) consider('torrent', t.id, t.name, torrentNeedOf(t));
-  for (const d of downloads) consider('download', d.id, d.name, downloadNeedOf(d));
+  for (const t of torrents) consider('torrent', t.id, t.name, torrentNeedOf(t), false);
+  for (const d of downloads) consider('download', d.id, d.name, downloadNeedOf(d), d.state === 'queued' || d.state === 'resolving' || d.state === 'downloading');
   const found = best as PendingHolder | null;
   return found ? { ...found, count } : null;
 }
@@ -163,6 +172,9 @@ export function biggestPending(torrents: readonly PendingTorrent[], downloads: r
  * duration; a playlist with a wrong duration or bandwidth can give a number larger than the whole phone, which
  * would refuse a one-minute video. No real file is larger than the volume it is saved on, so such an estimate is
  * dropped, not used to refuse (the engine stops a download that really runs out of room as Storage full).
+ * The engine applies the same rule (`stream/plan.rs` `est_bytes` drops a bitrate over 400 Mbit/s or a duration over
+ * 24 hours before an estimate reaches the app, and `usable_est` drops one larger than the volume before it is stored
+ * as the size), so the app and the engine never disagree on which estimates count.
  * Only for estimates: an exact size larger than the volume really doesn't fit.
  */
 export function usableEstimate(bytes: number | null | undefined, totalBytes: number | null | undefined): number | null {

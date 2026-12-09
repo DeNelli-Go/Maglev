@@ -13,7 +13,10 @@ object Admission {
     /** The part of the storage reserve [admit] keeps itself; `StorageGuard.shareCardFree` takes off the rest. */
     const val RESERVE_BYTES = 200L * 1024 * 1024
 
-    /** `paused_by` of a download or torrent the person paused: it holds no space until they resume it. */
+    /**
+     * `paused_by` of a link download the person paused: it holds no space until they resume it, since that resume is
+     * checked for space again. A torrent the person paused still holds its room: its resume has no space check.
+     */
     const val PAUSED_BY_USER = "user"
 
     /** Tight is the band of less than this left over the budget. */
@@ -42,9 +45,12 @@ object Admission {
     /** Same set as `AutoRetry.RETRY_STATUSES`: an HTTP error worth another try. */
     private val RETRYABLE_STATUSES = setOf(408, 429, 500, 502, 503, 504)
 
-    /** An unfinished torrent still needs (included - downloaded), never below 0. Finished or paused by the user: 0. */
-    fun torrentNeed(finished: Boolean, includedBytes: Long, downloadedBytes: Long, pausedBy: String? = null): Long =
-        if (finished || pausedBy == PAUSED_BY_USER) 0L else (includedBytes - downloadedBytes).coerceAtLeast(0L)
+    /**
+     * An unfinished torrent still needs (included - downloaded), never below 0. Paused by the user too: resuming a
+     * torrent has no space check, so its room stays counted.
+     */
+    fun torrentNeed(finished: Boolean, includedBytes: Long, downloadedBytes: Long): Long =
+        if (finished) 0L else (includedBytes - downloadedBytes).coerceAtLeast(0L)
 
     /**
      * Will a link download write bytes without the person doing anything? queued, resolving, downloading, and paused
@@ -76,7 +82,7 @@ object Admission {
             val total = num(t["total_bytes"]) ?: 0L
             val progress = num(t["progress_bytes"]) ?: 0L
             val finished = (t["finished"] as? Boolean) ?: (total > 0 && progress >= total)
-            need += torrentNeed(finished, total, progress, t["paused_by"] as? String)
+            need += torrentNeed(finished, total, progress)
         }
         for (d in maps(list["downloads"])) {
             val err = d["error"] as? Map<*, *>

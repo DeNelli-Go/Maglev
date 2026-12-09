@@ -76,7 +76,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   const url = item?.url ?? null;
   const referer = item?.referer ?? null;
   useEffect(() => {
-    if (!url || !item) return;
+    if (!url || !item) {
+      // Closed: nothing is ready any more, so the space check stops reading until a stream is tapped again. A probe
+      // still answering is dropped too.
+      token.current++;
+      setPhase('probing');
+      return;
+    }
     const mine = ++token.current;
     editedRef.current = false;
     setPhase('probing');
@@ -148,7 +154,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   }, [pageTitle, item?.pageTitle, probe?.title, item?.name, item?.pageUrl, pageUrl, item]);
 
   const variant = probe?.variants.find((v) => v.id === variantId) ?? null;
-  const space = useDownloadAdmission(variant?.estBytes ?? null, phase === 'ready', { estimate: true });
+  const space = useDownloadAdmission(variant?.estBytes ?? null, item != null && phase === 'ready', { estimate: true });
   const { doesntFit } = space;
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;

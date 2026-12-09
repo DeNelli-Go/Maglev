@@ -33,10 +33,7 @@ class AdmissionTest {
                 val ts = v.getJSONArray("torrents")
                 for (j in 0 until ts.length()) {
                     val t = ts.getJSONObject(j)
-                    need += Admission.torrentNeed(
-                        t.getBoolean("finished"), t.getLong("includedBytes"), t.getLong("downloadedBytes"),
-                        if (t.isNull("pausedBy")) null else t.getString("pausedBy"),
-                    )
+                    need += Admission.torrentNeed(t.getBoolean("finished"), t.getLong("includedBytes"), t.getLong("downloadedBytes"))
                 }
                 val ds = v.getJSONArray("downloads")
                 for (j in 0 until ds.length()) {
@@ -89,7 +86,8 @@ class AdmissionTest {
             "ok" to true,
             "torrents" to listOf(mapOf("finished" to false, "paused_by" to "user", "total_bytes" to 4 * gb, "progress_bytes" to 1 * gb)),
         )
-        assertEquals(0L, Admission.pendingNeedFromList(userPausedTorrent))
+        // A torrent the user paused still holds its room: resuming it has no space check.
+        assertEquals(3 * gb, Admission.pendingNeedFromList(userPausedTorrent))
         assertEquals(0L, Admission.pendingNeedFromList(mapOf("ok" to true)))
     }
 

@@ -249,7 +249,9 @@ impl Downloads {
         };
         let wanted = sanitize_filename(&plan::output_name(&base, resolved.height, ext));
         let total_items = resolved.total_items();
-        let est = resolved.est_bytes;
+        // An estimate larger than the whole volume is no size at all: it is not stored, so no space check refuses on it.
+        let folder_now = self.update(id, |r, _| PathBuf::from(&r.folder)).unwrap_or_default();
+        let est = plan::usable_est(resolved.est_bytes, space_at(&folder_now).map(|s| s.total));
         self.finalize_pending_sort(id, &wanted, None)?;
         // Maglev's own parts or finished file of this same video, when the add came from a site read.
         let shape: Vec<(String, usize)> = resolved
@@ -653,13 +655,17 @@ impl Downloads {
         };
 
         let n_items = resolved.total_items();
-        let est = resolved.est_bytes;
+        // An estimate larger than the whole volume is no size at all (`plan::usable_est`): it replaces an older stored
+        // one with unknown, so neither the start check below nor a storage pause clearing refuses on it.
+        let folder_now = self.update(&id, |r, _| PathBuf::from(&r.folder)).unwrap_or_default();
+        let total = tokio::task::block_in_place(|| space_at(&folder_now)).map(|s| s.total);
+        let est = plan::usable_est(resolved.est_bytes, total);
         let (folder, name) = self
             .update(&id, |r, _| {
                 if let Some(s) = r.stream.as_mut() {
                     s.segments_total = n_items;
                 }
-                if est.is_some() {
+                if resolved.est_bytes.is_some() {
                     r.size = est;
                 }
                 (PathBuf::from(&r.folder), r.name.clone())
@@ -708,8 +714,8 @@ impl Downloads {
         self.update(&id, |r, _| r.adopted = false);
         let held0: u64 = runs.iter().map(|r| r.bytes).sum();
         let done0: usize = runs.iter().map(|r| r.done).sum();
-        let space = tokio::task::block_in_place(|| space_at(&folder));
-        if !fits(est, held0, space) {
+        let free = tokio::task::block_in_place(|| free_space(&folder));
+        if !fits(est, held0, free) {
             self.dispatch(&id, Event::Enospc);
             return;
         }
@@ -1187,8 +1193,8 @@ impl Downloads {
             // The final size is unknown: stop when the free space drops below the reserve.
             if last_space.elapsed() >= SIDECAR_FLUSH {
                 last_space = Instant::now();
-                let space = tokio::task::block_in_place(|| space_at(c.folder));
-                if !fits(None, 0, space) {
+                let free = tokio::task::block_in_place(|| free_space(c.folder));
+                if !fits(None, 0, free) {
                     self.flush_stream_side(c, runs);
                     return TrackEnd::Fatal(Event::Enospc);
                 }

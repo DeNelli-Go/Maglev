@@ -57,6 +57,18 @@ pub fn est_bytes(bandwidth_bps: u64, duration_sec: f64) -> Option<u64> {
     Some((bandwidth_bps as f64 / 8.0 * duration_sec) as u64)
 }
 
+/// The estimate the engine keeps as the size (and checks space with), from `est_bytes` and the volume's total bytes:
+/// `None` when it is larger than the whole volume, since no real file is (a wrong `BANDWIDTH` or duration under the
+/// limits above can still give one). Together with `est_bytes` this is the one rule for stream estimates; the app's
+/// `usableEstimate` (utils/admission.ts) drops the same estimates, so neither side refuses a download on it.
+pub fn usable_est(est: Option<u64>, total: Option<u64>) -> Option<u64> {
+    match (est, total) {
+        (Some(0), _) => None,
+        (Some(e), Some(t)) if t > 0 && e > t => None,
+        _ => est,
+    }
+}
+
 /// Height first (tallest on top, unknown last), then bandwidth. Stable.
 pub fn sort_variants(v: &mut [VariantOut]) {
     v.sort_by(|a, b| b.height.cmp(&a.height).then(b.bandwidth.cmp(&a.bandwidth)));
@@ -349,6 +361,12 @@ mod tests {
         assert_eq!(est_bytes(8_000_000, f64::INFINITY), None);
         assert_eq!(est_bytes(EST_MAX_BANDWIDTH_BPS + 1, 60.0), None);
         assert_eq!(est_bytes(EST_MAX_BANDWIDTH_BPS, 60.0), Some(3_000_000_000));
+        // Larger than the whole volume: unknown. An unknown total keeps the estimate.
+        assert_eq!(usable_est(Some(300), Some(200)), None);
+        assert_eq!(usable_est(Some(200), Some(200)), Some(200));
+        assert_eq!(usable_est(Some(300), None), Some(300));
+        assert_eq!(usable_est(Some(0), Some(200)), None);
+        assert_eq!(usable_est(None, Some(200)), None);
     }
 
     #[test]

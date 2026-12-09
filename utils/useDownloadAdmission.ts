@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useIsFocused } from 'expo-router';
 import { maglevEngine, type FreeSpace } from 'maglev-engine';
 import { useEngineTelemetry } from '../context/EngineContext';
 import { admissionFree, admit, biggestPending, pendingNeedOf, usableEstimate, type AdmissionOutcome, type PendingHolder } from './admission';
@@ -48,15 +48,19 @@ export function useFreeSpace(active: boolean, key?: unknown): { free: FreeSpace 
   return { free, recheck };
 }
 
-/** While `when` holds, reads free space again every few seconds (only while the app is in front). */
+/**
+ * While `when` holds, reads free space again every few seconds, only while the app is in front and this screen is
+ * focused (a sheet left open under Free up space or another screen stops; coming back reads at once, see useFreeSpace).
+ */
 export function useSpaceRecheck(when: boolean, recheck: () => Promise<void>): void {
+  const focused = useIsFocused();
   useEffect(() => {
-    if (!when) return;
+    if (!when || !focused) return;
     const id = setInterval(() => {
       if (AppState.currentState === 'active') void recheck();
     }, SPACE_RECHECK_MS);
     return () => clearInterval(id);
-  }, [when, recheck]);
+  }, [when, focused, recheck]);
 }
 
 export interface DownloadAdmission {

@@ -51,16 +51,16 @@ async function main() {
   const { admissionCaption } = await import('../utils/admissionCopy.ts');
   const MB = 1024 ** 2;
   const tight = admit({ freeBytes: 2252 * MB, pendingNeed: 1400 * MB, stagingFactor: 1, selectionBytes: 11 * MB });
-  const cap = admissionCaption(tight, 1400 * MB);
+  const cap = admissionCaption(tight, 1400 * MB, 1024 * MB);
   check('tight with pending downloads says "after your other downloads finish"', /free after your other downloads finish/.test(cap || ''), String(cap));
-  check('tight caption names the pending need and the 200 MB margin', /1\.4 GB still to come/.test(cap || '') && /200 MB kept spare/.test(cap || ''), String(cap));
+  check('tight caption names the pending need and the real reserve', /1\.4 GB still to come/.test(cap || '') && /1\.\d GB kept spare/.test(cap || ''), String(cap));
   const tightAlone = admit({ freeBytes: 1000 * MB, pendingNeed: 0, stagingFactor: 1, selectionBytes: 100 * MB });
-  check('tight without pending downloads does not mention them', !/other downloads/.test(admissionCaption(tightAlone, 0) || ''));
+  check('tight without pending downloads does not mention them', !/other downloads/.test(admissionCaption(tightAlone, 0, 500 * MB) || ''));
   // Doesn't fit: one number, the space to free, never a "free" figure (Maglev keeps part of the phone's free space,
   // so a "free" figure disagrees with Android's Settings). Seen on a phone: "Needs 123 MB, 242 MB free" refused a
   // 123 MB torrent, because the shown figure left out what the other downloads still needed.
   const no = admit({ freeBytes: 500 * MB, pendingNeed: 100 * MB, stagingFactor: 1, selectionBytes: 900 * MB });
-  check('doesnt fit says how much to free and why', admissionCaption(no, 100 * MB) === 'Free up 700 MB to download this. Your other downloads are using the rest.', String(admissionCaption(no, 100 * MB)));
+  check('doesnt fit says how much to free and why', admissionCaption(no, 100 * MB, 500 * MB) === 'Free up 700 MB to download this. Your other downloads are using the rest.', String(admissionCaption(no, 100 * MB, 500 * MB)));
   const { noSpaceBody, shortfallBytes } = await import('../utils/admissionCopy.ts');
   const held = admit({ freeBytes: 2765 * MB, pendingNeed: 1400 * MB, stagingFactor: 1, selectionBytes: 1500 * MB });
   const heldBody = noSpaceBody(held, 1400 * MB);
@@ -118,19 +118,27 @@ async function main() {
   const holders = biggestPending(
     [
       { id: 't1', name: 'Fedora ISO', finished: false, includedBytes: 2 * GiB, downloadedBytes: 100 * MB },
-      { id: 't2', name: 'Paused by me', finished: false, pausedBy: 'user', includedBytes: 50 * GiB, downloadedBytes: 0 },
     ],
-    [{ id: 'd1', name: 'clip.mp4', state: 'downloading', size: 300 * MB, downloaded: 0 }],
+    [
+      { id: 'd1', name: 'clip.mp4', state: 'downloading', size: 300 * MB, downloaded: 0 },
+      { id: 'd2', name: 'Paused by me', state: 'paused', pausedBy: 'user', size: 50 * GiB, downloaded: 0 },
+    ],
   );
-  check('biggestPending names the largest holder, skipping user-paused', holders?.id === 't1' && holders.remaining === 2 * GiB - 100 * MB && holders.count === 2, JSON.stringify(holders));
+  check('biggestPending names the largest holder, skipping a user-paused link', holders?.id === 't1' && holders.remaining === 2 * GiB - 100 * MB && holders.count === 2, JSON.stringify(holders));
+  // A torrent the user paused still holds its room: its resume has no space check.
+  const pausedTorrent = biggestPending([{ id: 't9', name: 'Paused torrent', finished: false, includedBytes: 3 * GiB, downloadedBytes: 0 }], []);
+  check('a torrent holder is never offered as "Pause it"', pausedTorrent?.id === 't9' && pausedTorrent.pausable === false, JSON.stringify(pausedTorrent));
   check('biggestPending is null with nothing pending', biggestPending([], [{ id: 'd', name: 'x', state: 'finished', size: 5, downloaded: 5 }]) === null);
   const pend = 2 * GiB - 100 * MB + 300 * MB;
   const blocked = admit({ freeBytes: 2 * GiB, pendingNeed: pend, stagingFactor: 1, selectionBytes: 100 * MB });
   const named = noSpaceBody(blocked, pend, holders);
   check('no-space body names the holder and the others', /Fedora ISO needs 1\.9 GB more, and 1 other download needs 300 MB\./.test(named), named);
-  check('no-space body says pausing the holder makes room when it does', /Pause it to download this first\./.test(named), named);
+  check('no "Pause it" for a torrent holder (pausing it frees nothing)', !/Pause it/.test(named), named);
+  const runningLink = { ...holders, kind: 'download', pausable: true };
+  const namedLink = noSpaceBody(blocked, pend, runningLink);
+  check('no-space body says pausing the holder makes room when it can be paused and that is enough', /Pause it to download this first\./.test(namedLink), namedLink);
   const tooBig = admit({ freeBytes: 2 * GiB, pendingNeed: pend, stagingFactor: 1, selectionBytes: 5 * GiB });
-  check('no pause hint when pausing it would not be enough', !/Pause it/.test(noSpaceBody(tooBig, pend, holders)), noSpaceBody(tooBig, pend, holders));
+  check('no pause hint when pausing it would not be enough', !/Pause it/.test(noSpaceBody(tooBig, pend, runningLink)), noSpaceBody(tooBig, pend, runningLink));
   // The report this came from: 221 GB phone, 2.8 GB free, nothing pending, a 1-minute video (~30 MB) fits.
   const phone = admit({ freeBytes: admissionFree({ freeBytes: 2.8 * 1000 ** 3, totalBytes: 221 * 1000 ** 3 }), pendingNeed: 0, stagingFactor: 1, selectionBytes: 30 * MB });
   check('2.8 GB free on a 221 GB phone lets a 30 MB video in', phone.result !== 'DoesntFit', JSON.stringify(phone));
@@ -147,7 +155,7 @@ async function main() {
   check('lowSpaceWarning takes the downloads', /lowSpaceWarning\([^)]*downloads/.test(lowSpaceSrc.replace(/\n/g, ' ')));
   const idxSrc = fs.readFileSync(path.join(__dirname, '..', 'app', '(tabs)', 'index.tsx'), 'utf8');
   check('Transfers tab passes the downloads to lowSpaceWarning', /lowSpaceWarning\([^;]*downloads[^;]*\)/.test(idxSrc.replace(/\n/g, ' ')));
-  check('fits has no caption', admissionCaption(admit({ freeBytes: 50 * 1024 ** 3, pendingNeed: 0, stagingFactor: 1, selectionBytes: MB }), 0) === null);
+  check('fits has no caption', admissionCaption(admit({ freeBytes: 50 * 1024 ** 3, pendingNeed: 0, stagingFactor: 1, selectionBytes: MB }), 0, 500 * MB) === null);
 
   if (failed) {
     console.error(`\n${failed} failed`);

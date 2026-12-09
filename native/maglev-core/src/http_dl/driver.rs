@@ -418,7 +418,8 @@ pub fn free_space(path: &Path) -> Option<u64> {
 }
 
 /// Free and total bytes of the file system holding `path` (the nearest existing parent when the folder is not
-/// created yet), for `rules::fits`: the total sets the storage reserve. `None` when it can't be read.
+/// created yet). The total is what a stream's size estimate is checked against (`plan::usable_est`). `None` when it
+/// can't be read.
 #[cfg(unix)]
 pub fn space_at(path: &Path) -> Option<Space> {
     use std::ffi::CString;
