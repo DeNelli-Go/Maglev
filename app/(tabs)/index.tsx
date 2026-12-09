@@ -21,6 +21,7 @@ import { useSubtitleStateVersion } from '../../components/subtitles/useSubtitleS
 import { cardIconModel, type SubtitleTarget } from '../../components/subtitles/flow';
 import { recallTarget, stateFor } from '../../components/subtitles/stateStore';
 import { RefreshTrain } from '../../components/transfers/RefreshTrain';
+import { HIDDEN_SPINNER_OFFSET } from '../../constants/touches';
 import { AddMenuSheet } from '../../components/add/AddMenuSheet';
 import { ClearFinishedSheet } from '../../components/transfers/ClearFinishedSheet';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
@@ -834,7 +835,7 @@ export default function TransfersScreen() {
               scrollEventThrottle={100}
               refreshControl={
                 // The platform spinner is invisible: the Maglev train above the list is the indicator.
-                <RefreshControl refreshing={refreshing} onRefresh={pullRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" />
+                <RefreshControl refreshing={refreshing} onRefresh={pullRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" progressViewOffset={HIDDEN_SPINNER_OFFSET} />
               }
               ItemSeparatorComponent={Separator}
               ListHeaderComponent={listHeader}

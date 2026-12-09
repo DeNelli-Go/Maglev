@@ -824,7 +824,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const a128 = SRC('a', 'aac', 128);
   const sv = (src, f, m = 'variable') => JSON.stringify(AL.audioSaveOf(src, f, m));
   check('audioSaveOf: Original keeps the file\'s extension, a playlist becomes an extract', AL.audioSaveOf(o160, 'original', 'variable').ext === 'webm' && !AL.audioSaveOf(o160, 'original', 'variable').audioFormat && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'hls' }), 'original', 'variable').extractAudio === true && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'hls' }), 'original', 'variable').ext === 'm4a');
-  check('audioSaveOf: M4A is a plain download, or an extract for a playlist', sv(a128, 'm4a') === '{"ext":"m4a","extractAudio":false,"audioFormat":null,"mp3Bitrate":null}' && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'dash' }), 'm4a', 'variable').extractAudio === true);
+  check('audioSaveOf: M4A is a plain download that gets its tags, or an extract for a playlist', sv(a128, 'm4a') === '{"ext":"m4a","extractAudio":false,"audioFormat":"m4a","mp3Bitrate":null}' && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'dash' }), 'm4a', 'variable').extractAudio === true && AL.audioSaveOf(SRC('s', 'aac', 128, { stream: 'dash' }), 'm4a', 'variable').audioFormat === 'm4a');
   check('audioSaveOf: Opus asks for the Opus rewrap, MP3 for the conversion with its bitrate (0 is variable)', sv(o160, 'opus') === '{"ext":"opus","extractAudio":false,"audioFormat":"opus","mp3Bitrate":null}' && AL.audioSaveOf(o160, 'mp3', 'variable').mp3Bitrate === 0 && AL.audioSaveOf(a128, 'mp3', '320').mp3Bitrate === 320 && AL.audioSaveOf(a128, 'mp3', '96').audioFormat === 'mp3' && AL.mp3Kbps('variable') === 0 && AL.mp3Kbps('192') === 192);
 
   const withSize = (src, bytes, exact) => ({ ...src, estBytes: bytes, sizeExact: exact });
@@ -869,8 +869,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('best quality: a cap still applies (Up to 96 takes the 70 kbps Opus as .opus), and the AAC-only ladder below Opus stays AAC', bestOf(ytSrc, '96').src.codec === 'opus' && bestOf(ytSrc, '96').rung.kbps < 96 && bestOf(ytSrc.filter((x) => x.codec === 'aac')).save.ext === 'm4a');
   const aacOnly = srcOf([fmtA('a1', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 128 }), fmtA('a2', { ext: 'm4a', acodec: 'mp4a.40.5', abr: 48 })]);
   const aacBest = bestOf(aacOnly);
-  check('best quality, an AAC-only site: the top AAC as an .m4a, a plain download with no conversion', aacBest.src.id === 'a1' && aacBest.save.ext === 'm4a' && !aacBest.save.audioFormat && !aacBest.save.extractAudio, aacBest.save);
-  check('best quality, an AAC playlist: copied out as an .m4a', JSON.stringify(AL.audioSaveOf(SRC('s', 'aac', 160, { stream: 'hls' }), 'best', 'variable')) === '{"ext":"m4a","extractAudio":true,"audioFormat":null,"mp3Bitrate":null}');
+  check('best quality, an AAC-only site: the top AAC as an .m4a, a plain download that only gets its tags', aacBest.src.id === 'a1' && aacBest.save.ext === 'm4a' && aacBest.save.audioFormat === 'm4a' && !aacBest.save.extractAudio, aacBest.save);
+  check('best quality, an AAC playlist: copied out as a tagged .m4a', JSON.stringify(AL.audioSaveOf(SRC('s', 'aac', 160, { stream: 'hls' }), 'best', 'variable')) === '{"ext":"m4a","extractAudio":true,"audioFormat":"m4a","mp3Bitrate":null}');
+  check('Original on an AAC file stays the site\'s file, untagged', !AL.audioSaveOf(a128, 'original', 'variable').audioFormat);
+  const song = V.buildVideoSiteInfo({ title: 'Leja Re', id: 'x', extractor_key: 'JioSaavnSong', album: 'Leja Re', artists: ['Sandesh Shandilya', 'Dhvani Bhanushali', 'Sandesh Shandilya'], track_number: 3, formats: [] });
+  check('song tags: the artists joined once each, the album and the track number', song.artist === 'Sandesh Shandilya, Dhvani Bhanushali' && song.album === 'Leja Re' && song.trackNumber === 3, song);
+  const plainVideo = V.buildVideoSiteInfo({ title: 'T', id: 'x', extractor_key: 'Youtube', uploader: 'Chan', artist: '  ', track_number: 0, formats: [] });
+  check('song tags: none on a plain video (the uploader stays the artist the app falls back to)', plainVideo.artist === null && plainVideo.album === null && plainVideo.trackNumber === null && plainVideo.uploader === 'Chan');
   const flacSite = srcOf([fmtA('f', { ext: 'flac', acodec: 'flac', abr: 900 }), fmtA('a', { ext: 'm4a', acodec: 'mp4a.40.2', abr: 128 })]);
   const flacBest = bestOf(flacSite);
   check('best quality, a FLAC site: the FLAC is kept as it is, with no conversion', flacBest.rung.lossless && flacBest.save.ext === 'flac' && !flacBest.save.audioFormat && !flacBest.save.extractAudio, flacBest.save);

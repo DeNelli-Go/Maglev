@@ -2187,6 +2187,16 @@ export const refreshCopy = {
   checking: 'Checking',
 };
 
+/** A torrent whose downloaded files were deleted outside Maglev: the card says how many are gone, never "Done". */
+export const filesMissingCopy = {
+  /** The card's status line. A count of 0 means the engine hasn't counted yet. */
+  lead: (n: number): string => (n === 1 ? '1 file missing' : n > 1 ? `${n} files missing` : 'Files missing'),
+  /** The card's button: it opens the torrent's page, where the choice (download them again, or pick a folder) is. */
+  action: 'Fix files',
+  /** Under Fix problems → Recheck files, while files are missing: a recheck downloads them again. */
+  recheckHint: 'Missing files are downloaded again',
+};
+
 /** Said to screen readers when a copy button turns into a check (nothing is shown as a toast). */
 export const copiedCopy = {
   link: 'Link copied',

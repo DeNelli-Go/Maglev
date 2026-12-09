@@ -5,7 +5,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import Svg, { Path } from 'react-native-svg';
 import { useTheme } from '../../context/ThemeContext';
 import { spacing, type } from '../../constants/theme';
-import { REFRESH_TRAIN_MS, REFRESH_TRAIN_STEPS, REFRESH_QUICK_MS, stepped } from '../../constants/touches';
+import { REFRESH_TRAIN_MS, REFRESH_TRAIN_STEPS, REFRESH_QUICK_MS, REFRESH_MIN_CROSS_MS, stepped } from '../../constants/touches';
 import { refreshCopy } from '../../constants/copy';
 import { useReduceMotion } from '../motion';
 import { MARK_BODY, MARK_LINES, MARK_RAILS, MARK_RATIO, MARK_VIEWBOX } from '../brand/markPaths';
@@ -19,7 +19,7 @@ const STRIP_H = 28;
 /**
  * Pull to refresh on Transfers: the Maglev train crosses the strip above the list in 30 hard steps while a refresh runs.
  * It only watches `refreshing`; it never holds the refresh or the list. If the refresh is over first the train
- * finishes its crossing in a quick dash and leaves; if the crossing ends first, the still train and one word stay until the refresh ends. With "Remove animations" on it is the still train and one word.
+ * finishes its crossing (taking at least REFRESH_MIN_CROSS_MS from the start, so it is seen to cross rather than jump) and leaves; if the crossing ends first, the still train and one word stay until the refresh ends. With "Remove animations" on it is the still train and one word.
  */
 export function RefreshTrain({ refreshing }: { refreshing: boolean }) {
   const { colors } = useTheme();
@@ -31,6 +31,7 @@ export function RefreshTrain({ refreshing }: { refreshing: boolean }) {
   // The crossing is over but the refresh is not: the still train and one word stay until it ends.
   const [settled, setSettled] = useState(false);
   const p = useSharedValue(0);
+  const startedAt = useRef(0);
   const live = useRef(refreshing);
   live.current = refreshing;
 
@@ -40,6 +41,7 @@ export function RefreshTrain({ refreshing }: { refreshing: boolean }) {
       setSettled(false);
       if (reduce) return;
       cancelAnimation(p);
+      startedAt.current = Date.now();
       p.value = 0;
       p.value = withTiming(1, { duration: REFRESH_TRAIN_MS, easing: Easing.linear }, (done) => {
         if (done) scheduleOnRN(settle);
@@ -50,8 +52,9 @@ export function RefreshTrain({ refreshing }: { refreshing: boolean }) {
         setSettled(false);
         return;
       }
-      // Over already: dash the rest of the way, quickly, and go.
-      p.value = withTiming(1, { duration: REFRESH_QUICK_MS, easing: Easing.linear }, (done) => {
+      // Over already: finish the crossing and go, but take at least REFRESH_MIN_CROSS_MS from the start.
+      const left = Math.max(REFRESH_QUICK_MS, REFRESH_MIN_CROSS_MS - (Date.now() - startedAt.current));
+      p.value = withTiming(1, { duration: left, easing: Easing.linear }, (done) => {
         if (done) scheduleOnRN(hide);
       });
     }

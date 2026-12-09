@@ -20,7 +20,7 @@ export type DownloadStatsInput = Pick<
   'state' | 'downBps' | 'eta' | 'size' | 'downloaded' | 'segmentsActive' | 'segmentsMobile' | 'boostOff' | 'activeSecs' | 'finishedAt' | 'addedAt' | 'sessionBytes' | 'bytesWifi' | 'bytesMobile'
 >;
 
-// This is the link page's Detailed block. It takes only the fields it draws, so the Download page
+// This is the link page's Detailed block. It takes only the fields it draws, so the Download page look
 // sheet can render it from fixed sample data.
 /** The muted line for a download Boost skips (a site that signs links for one address). Shown in Compact too. */
 export function OneConnectionNote({ boostOff }: { boostOff?: boolean }) {

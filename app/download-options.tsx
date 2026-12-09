@@ -548,10 +548,12 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
       const joined = partsOption(picked);
       // The file the engine writes: what the ladder's save says, or MP3 / the site's own extension when there is no ladder.
       const outExt = audioSave && activeMode === 'audio' ? audioSave.ext : activeMode === 'audio' && audioFormat === 'mp3' ? 'mp3' : picked.ext;
-      // An MP3 or an Opus file carries the video's title, its channel and its thumbnail. The thumbnail is fetched to a
-      // cache file the engine copies when the download is added, so the file goes again right after.
+      // An MP3, an Opus file or an M4A carries the video's title, its artist, its album and its thumbnail. The thumbnail
+      // is fetched to a cache file the engine copies when the download is added, so the file goes again right after.
       // Best quality converts too when the best file is Opus (the rewrap), so it is the save that says so, not the chip.
-      const savedConversion = audioSave ? audioSave.audioFormat : audioFormat === 'mp3' ? 'mp3' : null;
+      // With no ladder, an Audio only row taken out of a video or a playlist ends as an M4A Maglev writes, so it is tagged.
+      const rowM4a = !!(picked.extractAudio || picked.stream || picked.ext.toLowerCase() === 'm4a');
+      const savedConversion = audioSave ? audioSave.audioFormat : audioFormat === 'mp3' ? 'mp3' : rowM4a ? 'm4a' : null;
       const convertTo = activeMode === 'audio' && !joined ? savedConversion : null;
       const cover = convertTo ? await fetchCover(info.thumbnail, info.id || String(readAt)) : null;
       const coverFile = coverPath(cover);
@@ -571,14 +573,17 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
           ...(folderPath ? { folder: folderPath } : {}),
         };
-        // A site that only streams: the row is a playlist, saved by the stream path. Its MP3 options go along, since the
-        // sound is converted after the stream is saved, just as for a plain file.
+        // A site that only streams: the row is a playlist, saved by the stream path. Its MP3 and tag options go along,
+        // since the sound is converted or tagged after the stream is saved, just as for a plain file.
+        const artist = info.artist ?? info.uploader;
         const withMp3 = convertTo
           ? {
               audioFormat: convertTo,
               ...(convertTo === 'mp3' ? { mp3Bitrate: audioSave?.mp3Bitrate ?? mp3Kbps(mp3Rate) } : {}),
               audioTitle: info.title,
-              ...(info.uploader ? { audioArtist: info.uploader } : {}),
+              ...(artist ? { audioArtist: artist } : {}),
+              ...(info.album ? { audioAlbum: info.album } : {}),
+              ...(info.trackNumber ? { audioTrack: info.trackNumber } : {}),
               ...(coverFile ? { audioCoverPath: coverFile } : {}),
             }
           : {};
@@ -587,7 +592,9 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
           : await startDownload(picked.video.url, {
               ...base,
               // A joined pair is fetched in ranged chunks by the stream code, which takes no parts; a single file takes the setting.
-              ...(joined ? { parts: joined } : picked.extractAudio && !convertTo ? { extractAudio: true, ...partsSegments() } : partsSegments()),
+              // An M4A taken out of a video still says so: the engine keeps a plain sound file as it is when the tags
+              // can't be written, but must copy a video's sound out.
+              ...(joined ? { parts: joined } : picked.extractAudio && (!convertTo || convertTo === 'm4a') ? { extractAudio: true, ...partsSegments() } : partsSegments()),
               ...withMp3,
             });
       } finally {
