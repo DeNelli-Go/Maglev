@@ -1,3 +1,4 @@
+import { canInstallApks } from './installFlag.ts';
 import type { PixelIconName } from '../components/PixelIcon';
 
 export type FileKind = 'video' | 'audio' | 'image' | 'archive' | 'doc' | 'app' | 'disc' | 'other';
@@ -19,6 +20,16 @@ for (const [kind, exts] of Object.entries(KINDS)) for (const e of exts) BY_EXT.s
 export function fileKind(path: string): FileKind {
   const m = /\.([A-Za-z0-9]+)$/.exec(path);
   return (m && BY_EXT.get(m[1].toLowerCase())) || 'other';
+}
+
+/** True for a file the system installer takes. Bundles (xapk, apks, aab) need other tools, so only .apk. */
+export function isApk(path: string): boolean {
+  return /\.apk$/i.test(path);
+}
+
+/** The Open button's word: Install for an APK when this build may install, Open for everything else. */
+export function openLabel(path: string): 'Install' | 'Open' {
+  return isApk(path) && canInstallApks() ? 'Install' : 'Open';
 }
 
 const GLYPH: Record<FileKind, PixelIconName> = {

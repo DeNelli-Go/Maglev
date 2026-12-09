@@ -101,9 +101,15 @@ internal object AudioAdd {
         /** The size the download itself takes, for the space check; null when the site states none. */
         val needBytes: Long? get() = plan?.source?.estBytes ?: row?.estBytes
 
-        /** Opus and MP3 carry a title, an artist and a cover; M4A and an original file are saved as they come. */
-        val wantsCover: Boolean get() = plan?.save?.audioFormat != null || (plan == null && prefs.format == "mp3")
+        /** Opus, MP3 and M4A carry a title, an artist and a cover; an original file is saved exactly as it comes. */
+        val wantsCover: Boolean get() = plan?.save?.audioFormat != null || (plan == null && (prefs.format == "mp3" || (row != null && AudioAdd.tagsM4a(row))))
     }
+
+    /**
+     * True when the Audio only row ends as an M4A Maglev writes (the sound taken out of a video, or a playlist's AAC
+     * copied out), which then carries tags. A plain sound file of another kind is kept as it is.
+     */
+    internal fun tagsM4a(row: VideoSiteInfo.Option): Boolean = row.stream != null || row.extractAudio || row.ext.equals("m4a", ignoreCase = true)
 
     /** Null when the read has nothing Maglev can save as Audio. */
     fun choose(info: VideoSiteInfo.Info, prefs: QuickSharePrefs.AudioPrefs): Choice? {
@@ -126,11 +132,12 @@ internal object AudioAdd {
             else EngineHost.addDownload(source.part.url, opts)
         }
         val row = choice.row ?: return mapOf("ok" to false, "code" to "SITE_NO_FORMAT")
-        // No sound-only file to choose between: today's Audio only row. Only an MP3 setting changes it, into an MP3 that
-        // carries the video's title, its channel and its picture.
+        // No sound-only file to choose between: today's Audio only row. An M4A it ends as carries the video's title, its
+        // channel and its picture as tags; an MP3 setting makes it an MP3 that carries them.
         if (choice.prefs.format != "mp3") {
-            return if (row.stream != null) VideoStreams.add(info, row, pageUrl, folder, extra, batch = batch, noSite = noSite)
-            else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch, noSite = noSite) + extra)
+            val tags: Map<String, Any?> = if (tagsM4a(row)) AudioLadder.tagOptions(info, coverPath) + ("audioFormat" to "m4a") else emptyMap()
+            return if (row.stream != null) VideoStreams.add(info, row, pageUrl, folder, tags + extra, batch = batch, noSite = noSite)
+            else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch, noSite = noSite) + tags + extra)
         }
         val base = LinkedHashMap(VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch, "mp3", noSite = noSite))
         // The converter implies the extraction, as the Download options screen sends it.
@@ -139,9 +146,7 @@ internal object AudioAdd {
         val mp3 = LinkedHashMap<String, Any?>(extra)
         mp3["audioFormat"] = "mp3"
         mp3["mp3Bitrate"] = AudioLadder.mp3Kbps(choice.prefs.mp3)
-        mp3["audioTitle"] = info.title
-        info.uploader?.takeIf { it.isNotEmpty() }?.let { mp3["audioArtist"] = it }
-        coverPath?.let { mp3["audioCoverPath"] = it }
+        mp3.putAll(AudioLadder.tagOptions(info, coverPath))
         return if (row.stream != null) VideoStreams.addStream(base + mp3, row.video.url, row.height, true)
         else EngineHost.addDownload(row.video.url, base + mp3)
     }

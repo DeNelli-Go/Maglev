@@ -15,7 +15,9 @@
  *   3. Do not call haptic() inside useEffect. Call it from the handler that caused it.
  *   4. Nothing outside this file imports expo-haptics (scripts/test-haptics.js enforces all of this).
  *
- * There is no haptics preference in Settings, so none is read here.
+ * The one preference is Settings → Appearance → Vibration. SettingsProvider keeps setHapticsEnabled() in line with it, so
+ * haptic() (called from handlers, outside React) reads a plain flag. Off means no buzz from any verb, finish tick included.
+ * Notification vibration is Android's own per-channel setting and is not touched here.
  */
 import * as Haptics from 'expo-haptics';
 import { AppState } from 'react-native';
@@ -23,8 +25,16 @@ import { AppState } from 'react-native';
 export const HAPTIC_VERBS = ['select', 'tap', 'commit', 'done', 'warn', 'fail'] as const;
 export type HapticVerb = (typeof HAPTIC_VERBS)[number];
 
+let hapticsEnabled = true;
+
+/** Called by SettingsProvider whenever the Vibration setting loads or changes. */
+export function setHapticsEnabled(on: boolean): void {
+  hapticsEnabled = on;
+}
+
 /** Safe on web, in Node tests and on hardware without a vibration motor: it never throws. */
 export function haptic(verb: HapticVerb): void {
+  if (!hapticsEnabled) return;
   try {
     switch (verb) {
       case 'select':
@@ -66,7 +76,7 @@ let lastFinishTick: number | null = null;
 /**
  * The finish moment's tick: one light tap when a download's card flips to its check. It comes from the engine, not a
  * press, so it is the one buzz allowed without a user action; the gate keeps it to the screen the person is looking at.
- * Reduce motion does not mute it: no haptic in the app is tied to that setting.
+ * Reduce motion does not mute it; the Vibration setting does, because haptic() checks it.
  */
 export function finishTick(screenVisible: boolean): void {
   const now = Date.now();

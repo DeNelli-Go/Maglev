@@ -124,12 +124,13 @@ fn with_extension(name: &str, ext: &str) -> String {
     format!("{stem}.{ext}")
 }
 
-/// The file extension of an `audio_format` that converts the sound (`mp3`, `opus`); `None` for the formats that keep the
-/// site's sound as it is.
+/// The file extension of an `audio_format` that has a post-step (`mp3`, `opus`, and `m4a`, which writes the tags);
+/// `None` when the site's sound is kept as it is.
 fn convert_ext(format: Option<&str>) -> Option<&'static str> {
     match format {
         Some("mp3") => Some("mp3"),
         Some("opus") => Some("opus"),
+        Some("m4a") => Some("m4a"),
         _ => None,
     }
 }
@@ -156,7 +157,14 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
         ));
     }
     match o.audio_format.as_deref() {
-        None | Some("m4a") => {}
+        None => {}
+        // M4A keeps the site's AAC sound and writes the tags into it afterwards, a post-step like Opus. A plain file that
+        // is already the sound is kept as it is when the tags can't be written; a stream's or a video's sound is copied
+        // out as before.
+        Some("m4a") => {
+            o.audio_as_is = !o.extract_audio && o.stream.is_none();
+            o.extract_audio = true;
+        }
         Some("mp3") => {
             if !crate::mp3::kbps_allowed(o.mp3_bitrate.unwrap_or(0)) {
                 return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
@@ -1506,10 +1514,11 @@ impl Downloads {
                     r.extract_audio,
                     r.stream.is_some(),
                     r.sort_folders.clone(),
+                    r.subfolder.clone(),
                 )
             })
         });
-        let Some((base, req_name, sort_cat, extract_audio, is_stream, frozen)) = snap else {
+        let Some((base, req_name, sort_cat, extract_audio, is_stream, frozen, sub)) = snap else {
             return Ok(());
         };
         let effective_name = req_name.as_deref().unwrap_or(probed_name);
@@ -1521,9 +1530,10 @@ impl Downloads {
             extract_audio,
             is_stream,
         );
-        if let Some(tf) = type_folder {
+        if type_folder.is_some() || sub.is_some() {
+            let tf = type_folder.unwrap_or_default();
             let (dir, sorted_into, sort_fallback) = tokio::task::block_in_place(|| {
-                crate::relocate::resolve_type_subfolder(Path::new(&base), &tf)
+                crate::relocate::resolve_type_subfolder_in(Path::new(&base), &tf, sub.as_deref())
             })
             .map_err(|_| ProbeFail::Enospc)?;
             let mut inner = self.inner.lock();

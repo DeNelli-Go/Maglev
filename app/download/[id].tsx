@@ -87,7 +87,7 @@ function barTone(d: DownloadSnapshot): ProgressTone {
 export default function DownloadScreen() {
   const { colors } = useTheme();
   const { settings } = useSettings();
-  // Compact or Detailed, from Settings > Appearance > Download page.
+  // Compact or Detailed, from Settings > Appearance > Download page look.
   const compact = settings.appearance.telemetryDensity === 'COMPACT';
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();

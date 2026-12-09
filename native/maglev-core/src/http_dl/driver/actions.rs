@@ -35,8 +35,17 @@ impl Downloads {
             .map(sanitize_filename)
             .map(|n| if let Some(ext) = convert_ext { with_extension(&n, ext) } else { n });
         let should_sort = opts.sort.unwrap_or_else(|| self.sort_config.lock().enabled);
+        // A playlist or album's own folder. A sorted download puts it inside the type folder once that is known (after the
+        // probe); an unsorted one has it now, below the download folder.
+        let subfolder = opts.subfolder.as_deref().map(crate::config::clean_folder_name).filter(|s| !s.is_empty());
         let (folder, stored_base, sort_pending, sort_category, sorted_into, sort_fallback) = if should_sort {
             (base_folder.clone(), Some(base_folder.clone()), true, opts.category.clone(), None, false)
+        } else if let Some(sub) = subfolder.as_deref() {
+            // A folder that can't be made (or a full disk, which the first write reports again) leaves the file in the download folder.
+            match crate::relocate::resolve_type_subfolder(Path::new(&base_folder), sub) {
+                Ok((dir, into, fell_back)) => (dir.to_string_lossy().into_owned(), None, false, None, into, fell_back),
+                Err(_) => (base_folder.clone(), None, false, None, None, false),
+            }
         } else {
             (base_folder.clone(), None, false, None, None, false)
         };
@@ -101,6 +110,7 @@ impl Downloads {
                 sort_pending,
                 sorted_into,
                 sort_fallback,
+                subfolder: if sort_pending { subfolder.clone() } else { None },
                 sort_category,
                 sort_folders,
                 video: opts.video.clone().filter(|v| !v.origin.is_empty()),
@@ -126,6 +136,9 @@ impl Downloads {
                     title: clip_text(opts.audio_title.as_deref(), 200),
                     artist: clip_text(opts.audio_artist.as_deref(), 200),
                     cover_path: opts.audio_cover_path.clone().unwrap_or_default(),
+                    album: clip_text(opts.audio_album.as_deref(), 200),
+                    track: opts.audio_track.unwrap_or(0).min(u16::MAX as u32),
+                    as_is: opts.audio_as_is,
                 }),
                 timing: Timing::new(),
                 stream: opts.stream.as_ref().map(|s| StreamRec {

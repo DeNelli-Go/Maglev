@@ -207,18 +207,57 @@ class VideoSitesTest {
     }
 
     @Test fun jioSaavnAlbumsAndListsArePlaylists() {
+        val hosts = VideoHosts.parse(java.io.File("../../../constants/videoHosts.json").readText())
         for (u in listOf(
             "https://www.jiosaavn.com/album/96/buIOjYZDrNA_",
             "https://www.jiosaavn.com/s/playlist/2279fbe391defa793ad7076929a2f5c9/mood-english/LlJ8ZWT1ibN5084vKHRj2Q__",
             "https://www.jiosaavn.com/featured/taaza-tunes/Me5RridRfDk_",
             "https://www.jiosaavn.com/artist/krsna-songs/rYLBEve2z3U_",
         )) {
-            assertTrue(u, VideoHosts.isJioSaavnList(u))
-            assertTrue(u, VideoHosts.isPlaylist(u))
+            assertTrue(u, VideoHosts.isSongList(hosts, u))
+            assertTrue(u, VideoHosts.isPlaylist(hosts, u))
         }
-        assertFalse(VideoHosts.isPlaylist("https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk"))
-        assertFalse(VideoHosts.isPlaylist("https://evil.test/album/a/b"))
-        assertTrue(VideoHosts.isPlaylist("https://www.youtube.com/playlist?list=PL123"))
+        assertFalse(VideoHosts.isPlaylist(hosts, "https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk"))
+        assertFalse(VideoHosts.isPlaylist(hosts, "https://evil.test/album/a/b"))
+        assertTrue(VideoHosts.isPlaylist(hosts, "https://www.youtube.com/playlist?list=PL123"))
+    }
+
+    /** The same music-link table as scripts/test-video-sites.js: [link, video page, music site, song list, playlist]. */
+    @Test fun musicLinksReadAsTheTableSays() {
+        val hosts = VideoHosts.parse(java.io.File("../../../constants/videoHosts.json").readText())
+        val table = listOf(
+            listOf("https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy", true, true, false, false),
+            listOf("https://soundcloud.com/ethmusic/sets/summer-mix", true, true, true, true),
+            listOf("https://soundcloud.com/ethmusic/sets/summer-mix/s-AbC123", true, true, true, true),
+            listOf("https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy/s-AbC123", true, true, false, false),
+            listOf("https://on.soundcloud.com/AbCd123", true, true, false, false),
+            listOf("https://soundcloud.com/ethmusic/likes", false, true, false, false),
+            listOf("https://soundcloud.com/ethmusic/likes/s-AbC123", false, true, false, false),
+            listOf("https://soundcloud.com/ethmusic/tracks", false, true, false, false),
+            listOf("https://soundcloud.com/ethmusic/info", false, true, false, false),
+            listOf("https://soundcloud.com/ethmusic", false, true, false, false),
+            listOf("https://music.youtube.com/watch?v=MgNrAu2pzNs&si=x", true, true, false, false),
+            listOf("https://music.youtube.com/browse/MPREb_gTAcphH99wE", true, true, true, true),
+            listOf("https://music.youtube.com/playlist?list=OLAK5uy_kAbC123", true, true, false, true),
+            listOf("https://music.youtube.com/playlist?list=RDCLAK5uy_kAbC123", true, true, false, true),
+            listOf("https://music.youtube.com/playlist?list=RDabc123", true, true, false, false),
+        )
+        for (row in table) {
+            val u = row[0] as String
+            assertEquals(u, row[1], VideoHosts.videoPage(hosts, u) != null)
+            assertEquals(u, row[2], VideoHosts.isMusic(hosts, u))
+            assertEquals(u, row[3], VideoHosts.isSongList(hosts, u))
+            assertEquals(u, row[4], VideoHosts.isPlaylist(hosts, u))
+        }
+        assertTrue(VideoHosts.isYouTubePlaylist("https://www.youtube.com/playlist?list=RDCLAK5uy_kAbC123"))
+        assertFalse(VideoHosts.isYouTubePlaylist("https://www.youtube.com/playlist?list=RDabc123"))
+    }
+
+    @Test fun aBadListPatternDropsOnlyThatField() {
+        val text = """{"hosts":[{"host":"a.test","name":"A","path":"^/v/\\d+","list":"^/(unclosed"},{"host":"b.test","name":"B","path":"^/(bad"}]}"""
+        val hosts = VideoHosts.parse(text)
+        assertEquals(listOf("a.test"), hosts.map { it.host })
+        assertNull(hosts[0].list)
     }
 
     @Test fun aListEntryLosesYtDlpsOwnFragment() {

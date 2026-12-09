@@ -477,16 +477,17 @@ const ALL_SETTINGS: SettingEntry[] = [
     "font size",
   ],
   ),
-  // The row is named "Download page"; the ListRow title matches, so opening it scrolls to the row and does not open the sheet.
+  // The row is named "Download page look"; the ListRow title matches, so opening it scrolls to the row and does not open the sheet.
   e(
     "appearance-transfer-details",
-    "Download page",
+    "Download page look",
     "interface",
     "Appearance",
     [
       "compact",
       "detailed",
       "download page",
+      "download page look",
       "transfer page",
       "details",
       "stats",
@@ -2494,6 +2495,20 @@ const ALL_SETTINGS: SettingEntry[] = [
   ],
   ),
   e(
+    "about-website",
+    "Website",
+    "about",
+    "About",
+    ["website", "homepage", "site", "web", "link"],
+  ),
+  e(
+    "about-privacy",
+    "Privacy policy",
+    "about",
+    "About",
+    ["privacy", "data", "policy", "tracking"],
+  ),
+  e(
     "about-open-source-licence",
     "Open-source licence",
     "about",
@@ -2544,6 +2559,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     "interface",
     "Appearance",
     ["swipe", "gesture", "slide", "pause", "resume", "remove", "delete", "transfers", "downloads", "list"],
+  ),
+  e(
+    "appearance-vibration",
+    "Vibration",
+    "interface",
+    "Appearance",
+    ["vibration", "haptic", "haptics", "buzz", "vibrate", "feedback"],
   ),
   e(
     "appearance-file-icons",
@@ -2778,6 +2800,22 @@ const ALL_SETTINGS: SettingEntry[] = [
       "japanese",
       "subtitles or dub",
     ],
+    undefined,
+  ),
+  e(
+    "video-sites-playlist-folders",
+    "Playlists get their own folder",
+    "video-sites",
+    "Video sites",
+    ["playlist", "album", "folder", "subfolder", "own folder", "youtube playlist", "jiosaavn", "music album", "organize", "group"],
+    undefined,
+  ),
+  e(
+    "video-sites-playlist-numbering",
+    "Number files in playlist order",
+    "video-sites",
+    "Video sites",
+    ["playlist", "album", "number", "numbered", "order", "track number", "01", "file names", "sort by position"],
     undefined,
   ),
   e(

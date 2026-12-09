@@ -21,6 +21,7 @@ import { useSubtitleStateVersion } from '../../components/subtitles/useSubtitleS
 import { cardIconModel, type SubtitleTarget } from '../../components/subtitles/flow';
 import { recallTarget, stateFor } from '../../components/subtitles/stateStore';
 import { RefreshTrain } from '../../components/transfers/RefreshTrain';
+import { HIDDEN_SPINNER_OFFSET } from '../../constants/touches';
 import { ClipboardChip } from '../../components/transfers/ClipboardChip';
 import { AddMenuSheet } from '../../components/add/AddMenuSheet';
 import { ClearFinishedSheet } from '../../components/transfers/ClearFinishedSheet';
@@ -47,6 +48,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing } from '../../constants/theme';
 import { pickMainFile } from '../../utils/mainFile';
+import { openWithHelp } from '../../utils/openFile';
 import { takeNextShared } from '../../utils/shareQueue';
 import type { DownloadAction } from '../../utils/downloadCopy';
 import { BulkVerb, bulkSummary, selectionKey, splitSelection } from '../../utils/bulkSummary';
@@ -367,9 +369,7 @@ export default function TransfersScreen() {
         .then((res) => {
           const main = res.ok ? pickMainFile(res.files).main : null;
           if (!main) return toDetail();
-          return maglevEngine.openFile(id, main.index).then((opened) => {
-            if (!opened.ok) showNotice({ message: opened.debugMessage || 'No app can open this file.' });
-          });
+          return openWithHelp(() => maglevEngine.openFile(id, main.index), { showNotice, showFolder: () => maglevEngine.openFolder(id) }).then(() => undefined);
         })
         .catch(toDetail);
     },
@@ -739,7 +739,7 @@ export default function TransfersScreen() {
               onScrollBeginDrag={closeOpenSwipe}
               refreshControl={
                 // The platform spinner is invisible: the Maglev train above the list is the indicator.
-                <RefreshControl refreshing={refreshing} onRefresh={pullRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" />
+                <RefreshControl refreshing={refreshing} onRefresh={pullRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" progressViewOffset={HIDDEN_SPINNER_OFFSET} />
               }
               ItemSeparatorComponent={Separator}
               contentContainerStyle={listContentStyle}
