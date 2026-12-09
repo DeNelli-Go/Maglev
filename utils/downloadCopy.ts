@@ -26,6 +26,7 @@ export type DownloadActionKind =
   | 'restart'
   | 'downloadAgain'
   | 'newLink'
+  | 'pasteAnother'
   | 'freshLink'
   | 'allowDevice'
   | 'remove'
@@ -466,6 +467,8 @@ const A = {
   open: { kind: 'open', icon: 'external', label: 'Open' },
   install: { kind: 'open', icon: 'file-app', label: 'Install' },
   newLink: { kind: 'newLink', icon: 'link', label: 'Paste new link' },
+  // A share link with no file behind it can't take a new link (that keeps the bytes of the same file): Add a link opens.
+  pasteAnother: { kind: 'pasteAnother', icon: 'link', label: 'Paste another link' },
   freshLink: { kind: 'freshLink', icon: 'retry', label: 'Update' },
   debridFresh: { kind: 'freshLink', icon: 'retry', label: 'Get a fresh link' },
   remove: { kind: 'remove', icon: 'trash', label: 'Remove' },
@@ -520,8 +523,10 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
         case 'notAFile':
         case 'checksum':
         case 'localBlocked':
-        case 'shareNoFile':
           return [A.remove];
+        // A folder, a Docs file, a deleted file or a wrong link: the file is behind another link.
+        case 'shareNoFile':
+          return [A.pasteAnother, A.remove];
         case 'authRequired':
         case 'linkRefused':
           return [A.newLink];
@@ -580,6 +585,7 @@ export function actionRoute(kind: DownloadActionKind, route?: string | null): st
   if (kind === 'pickFolder') return '/settings/storage';
   if (kind === 'openNetworkSettings') return route || '/settings/network';
   if (kind === 'freeSpace') return '/free-space';
+  if (kind === 'pasteAnother') return '/add-download';
   return null;
 }
 

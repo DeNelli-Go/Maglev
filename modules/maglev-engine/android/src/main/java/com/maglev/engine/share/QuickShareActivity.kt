@@ -155,7 +155,10 @@ class QuickShareActivity : Activity() {
         // Any other link that came through the alias is a page: it opens in Maglev's browser with the rules of a tapped link
         // (the same route as Find videos), with no card and no request from here. A link that is really a file is caught by
         // the browser's own download handling.
-        if (aliasLink != null && cls.kind == ShareKind.WEB_PAGE) {
+        // A cloud share link (Drive, MediaFire, OneDrive) is the exception: the browser would only show the host's page, so
+        // it takes the server check below, which asks the same host the browser would have opened.
+        val aliasShare = aliasLink != null && QuickShareAdd.isCloudShareLink(aliasLink)
+        if (aliasLink != null && cls.kind == ShareKind.WEB_PAGE && !aliasShare) {
             launchApp("maglev://browser?url=" + Uri.encode(aliasLink))
             return
         }
@@ -175,8 +178,9 @@ class QuickShareActivity : Activity() {
             return
         }
         // A link whose name doesn't say what it is (10Mb.dat, /get?id=5) may still be a file: ask its server before
-        // calling it a page. A BROWSABLE VIEW can come from a web page, which must not make Maglev send requests.
-        checking = cls.kind == ShareKind.WEB_PAGE && !fromBrowser
+        // calling it a page. A BROWSABLE VIEW can come from a web page, which must not make Maglev send requests, so a share
+        // link there waits on the page card too (Find videos opens it on a tap). Open with on a share link asks (above).
+        checking = cls.kind == ShareKind.WEB_PAGE && (!fromBrowser || aliasShare)
         val c = QuickShareCard(this, QuickShareCard.palette(this, QuickSharePrefs.appearanceMode(applicationContext)), ::onAction, ::finish)
         card = c
         setContentView(c.view)
@@ -580,8 +584,10 @@ class QuickShareActivity : Activity() {
                     checking -> CardState(Glyph.PAGE, QuickShareText.CHECKING, host(cls.source), null, null, close, null, busy = true)
                     // A Drive folder, a private OneDrive file: the engine's words and the button Add a link gives them, never
                     // "Couldn't check" or Find videos. Paste another link opens Add a link; a quota or a changed page can retry.
+                    // The engine's sentence is too long for the one-line title: a short title, and the whole sentence in the
+                    // warning slot, which wraps.
                     shareProblem != null -> CardState(
-                        Glyph.WARNING, shareProblem!!.message, host(cls.source), null, null,
+                        Glyph.WARNING, QuickShareText.shareTitle(shareProblem!!.code), host(cls.source), null, shareProblem!!.message,
                         if (shareProblem!!.final) CardButton(CardAction.PASTE_ANOTHER, QuickShareText.PASTE_ANOTHER)
                         else CardButton(CardAction.TRY_AGAIN, QuickShareText.TRY_AGAIN),
                         close,

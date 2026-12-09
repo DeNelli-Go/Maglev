@@ -119,6 +119,13 @@ row "Share, YouTube Music album"    link -a android.intent.action.SEND -t text/p
 # Open with (the browser alias): a song waits on the card for a tap; any other page opens in Maglev's browser, no card.
 ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, SoundCloud track" link -a android.intent.action.VIEW -d "https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy"
 ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, unlisted page"    app -a android.intent.action.VIEW -d "https://www.dailymotion.com/video/x8j3n0a"
+# A cloud share link through Open with (chat and mail apps): the card asks the engine (a file card or the host's words),
+# never Maglev's browser. A tapped link from a web page (BROWSABLE) shows the page card and sends nothing until a tap.
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, Drive share link"  link -a android.intent.action.VIEW -d "https://drive.google.com/file/d/1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb/view?usp=sharing"
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, MediaFire"         link -a android.intent.action.VIEW -d "https://www.mediafire.com/file/k4makp2pk726bmb/Fonts.zip/file"
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, OneDrive folder"   link -a android.intent.action.VIEW -d "https://1drv.ms/f/s!AkSxI62eEcpbgQB3Zx9d4yXQnOqR"
+row "Drive share link, BROWSABLE VIEW" link -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "https://drive.google.com/file/d/1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb/view?usp=sharing"
+row "OneDrive link, BROWSABLE VIEW"    link -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "https://1drv.ms/u/s!AkSxI62eEcpbiHLweuem6riY6lVK"
 # A maglev:// route Maglev can't read: the only hand-off allowed to close silently.
 row "Unreadable maglev:// route"   closed -d "maglev://not-a-route"
 
