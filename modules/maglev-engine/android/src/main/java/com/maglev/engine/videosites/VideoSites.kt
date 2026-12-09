@@ -863,13 +863,14 @@ object VideoSites {
         if (read.queueId != null && requestedVideoMissing(raw, position)) throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         val cookies = HashMap<String, String>()
         val trimmed = trim(raw, position, cookies)
-        // Some sites (TikTok) only serve a link with the cookies its page set: the downloader gets them from here.
-        val keepsCookies = ReadCookies.noteRead(cookies)
         // A post with neither a video nor a photo: what yt-dlp would have said without --ignore-no-formats-error.
         if ((trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && !trimmed.has("images") && keepsPhotos(read.url)) {
             throw VideoSitesException(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
         }
         checkReadable(trimmed)?.let { throw it }
+        // Some sites (TikTok) only serve a link with the cookies its page set: the downloader gets them from here. Only a
+        // read that is answered takes one of the kept reads, so failed reads never push out a good read's cookies.
+        val keepsCookies = ReadCookies.noteRead(cookies)
         val text = trimmed.toString()
         // A tweet's answer is cached by photosOr once its photos are looked for: caching it now would hand a video-only answer to a second reader meanwhile.
         // An answer whose links need the read's cookies is never cached (see [Answer]).

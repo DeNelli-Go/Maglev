@@ -83,7 +83,8 @@ object ReadCookies {
             for (side in listOf("video", "audio")) ((parts[side] as? Map<*, *>)?.get("url") as? String)?.let { links += it }
         }
         val ours = LinkedHashMap<String, String>()
-        for (l in links) for (c in forLink(l, nowMs)) ours.putIfAbsent(c.host, c.cookie)
+        // Two links on one host (a joined pair) may carry different cookies: both go, the first link's value winning a name both have.
+        for (l in links) for (c in forLink(l, nowMs)) ours[c.host] = ours[c.host]?.let { joinCookies(it, c.cookie) } ?: c.cookie
         if (ours.isEmpty()) return
         val headers = LinkedHashMap<String, Any?>()
         (opts["headers"] as? Map<*, *>)?.forEach { (k, v) -> headers[k.toString()] = v }
@@ -96,12 +97,20 @@ object ReadCookies {
         opts["headers"] = headers
     }
 
+    /** One `Cookie` header of [a]'s cookies, then those of [b] whose names [a] lacks. Values never hold `;` (`validValue`). */
+    private fun joinCookies(a: String, b: String): String {
+        val names = a.split("; ").map { it.substringBefore('=') }.toSet()
+        val extra = b.split("; ").filter { it.isNotEmpty() && it.substringBefore('=') !in names }
+        return if (extra.isEmpty()) a else (listOf(a) + extra).joinToString("; ")
+    }
+
     /**
      * The attributes yt-dlp writes after each cookie (`YoutubeDL._calc_headers`: Domain, Path, Secure, Expires and
-     * Version), plus Max-Age. Any other `name=value` is a cookie of that name, and so is the first pair whatever its
-     * name: a site may call a cookie `SameSite` or `Comment`.
+     * Version, spelled so), plus Max-Age. Each is read once per cookie and only in that spelling: any other
+     * `name=value` is a cookie of that name (a cookie called `path`, or a second `Path` after its cookie's own), and so
+     * is the first pair whatever its name: a site may call a cookie `SameSite` or `Comment`.
      */
-    private val ATTRS = setOf("domain", "path", "expires", "max-age", "version")
+    private val ATTRS = setOf("Domain", "Path", "Expires", "Max-Age", "Version")
 
     private class Parsed(val name: String, val value: String) {
         /** The cookie's domain without its leading dot, or null for the link's host. */
@@ -112,6 +121,8 @@ object ReadCookies {
         /** Unix seconds, or null for a cookie that lives as long as the session. */
         var expires: Long? = null
         var maxAge: Long? = null
+        /** The attributes read for this cookie so far; a repeat starts a new cookie. */
+        val attrs = HashSet<String>()
     }
 
     /**
@@ -139,14 +150,14 @@ object ReadCookies {
                 continue
             }
             val v = part.substring(eq + 1).trim()
-            if (cur != null && lower in ATTRS) {
-                when (lower) {
-                    "domain" -> {
+            if (cur != null && key in ATTRS && cur.attrs.add(key)) {
+                when (key) {
+                    "Domain" -> {
                         cur.wide = v.startsWith('.')
                         cur.domain = v.trimStart('.').lowercase().trimEnd('.').ifEmpty { null }
                     }
-                    "expires" -> cur.expires = expiresOf(v)
-                    "max-age" -> cur.maxAge = v.toLongOrNull()
+                    "Expires" -> cur.expires = expiresOf(v)
+                    "Max-Age" -> cur.maxAge = v.toLongOrNull()
                 }
                 continue
             }

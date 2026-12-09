@@ -105,6 +105,20 @@ class VideoSitesTest {
         // Max-Age wins over Expires; zero removes the cookie.
         assertTrue(ReadCookies.parse("a=b; Max-Age=0; Expires=4102444800", tiktokLink, 100).isEmpty())
         assertEquals("a=b", ReadCookies.parse("a=b; Max-Age=60; Expires=1", tiktokLink, 100)[0].cookie)
+        // An attribute is read in yt-dlp's spelling and once per cookie: a cookie called path, or a second Path, is a cookie.
+        assertEquals("a=b; path=c; Path=d", ReadCookies.parse("a=b; Path=/; path=c; Path=/x; Path=d", tiktokLink, 0)[0].cookie)
+    }
+
+    @Test fun readCookiesOfTwoLinksOnOneHostAreBothSent() {
+        ReadCookies.clear()
+        val video = "https://v16-webapp-prime.tiktok.com/video/1?tk=a"
+        val audio = "https://v16-webapp-prime.tiktok.com/audio/1?tk=a"
+        ReadCookies.noteRead(mapOf(video to "a=1; Path=/", audio to "a=2; b=3; Path=/"), 1_000L)
+        val opts = linkedMapOf<String, Any?>("from_read" to true, "parts" to mapOf("video" to mapOf("url" to video), "audio" to mapOf("url" to audio)))
+        ReadCookies.addTo(opts, video, 2_000L)
+        val cookies = (opts["headers"] as Map<*, *>)["Cookies"] as List<*>
+        assertEquals(listOf(mapOf("host" to "v16-webapp-prime.tiktok.com", "cookie" to "a=1; b=3")), cookies)
+        ReadCookies.clear()
     }
 
     @Test fun readCookiesReadExpiresAsSecondsOrAsADate() {
