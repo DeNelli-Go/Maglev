@@ -18,7 +18,7 @@ object SignInSources {
         const val PRIVATE = "private"
     }
 
-    /** What `signInStatus` answers for one site. [browserSignedIn] is known for `youtube.com` only. */
+    /** What `signInStatus` answers for one site. [browserSignedIn] is known for `youtube.com` and sites with a login cookie only. */
     data class Snapshot(
         val site: String,
         val listed: Boolean,
@@ -50,11 +50,12 @@ object SignInSources {
 
     /**
      * "Maglev knows the browser is signed in" (decision 16, without the file): for `youtube.com`, yt-dlp's auth-cookie check
-     * passes on the jar and the stale flag is clear; for any other site, the "signed in here" record is set and the jar
-     * still has cookies for it. Cookies from visiting a site never count.
+     * passes on the jar and the stale flag is clear; for a site with a login cookie (Instagram's `sessionid`), the jar has
+     * it; for any other site, the "signed in here" record is set and the jar still has cookies for it. Cookies from visiting a site never count.
      */
     private fun browserKnown(c: Context, site: String, jar: List<Cookie>): Boolean =
         if (site == SignInSites.YOUTUBE) SignInCookies.hasYoutubeAuth(jar) && !SignInStore.ytStale(c)
+        else if (SignInSites.loginCookieName(site) != null) SignInCookies.hasLoginCookie(jar, site)
         else SignInStore.hasHere(c, site) && jar.isNotEmpty()
 
     private fun jarOrEmpty(site: String, available: Boolean): List<Cookie> =
@@ -116,7 +117,7 @@ object SignInSources {
             status = status,
             browserAvailable = available,
             browserFound = jar.isNotEmpty(),
-            browserSignedIn = if (yt) available && SignInCookies.hasYoutubeAuth(jar) else null,
+            browserSignedIn = SignInCookies.signedInDirect(jar, site)?.let { available && it },
             browserHere = SignInStore.hasHere(c, site) && jar.isNotEmpty(),
             fileCovers = covers,
             fileUnreadable = unreadable,

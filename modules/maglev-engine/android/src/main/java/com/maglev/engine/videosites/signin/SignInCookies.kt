@@ -136,6 +136,22 @@ object SignInCookies {
         return "LOGIN_INFO" in mine && listOf("SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID").any { it in mine }
     }
 
+    /** True when [cookies] hold the site's login cookie ([SignInSites.loginCookieName]) with a value, on the site or a subdomain. */
+    fun hasLoginCookie(cookies: List<Cookie>, site: String): Boolean {
+        val name = SignInSites.loginCookieName(site) ?: return false
+        return cookies.any { it.name == name && it.value.isNotEmpty() && SignInSites.covers(site, it.domain) }
+    }
+
+    /**
+     * A direct "signed in" answer from the jar alone: YouTube's auth-cookie check, or the login cookie of a site that has
+     * one. Null for any other site, which needs the sign-in tab's record.
+     */
+    fun signedInDirect(cookies: List<Cookie>, site: String): Boolean? = when {
+        site == SignInSites.YOUTUBE -> hasYoutubeAuth(cookies)
+        SignInSites.loginCookieName(site) != null -> hasLoginCookie(cookies, site)
+        else -> null
+    }
+
     // ---- The browser's jar ----
 
     /** The URLs asked for cookies: the page (scheme, host and path only, when it belongs to [site]), the site's home pages, its extras. */
@@ -192,13 +208,22 @@ object SignInCookies {
     /** True when the jar has at least one cookie for [site] (never means signed in). False without `GET_COOKIE_INFO`. */
     fun found(site: String): Boolean = try { jar(site).isNotEmpty() } catch (_: Throwable) { false }
 
-    private fun noteKey(c: Cookie): String = c.domain + "\t" + c.name
+    /**
+     * The note's key for one cookie: domain, name and a short hash of the value, so a sign-in that rewrites a cookie the
+     * browser already had (a new value under the same name) is still a change. The hash lives in memory with the note;
+     * it is never stored or logged, and the value itself is never kept.
+     */
+    internal fun noteKey(c: Cookie): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(c.value.toByteArray(Charsets.UTF_8))
+        val short = digest.take(8).joinToString("") { "%02x".format(it) }
+        return c.domain + "\t" + c.name + "\t" + short
+    }
 
-    /** The (domain, name) of every cookie the jar holds for [site], for the sign-in tab's note. */
+    /** The key (domain, name, value hash) of every cookie the jar holds for [site], for the sign-in tab's note. */
     fun noteNames(site: String): Set<String> = jar(site).map { noteKey(it) }.toSet()
 
     /**
-     * True when [now] holds a sign-in cookie that [before] (the note's keys) didn't. A site with known auth cookie names
+     * True when [now] holds a sign-in cookie that [before] (the note's keys) didn't, or that has a different value now. A site with known auth cookie names
      * counts only those. Otherwise a login page's own CSRF or consent cookie must not count, so only a new cookie that
      * outlives the session (has an expiry) and is Secure or HttpOnly does.
      */

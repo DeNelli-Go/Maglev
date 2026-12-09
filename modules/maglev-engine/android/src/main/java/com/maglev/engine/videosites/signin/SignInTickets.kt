@@ -8,8 +8,8 @@ import android.content.Context
  * - The Quick card's one-shot **sign-in tickets**: `issue(site)` makes 128 random bits kept for 2 minutes;
  *   `take(ticket)` answers the site once and deletes the ticket. A `maglev://` link from anywhere else has no ticket
  *   Kotlin issued, so it can't open the sign-in tab.
- * - The sign-in tab's **cookie notes** (`signInBeginTab`, `signInRecordTab`): the (domain, name) of each cookie the jar
- *   held for the site when the tab's first page had loaded, so only a cookie that appeared after that counts as a sign-in, and only a sign-in cookie (see `SignInCookies.signedInSince`).
+ * - The sign-in tab's **cookie notes** (`signInBeginTab`, `signInRecordTab`): the (domain, name, value hash) of each
+ *   cookie the jar held for the site when the tab's first page had loaded, so only a cookie that appeared or changed after that counts as a sign-in, and only a sign-in cookie (see `SignInCookies.signedInSince`). A site with a login cookie skips the note.
  */
 object SignInTickets {
     const val TTL_MS = 2 * 60 * 1000L
@@ -59,7 +59,7 @@ object SignInTickets {
     }
 
     /**
-     * `signInRecordTab`: when the jar now holds a cookie for [site] that the note didn't, records "signed in here" (and for
+     * `signInRecordTab`: when the jar now holds a sign-in cookie for [site] that the note didn't (or the site's login cookie, whatever the note holds), records "signed in here" (and for
      * `youtube.com` clears the stale flag) and returns true. Otherwise, or when the note is gone (an unknown token, Android
      * closed Maglev), records nothing and returns false. The note is dropped when the token matches.
      */
@@ -68,7 +68,13 @@ object SignInTickets {
             val n = notes[site]
             if (n != null && n.token == token) notes.remove(site) else null
         } ?: return false
-        val signedIn = try { SignInCookies.signedInSince(note.names, site) } catch (_: SignInException) { return false }
+        val signedIn = try {
+            val now = SignInCookies.jar(site)
+            // A site with a login cookie answers from the jar itself: a sign-in that only rewrote cookies already there
+            // still counts. Other sites need a cookie the note didn't have.
+            if (SignInSites.loginCookieName(site) != null) SignInCookies.hasLoginCookie(now, site)
+            else SignInCookies.signedInSince(note.names, now, site)
+        } catch (_: SignInException) { return false }
         if (!signedIn) return false
         SignInStore.recordHere(c, site)
         if (site == SignInSites.YOUTUBE) SignInStore.setYtStale(c, false)
