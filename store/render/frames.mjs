@@ -11,7 +11,6 @@
 import * as core from './screens/core.mjs';
 import * as more from './screens/more.mjs';
 import * as settings from './screens/settings.mjs';
-import { choices } from './lib/app.mjs';
 
 export const FRAMES = [
   { id: 'any-link', l1: 'One app for', l2: 'any link', sub: 'Videos, posts, torrents, APKs, PDFs and images.', screen: core.transfersScreen, fade: 110, site: 'transfers' },
@@ -21,22 +20,14 @@ export const FRAMES = [
   { id: 'subtitles', l1: 'Subtitles in', l2: 'one tap', sub: 'Results from several sources, best match first.', screen: core.subtitlesScreen, key: ['.srow.on'], scale: 1.25, pad: -1, pinned: true, lift: 22, site: 'subtitles' },
   { id: 'ad-blocker', l1: 'Browse without', l2: 'the ads', sub: 'Ads and trackers stop before they load.', screen: more.adblockScreen, key: ['.sect', '.adrow'], scale: 1.12, pad: [-8, 4, 4, 4], bg: '#0D1117', pinned: true, lift: 14, site: 'ad-blocker' },
   { id: 'boost', l1: 'Faster downloads', l2: 'with Boost mode', sub: 'Wi-Fi and mobile data together, with a daily limit.', screen: more.boostScreen, key: ['.boost'], scale: 1.15, site: 'boost' },
-  // Board frames: a whole phone and, beside it, real settings cards in the same look (render.mjs renderBoard).
+  // A board frame: a whole phone and, beside it, real settings cards in the same look (render.mjs renderBoard).
   {
     id: 'customize', l1: 'Make it', l2: 'yours',
-    sub: `${choices.modes} themes, ${choices.accents} accents, ${choices.fonts} fonts, ${choices.appIcons} app icons.`,
+    sub: 'Pick the look, then set how and when it downloads.',
     board: {
       look: { mode: 'light', accent: 'pink', font: 'retro' },
       phone: core.transfersScreen,
-      panels: [settings.modePanel, settings.accentPanel, settings.fontPanel, (L) => settings.appIconPanel(L), (L) => settings.transfersLookPanel(L, { lines: 1 })],
-    },
-  },
-  {
-    id: 'rules', l1: 'Set it up', l2: 'your way',
-    sub: 'Wi-Fi only, schedules, speed limits and more.',
-    board: {
-      phone: settings.settingsTabScreen,
-      panels: [settings.networkPanel, (L) => settings.speedPanel(L), settings.schedulePanel, settings.powerPanel, settings.autoDownloadPanel, settings.sortByTypePanel],
+      panels: [settings.modePanel, settings.accentPanel, settings.fontPanel, settings.wifiOnlyPanel, (L) => settings.speedPanel(L), settings.schedulePanel],
     },
   },
 ];
@@ -52,9 +43,9 @@ export const SITE_ONLY = [
 ];
 
 /**
- * fastlane phoneScreenshots 1.png..8.png: the first impression first. Customise stays on the website and README.
+ * fastlane phoneScreenshots 1.png, 2.png and on, in this order: the first impression first. Customise stays on the website and README.
  */
-export const FASTLANE = ['any-link', 'quality', 'browser', 'ad-blocker', 'boost', 'search', 'subtitles', 'rules'];
+export const FASTLANE = ['any-link', 'quality', 'browser', 'ad-blocker', 'boost', 'search', 'subtitles'];
 
 /** Bare screens the website shows (store/render/out/screens/<id>.png). */
 export const SITE = Object.fromEntries([...FRAMES, ...SITE_ONLY].filter((f) => f.site).map((f) => [f.id, f.site]));

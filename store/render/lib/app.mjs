@@ -23,7 +23,7 @@ export const ROOT = path.resolve(RENDER, '..', '..');
 
 const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
 
-const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, transfers, mark, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles, appIcons, iconPreviews] = await Promise.all([
+const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, transfers, mark, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles] = await Promise.all([
   load('constants/copy.ts'),
   load('constants/theme.ts'),
   load('components/icons.generated.ts'),
@@ -41,11 +41,9 @@ const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, 
   load('utils/cardIcon.ts'),
   load('components/transfers/speedHold.ts'),
   load('constants/fontStyles.ts'),
-  load('constants/appIcons.ts'),
-  load('assets/app-icons/previews.ts'),
 ]);
 
-export { copy, format, rates, subs, hardening, transfers, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles, appIcons, iconPreviews };
+export { copy, format, rates, subs, hardening, transfers, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles };
 
 /**
  * The Maglev mark as the header draws it (components/brand/markPaths.ts). Its inks are page tokens: lime and
@@ -68,8 +66,6 @@ export function look({ mode = theme.DEFAULT_MODE, accent = theme.DEFAULT_ACCENT,
   const slots = Object.fromEntries(Object.entries(fontStyles.fontFamilies[fontStyles.resolveFontStyle(font)]).map(([slot, name]) => [slot, css[name]]));
   return { mode, accent, font, colors: theme.buildColors(mode, accent), dark: theme.isDarkMode(mode), fonts: slots };
 }
-/** What the app offers to pick, counted from its own code. */
-export const choices = { modes: Object.keys(theme.palettes).length, accents: Object.keys(theme.accents).length, fonts: fontStyles.FONT_STYLES.length, appIcons: appIcons.APP_ICONS.length };
 export const { radius, spacing, flowColors, accents } = theme;
 
 /**

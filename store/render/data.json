@@ -383,17 +383,5 @@
         "bbb-000420.jpg"
       ]
     ]
-  },
-  "settingsTab": {
-    "sources": 9,
-    "feedMins": 30,
-    "feedRules": 2,
-    "parts": 4,
-    "quality": "1080",
-    "down": "5 MB/s",
-    "up": "1 MB/s",
-    "active": 3,
-    "night": "07:00–01:00",
-    "watches": 2
   }
 }
