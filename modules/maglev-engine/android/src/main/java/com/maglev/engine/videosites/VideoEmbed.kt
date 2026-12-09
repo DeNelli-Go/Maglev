@@ -15,6 +15,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.MissingResourceException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * What a saved video from a video site carries inside its MP4 ("Put subtitles, cover and chapters in the video" in
@@ -38,6 +41,12 @@ object VideoEmbed {
 
     /** How long the join waits for a subtitle fetch that is still running (it is usually done long before). */
     private const val SUBTITLE_WAIT_MS = 30_000L
+
+    /** How long the join waits for the cover fetch still running (its own timeout is 5 s too); past it, no cover. */
+    private const val COVER_WAIT_MS = 5_000L
+
+    /** The cover fetches running in this process, by download id; each opens when its fetch has ended either way. */
+    private val coverFetches = ConcurrentHashMap<String, CountDownLatch>()
 
     /** A folder whose download isn't in the list is kept this long first: a fresh add may not be listed yet. */
     private const val SWEEP_AFTER_MS = 10 * 60 * 1000L
@@ -83,16 +92,28 @@ object VideoEmbed {
             return
         }
         val thumbnail = tags["thumbnail"] as? String ?: return
+        val done = CountDownLatch(1)
+        coverFetches[id] = done
         EngineHost.ioScope.launch {
-            val got = CoverFetch.fetch(c, thumbnail) ?: return@launch
             try {
-                // Removed meanwhile: the picture has nowhere to go.
-                if (d.isDirectory) File(got).inputStream().use { i -> FileOutputStream(File(d, COVER)).use { o -> i.copyTo(o) } }
-            } catch (t: Throwable) {
-                File(d, COVER).delete()
-                Log.w(TAG, "cover not kept (${t.javaClass.simpleName})")
+                val got = CoverFetch.fetch(c, thumbnail) ?: return@launch
+                // Copied under another name and renamed, so a join reading the folder meanwhile never takes half a picture.
+                val part = File(d, "$COVER.part")
+                try {
+                    // Removed meanwhile: the picture has nowhere to go.
+                    if (d.isDirectory) {
+                        File(got).inputStream().use { i -> FileOutputStream(part).use { o -> i.copyTo(o) } }
+                        if (!part.renameTo(File(d, COVER))) part.delete()
+                    }
+                } catch (t: Throwable) {
+                    part.delete()
+                    Log.w(TAG, "cover not kept (${t.javaClass.simpleName})")
+                } finally {
+                    CoverFetch.delete(c, got)
+                }
             } finally {
-                CoverFetch.delete(c, got)
+                done.countDown()
+                coverFetches.remove(id, done)
             }
         }
     }
@@ -120,6 +141,9 @@ object VideoEmbed {
                 subtitles.put(JSONObject().put("path", f.path).put("language", language).put("name", name))
             }
             if (subtitles.length() > 0) spec.put("subtitles", subtitles)
+            // A small or quick download can be joined before its picture came. The wait is short: past it, no cover.
+            val coverFetch = coverFetches[id]
+            if (coverFetch != null && !coverFetch.await(COVER_WAIT_MS, TimeUnit.MILLISECONDS)) Log.i(TAG, "join $id: cover not ready")
             val cover = Mp3Converter.prepareCover(File(d, COVER).takeIf { it.isFile })
             if (spec.length() == 0 && cover.isEmpty()) return false
             val folder = to.parentFile ?: return false
