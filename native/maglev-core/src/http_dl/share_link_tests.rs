@@ -208,7 +208,8 @@ fn statuses_map_to_plain_errors() {
     assert!(matches!(read_status(&m, 403), ResolveFail::Problem(ShareProblem::Changed, CHECK_MSG)));
     assert!(matches!(read_status(&m, 503), ResolveFail::Status(503)));
     let o = ShareLink::OneDrive(url("https://1drv.ms/u/s!abc?download=1"));
-    assert!(matches!(read_status(&o, 403), ResolveFail::Status(403)));
+    assert!(matches!(read_status(&o, 403), ResolveFail::Problem(ShareProblem::Private, ONEDRIVE_PRIVATE_MSG)));
+    assert!(matches!(read_status(&o, 503), ResolveFail::Status(503)));
 }
 
 #[test]

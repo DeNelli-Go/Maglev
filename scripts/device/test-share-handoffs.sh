@@ -96,12 +96,17 @@ row "Share, text"                  link -a android.intent.action.SEND -t text/pl
 # Text-selection menu: Download with Maglev.
 row "Text selection"               link -a android.intent.action.PROCESS_TEXT -t text/plain --es android.intent.extra.PROCESS_TEXT "https://example.com/file.zip"
 # Nothing usable: the "No link" card with Copy details, never a silent close.
-# Cloud share links: the card reads them to the file behind (a file card), or says it couldn't check one.
+# Cloud share links: the card reads them to the file behind (a file card). A folder, a private or a deleted file shows the
+# engine's words (as Add a link does) with Paste another link and Close, never "Couldn't check" or a video read.
 row "Drive app, share link"         link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://drive.google.com/file/d/1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb/view?usp=sharing"
 row "Drive, large file VIEW"        link -a android.intent.action.VIEW -d "https://drive.google.com/uc?id=1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ"
 row "Drive folder, share"           link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl?usp=sharing"
 row "MediaFire, share"              link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://www.mediafire.com/file/k4makp2pk726bmb/Fonts.zip/file"
 row "OneDrive app, 1drv.ms"         link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://1drv.ms/u/s!AkSxI62eEcpbiHLweuem6riY6lVK"
+row "OneDrive folder, 1drv.ms/f"    link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://1drv.ms/f/s!AkSxI62eEcpbgQB3Zx9d4yXQnOqR"
+row "OneDrive, onedrive.live.com"   link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://onedrive.live.com/?cid=5BCA119EADB1A44B&resid=5BCA119EADB1A44B%21114&authkey=!AKy"
+row "MediaFire folder, share"       link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://www.mediafire.com/folder/abc123def4567/Fonts"
+row "Drive folder, VIEW"            link -a android.intent.action.VIEW -d "https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl"
 row "SharePoint, share"             link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://ucsdcloud-my.sharepoint.com/:u:/g/personal/h3dong_ucsd_edu/EZLHzG70AUlLrq3dOPLno3YBORq8ISaJf4UOCbdnKS_CgA?e=fxDPVK"
 row "No action, no data"           nolink
 # A page on a site that isn't on the video list: the card asks the server, then looks for a video with yt-dlp.

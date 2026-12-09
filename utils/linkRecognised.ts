@@ -43,6 +43,17 @@ function hostOf(url: string): string {
 }
 
 /**
+ * True for a Google Drive, MediaFire or OneDrive share link (a file or a folder). The engine reads these to the file
+ * behind them, or ends on a SHARE_* code with its own words, so Add a link sends them down the file path and never to
+ * the read for video, whatever the server answered.
+ */
+export function isCloudShareLink(text: string): boolean {
+  const u = (text ?? '').trim();
+  if (!/^https?:\/\//i.test(u)) return false;
+  return shareSite(u, hostOf(u)) !== null;
+}
+
+/**
  * "YouTube video", "Instagram post", "JioSaavn song" (only a real song page) or "Link to example.com" for a web link; null for anything
  * else (empty, a magnet, half-typed text), so the field shows its usual help.
  */

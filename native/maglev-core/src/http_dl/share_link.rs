@@ -42,6 +42,8 @@ const FOLDER_MSG: &str = "This link is a folder. Share a link to each file inste
 const GONE_MSG: &str = "This file was deleted, or the link is wrong.";
 const CHANGED_MSG: &str = "Maglev couldn't find the file on this page. Try again later.";
 const CHECK_MSG: &str = "MediaFire asked for a browser check. Try again later.";
+/// OneDrive's 403: the link was removed, or it is shared only with people who sign in.
+const ONEDRIVE_PRIVATE_MSG: &str = "This OneDrive link is private or was removed. Ask for a link that anyone can open.";
 
 /// Why a share link has no file to give. Each is its own error code with its own words and button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,10 +324,13 @@ pub fn read_status(link: &ShareLink, status: u16) -> ResolveFail {
     match status {
         404 | 410 => ResolveFail::Problem(ShareProblem::Gone, GONE_MSG),
         401 => ResolveFail::Problem(ShareProblem::Private, PRIVATE_MSG),
-        // Drive's 403 is a file not shared with you, MediaFire's its bot check. OneDrive sends a private file to its
-        // sign-in page instead (read_hop) and answers 403 when it blocks the connection, which is no fault of the file.
+        // Drive's 403 is a file not shared with you, MediaFire's its bot check. OneDrive answers 403 for a link that was
+        // removed or is shared only with named people (a private file it can send to its sign-in page, read_hop). A
+        // plain "server error (403)" gave no way on, so it is SHARE_PRIVATE in OneDrive's words; a download that ends
+        // on it still offers Retry, which covers the rare 403 of a blocked connection.
         403 if drive => ResolveFail::Problem(ShareProblem::Private, PRIVATE_MSG),
         403 if matches!(link, ShareLink::MediaFire(_)) => ResolveFail::Problem(ShareProblem::Changed, CHECK_MSG),
+        403 if matches!(link, ShareLink::OneDrive(_)) => ResolveFail::Problem(ShareProblem::Private, ONEDRIVE_PRIVATE_MSG),
         429 if drive => ResolveFail::Problem(ShareProblem::Quota, QUOTA_MSG),
         s => ResolveFail::Status(s),
     }

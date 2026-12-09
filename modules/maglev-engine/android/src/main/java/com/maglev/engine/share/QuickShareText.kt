@@ -20,6 +20,7 @@ object QuickShareText {
     const val SERVER_BUSY = "The server is busy"
     const val COULD_NOT_CHECK = "Couldn't check this link"
     const val TRY_AGAIN = "Try again"
+    const val PASTE_ANOTHER = "Paste another link"
     const val NO_LINK = "No link in what you shared"
     const val COPY_DETAILS = "Copy details"
     const val DETAILS_COPIED = "Copied. Paste it into your bug report."

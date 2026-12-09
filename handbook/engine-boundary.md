@@ -717,7 +717,9 @@ Search and Feeds use a short notice instead of a screen.
 | `SHARE_GONE` | This file was deleted, or the link is wrong. | Remove |
 | `SHARE_CHANGED` | Maglev couldn't find the file on this page. Try again later. | Retry |
 
-On Add a link, `SHARE_PRIVATE`, `SHARE_NOT_A_FILE`, `SHARE_FOLDER` and `SHARE_GONE` show the engine's words with Paste another link; `SHARE_QUOTA` and `SHARE_CHANGED` keep Retry. None of them is read for a video. The quick share card shows them as "Couldn't check this link" with Try again.
+On Add a link, `SHARE_PRIVATE`, `SHARE_NOT_A_FILE`, `SHARE_FOLDER` and `SHARE_GONE` show the engine's words with Paste another link; `SHARE_QUOTA` and `SHARE_CHANGED` keep Retry. None of them is read for a video. The quick share card shows the same words, with Paste another link (it opens Add a link) or Try again by the same split, and Close; never "Couldn't check this link" or Find videos. A link on a share host (Drive, Docs, MediaFire, `1drv.ms`, `onedrive.live.com`, `*.sharepoint.com`) is never read for a video on either path, whatever the server answers.
+
+`SHARE_PRIVATE` from OneDrive's 403 (a link that was removed, or one shared only with named people) carries OneDrive's own words: "This OneDrive link is private or was removed. Ask for a link that anyone can open."
 | `fileMissing` (state `finished`) | File deleted outside Maglev | Download again, Remove from list. Open, Share and Find subtitles are hidden. |
 | state `needs_link` | One of: "Needs sign-in · Paste new link" (`AUTH_REQUIRED`; never for a link from a video-site read, see [Video links](#video-links)), "Site refused · Paste new link" (`LINK_REFUSED`), "Link expired · Paste new link", and for a video site that can fetch a fresh link, "Video sites need an update" (`LINK_REFUSED`) or "Link expired · Update" | **Update** then **Paste new link** for a video site with a known page; **Paste new link** alone otherwise |
 | `NO_APP` (on Open) | No app on this phone can open this file. | Show in folder |
