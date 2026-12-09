@@ -384,17 +384,16 @@
       ]
     ]
   },
-  "rules": {
-    "page": "Auto-download",
-    "name": "Blender films in 1080p",
-    "feeds": [
-      "Blender",
-      "Debian",
-      "Fedora"
-    ],
-    "picked": "Blender",
-    "include": "1080p",
-    "exclude": "2160p 4k",
-    "episodesNewOnly": false
+  "settingsTab": {
+    "sources": 9,
+    "feedMins": 30,
+    "feedRules": 2,
+    "parts": 4,
+    "quality": "1080",
+    "down": "5 MB/s",
+    "up": "1 MB/s",
+    "active": 3,
+    "night": "07:00–01:00",
+    "watches": 2
   }
 }

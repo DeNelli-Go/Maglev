@@ -12,7 +12,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { RENDER, ROOT, fontFaces, iconPath, colors } from './lib/app.mjs';
+import { RENDER, ROOT, fontFaces, iconPath, colors, look } from './lib/app.mjs';
 import { page, VIEW_W, VIEW_H, esc } from './lib/page.mjs';
 import { FRAMES, FASTLANE, SITE, SITE_ONLY } from './frames.mjs';
 
@@ -60,13 +60,13 @@ function writeHtml(name, html) {
   return pathToFileURL(file).href;
 }
 
-async function shoot(browser, url, { w, h, dpr, clip, eval: evalFn }) {
+async function shoot(browser, url, { w, h, dpr, clip, eval: evalFn, transparent = false }) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr });
   const p = await ctx.newPage();
   await p.goto(url);
   await p.evaluate(() => document.fonts.ready);
   const measured = evalFn ? await p.evaluate(evalFn) : null;
-  const png = await p.screenshot({ clip: clip ?? { x: 0, y: 0, width: w, height: h }, animations: 'disabled' });
+  const png = await p.screenshot({ clip: clip ?? { x: 0, y: 0, width: w, height: h }, animations: 'disabled', omitBackground: transparent });
   await ctx.close();
   return { png, measured };
 }
@@ -88,7 +88,68 @@ function speedLines(rightX, topY, scale = 2.2) {
   return LINES.map(([x, y, w]) => `<div style="left:${(rightX - (maxr - x) * scale).toFixed(0)}px;top:${(topY + (y - 46.5) * scale).toFixed(0)}px;width:${(w * scale).toFixed(0)}px;height:${(1.5 * scale).toFixed(0)}px;background:${CYAN}"></div>`).join('');
 }
 
+// ---------------------------------------------------------------- board frames
+// One whole phone on the left, and a column of real settings cards (panels) on the right, all in one look.
+const BOARD = { PHONE_X: 48, PHONE_W: 540, TOP: 470, COL_X: 628, COL_W: 412, GAP: 24, PANEL_DP: 360, BEZEL: 10, R: 46 };
+
+async function renderBoard(browser, f) {
+  const b = f.board, B = BOARD, L = look(b.look);
+  const k = B.PHONE_W / VIEW_W, sh = Math.round(VIEW_H * k);
+  const scr = b.phone(DATA);
+  const { png: shot } = await shoot(browser, writeHtml(f.id, page({ ...scr, vh: VIEW_H, look: b.look })), { w: VIEW_W, h: VIEW_H, dpr: k * 2 });
+  // Each panel alone on a transparent page, cut to the card.
+  const panels = [];
+  for (const [i, make] of b.panels.entries()) {
+    const pn = make(L);
+    const url = writeHtml(`${f.id}-panel${i}`, page({ ...pn, vh: 1200, look: b.look, extraCss: `html,body{background:transparent!important;height:auto}.panel{width:${B.PANEL_DP}px}` }));
+    const { measured: m } = await shoot(browser, url, { w: B.PANEL_DP, h: 1200, dpr: 1, eval: measureFn(['.panel']) });
+    panels.push({ url, h: m.b - m.y, y: m.y });
+  }
+  const totalDp = panels.reduce((s, p) => s + p.h, 0);
+  const room = H - 40 - B.TOP - B.GAP * (panels.length - 1);
+  const pk = Math.min(B.COL_W / B.PANEL_DP, room / totalDp);
+  const pw = B.PANEL_DP * pk;
+  let y = B.TOP, cards = '';
+  for (const p of panels) {
+    const { png } = await shoot(browser, p.url, { w: B.PANEL_DP, h: 1200, dpr: pk * 2, transparent: true, clip: { x: 0, y: p.y, width: B.PANEL_DP, height: p.h } });
+    cards += `<img class=pn src="${dataUrl(png)}" style="left:${(B.COL_X + (B.COL_W - pw) / 2).toFixed(0)}px;top:${y.toFixed(0)}px;width:${pw.toFixed(0)}px">`;
+    y += p.h * pk + B.GAP;
+  }
+  const fx = B.PHONE_X - B.BEZEL, fy = B.TOP - B.BEZEL;
+  const html = `<!doctype html><html><head><meta charset=utf-8><style>${fontFaces()}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:${W}px;height:${H}px;overflow:hidden;background:${colors.bg}}
+body>*{position:absolute}
+h1{left:80px;top:${HEAD_TOP}px;font:700 ${HEAD_SIZE}px/${HEAD_LH}px Inter;letter-spacing:-0.025em;color:${colors.text};white-space:nowrap;z-index:5}
+h1 em{font-style:normal;color:${LIME}}
+p.sub{left:80px;top:${SUB_TOP}px;font:400 ${SUB_SIZE}px/${SUB_LH}px Inter;color:#D1D7DE;white-space:nowrap;z-index:5}
+.frame{background:#000;border:3px solid ${colors.border};z-index:2}
+.shot{z-index:3;display:block}
+.pn{z-index:4;display:block;filter:drop-shadow(0 18px 40px rgba(0,0,0,.6))}
+</style></head><body><canvas id=c width=${W} height=${H} style="left:0;top:0"></canvas>
+<div style="inset:0;background:radial-gradient(620px 620px at 540px 1100px,rgba(204,255,0,.12),rgba(204,255,0,.035) 55%,rgba(204,255,0,0) 100%)"></div>
+<h1>${f.l1}<br><em>${f.l2}</em></h1><p class=sub>${esc(f.sub)}</p>
+<div class=frame style="left:${fx - 3}px;top:${fy - 3}px;width:${B.PHONE_W + 2 * B.BEZEL + 6}px;height:${sh + 2 * B.BEZEL + 6}px;border-radius:${B.R + B.BEZEL}px"></div>
+<img class=shot src="${dataUrl(shot)}" style="left:${B.PHONE_X}px;top:${B.TOP}px;width:${B.PHONE_W}px;height:${sh}px;border-radius:${B.R}px">
+${cards}
+<script>
+const x=document.getElementById('c').getContext('2d');x.fillStyle='${colors.bg}';x.fillRect(0,0,${W},${H});
+x.fillStyle='#151B25';for(let i=10;i<${W};i+=24)for(let j=10;j<${H};j+=24)x.fillRect(i,j,3,3);
+Promise.all([...document.images].map((i)=>i.decode())).then(()=>{document.body.dataset.ready=1});
+</script></body></html>`;
+  const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
+  const p = await ctx.newPage();
+  await p.goto(writeHtml(`frame-${f.id}`, html));
+  await p.waitForSelector('body[data-ready]');
+  await p.evaluate(() => document.fonts.ready);
+  const out = path.join(CANON, `${f.id}.png`);
+  await p.screenshot({ path: out });
+  await ctx.close();
+  return out;
+}
+
 async function renderFrame(browser, f) {
+  if (f.board) return renderBoard(browser, f);
   const vh = viewportH(f);
   const scr = f.screen(DATA);
   const url = writeHtml(f.id, page({ ...scr, vh, extraCss: f.css ?? '' }));

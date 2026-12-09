@@ -7,10 +7,11 @@
 //   chips     instead of a callout: labelled chips over the phone's top
 //   pinned    the screen's key control sits at the bottom: render a shorter screen so it lands in the canvas
 //   site      also write the bare 1080x2400 screen for the website under this id
+//   board     instead of one screen and a callout: { look, phone, panels } (render.mjs renderBoard)
 import * as core from './screens/core.mjs';
 import * as more from './screens/more.mjs';
 import * as settings from './screens/settings.mjs';
-import { appIcons } from './lib/app.mjs';
+import { choices } from './lib/app.mjs';
 
 export const FRAMES = [
   { id: 'any-link', l1: 'One app for', l2: 'any link', sub: 'Videos, posts, torrents, APKs, PDFs and images.', screen: core.transfersScreen, fade: 110, site: 'transfers' },
@@ -20,8 +21,24 @@ export const FRAMES = [
   { id: 'subtitles', l1: 'Subtitles in', l2: 'one tap', sub: 'Results from several sources, best match first.', screen: core.subtitlesScreen, key: ['.srow.on'], scale: 1.25, pad: -1, pinned: true, lift: 22, site: 'subtitles' },
   { id: 'ad-blocker', l1: 'Browse without', l2: 'the ads', sub: 'Ads and trackers stop before they load.', screen: more.adblockScreen, key: ['.sect', '.adrow'], scale: 1.12, pad: [-8, 4, 4, 4], bg: '#0D1117', pinned: true, lift: 14, site: 'ad-blocker' },
   { id: 'boost', l1: 'Faster downloads', l2: 'with Boost mode', sub: 'Wi-Fi and mobile data together, with a daily limit.', screen: more.boostScreen, key: ['.boost'], scale: 1.15, site: 'boost' },
-  { id: 'customize', l1: 'Make it', l2: 'yours', sub: `Pick from ${appIcons.APP_ICONS.length} app icons for your home screen.`, screen: settings.appIconScreen, key: ['.aisec'], scale: 1.03, pad: -2, bg: '#0D1117', r: 12 },
-  { id: 'rules', l1: 'Download only', l2: 'what you want', sub: 'Rules pick the new feed items you want.', screen: settings.rulesScreen, key: ['.f-inc', '.f-skip'], scale: 1.05, pad: [3, 8, 4, 8], bg: '#0D1117', r: 10 },
+  // Board frames: a whole phone and, beside it, real settings cards in the same look (render.mjs renderBoard).
+  {
+    id: 'customize', l1: 'Make it', l2: 'yours',
+    sub: `${choices.modes} themes, ${choices.accents} accents, ${choices.fonts} fonts, ${choices.appIcons} app icons.`,
+    board: {
+      look: { mode: 'light', accent: 'pink', font: 'retro' },
+      phone: core.transfersScreen,
+      panels: [settings.modePanel, settings.accentPanel, settings.fontPanel, (L) => settings.appIconPanel(L), (L) => settings.transfersLookPanel(L, { lines: 1 })],
+    },
+  },
+  {
+    id: 'rules', l1: 'Set it up', l2: 'your way',
+    sub: 'Wi-Fi only, schedules, speed limits and more.',
+    board: {
+      phone: settings.settingsTabScreen,
+      panels: [settings.networkPanel, (L) => settings.speedPanel(L), settings.schedulePanel, settings.powerPanel, settings.autoDownloadPanel, settings.sortByTypePanel],
+    },
+  },
 ];
 
 /**

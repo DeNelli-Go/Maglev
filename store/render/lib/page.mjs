@@ -1,7 +1,7 @@
 // One app screen as an HTML page, 434 dp wide (the reference phone). Units are dp; the renderer
 // picks the device pixel ratio. Shared pieces (status bar, tab bar, header, chips, buttons) live here
 // so every screen draws them the same way. Sizes follow the components named in each comment.
-import { colors as c, fontFaces, icon, tabBar } from './app.mjs';
+import { colors as c, fontFaces, icon, tabBar, look as lookOf, MARK_INK } from './app.mjs';
 
 export const VIEW_W = 434;
 export const VIEW_H = 964;
@@ -12,11 +12,19 @@ const alpha = (hex, a) => {
 };
 export { alpha };
 
-const tokens = `:root{--bg:${c.bg};--surface:${c.surface};--raised:${c.surfaceRaised};--border:${c.border};--border-strong:${c.borderStrong};
+const tokensOf = (c, dark) => `:root{--bg:${c.bg};--surface:${c.surface};--raised:${c.surfaceRaised};--border:${c.border};--border-strong:${c.borderStrong};
 --text:${c.text};--muted:${c.textMuted};--faint:${c.textFaint};--accent:${c.accent};--on-accent:${c.onAccent};--accent-text:${c.accentText};
 --download:${c.download};--upload:${c.upload};--paused:${c.paused};--success:${c.success};--warning:${c.warning};--danger:${c.danger};
 --overlay:${c.overlay};--sel-bg:${c.selBg};--sel-border:${c.selBorder};--accent-15:${alpha(c.accent, 0.15)};--accent-16:${alpha(c.accent, 0.16)};
---accent-12:${alpha(c.accent, 0.12)};--accent-20:${alpha(c.accent, 0.2)};--status-h:46px;--gesture-h:23px}`;
+--accent-12:${alpha(c.accent, 0.12)};--accent-20:${alpha(c.accent, 0.2)};--status-h:46px;--gesture-h:23px;
+--mark-body:${dark ? MARK_INK.body : c.text};--mark-lines:${dark ? MARK_INK.lines : c.textMuted};--handle:${dark ? '#E5E7EB' : c.text}}`;
+
+/**
+ * The slots a font style changes (constants/fontStyles.ts), for the elements that use them: screen and sheet
+ * titles (heading), and file names, status lines and chip counts (mono). Clean is the base CSS.
+ */
+const fontCss = (f) =>
+  `.hdr .title,.sheet .st{font:${f.heading.replace(' ', ' 17px/22px ')}}.name,.sl,.chip .n{font-family:${f.mono.replace(/^\d+ /, '')};font-weight:${f.mono.split(' ')[0]}}`;
 
 const BASE = `
 *{margin:0;padding:0;box-sizing:border-box}
@@ -31,7 +39,7 @@ i.px{display:inline-flex;flex-shrink:0}i.px svg{width:100%;height:100%;shape-ren
 .statusbar .sb{position:absolute;left:0;right:0;top:0;height:33.6px;display:flex;align-items:center;justify-content:space-between;padding:0 21.6px 0 26.4px;font:600 17px Inter;letter-spacing:.2px;color:var(--text)}
 .statusbar .sys{display:flex;gap:7.2px;align-items:center}
 .gesture{height:var(--gesture-h);flex-shrink:0;display:flex;justify-content:center;align-items:center}
-.gesture::after{content:'';width:80px;height:3.5px;border-radius:2px;background:#E5E7EB}
+.gesture::after{content:'';width:80px;height:3.5px;border-radius:2px;background:var(--handle)}
 /* components/ui/Screen.tsx header: minHeight 56, paddingH 8; title heading 17 */
 .hdr{min-height:56px;display:flex;align-items:center;padding:0 8px;flex-shrink:0}
 .hdr .title{font:700 17px Inter;margin-left:4px}
@@ -78,8 +86,8 @@ i.px{display:inline-flex;flex-shrink:0}i.px svg{width:100%;height:100%;shape-ren
 .sheet .gesture{position:static}
 `;
 
-const WIFI = `<svg width="19.2" height="16.8" viewBox="0 0 16 14"><path fill="${c.text}" d="M8 13.5 0 3.6C2.2 1.8 5 .7 8 .7s5.8 1.1 8 2.9z"/></svg>`;
-const BATT = `<svg width="13.2" height="21.6" viewBox="0 0 11 18"><rect x="3.5" y="0" width="4" height="2" rx=".6" fill="${c.text}"/><rect x="0" y="1.6" width="11" height="16.4" rx="2" fill="${c.text}"/></svg>`;
+const WIFI = `<svg width="19.2" height="16.8" viewBox="0 0 16 14"><path fill="currentColor" d="M8 13.5 0 3.6C2.2 1.8 5 .7 8 .7s5.8 1.1 8 2.9z"/></svg>`;
+const BATT = `<svg width="13.2" height="21.6" viewBox="0 0 11 18"><rect x="3.5" y="0" width="4" height="2" rx=".6" fill="currentColor"/><rect x="0" y="1.6" width="11" height="16.4" rx="2" fill="currentColor"/></svg>`;
 export const statusBar = () => `<div class=statusbar><div class=sb><span>12:30</span><span class=sys>${WIFI}${BATT}</span></div></div>`;
 export const gesture = () => `<div class=gesture></div>`;
 
@@ -93,7 +101,11 @@ export const header = (title, { back = true, right = '' } = {}) =>
 
 export const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** A whole page: fonts, tokens, base styles, the screen's own CSS and body. */
-export function page({ css = '', body, vh = VIEW_H, extraCss = '' }) {
-  return `<!doctype html><html><head><meta charset=utf-8><style>${fontFaces()}\n${tokens}\nhtml{--vh:${vh}px}${BASE}\n${css}\n${extraCss}</style></head><body>${body}</body></html>`;
+/**
+ * A whole page: fonts, tokens, base styles, the screen's own CSS and body. `look` ({ mode, accent, font }, see
+ * lib/app.mjs look) draws it in another Appearance choice; the default is a new install's OLED, Lime, Clean.
+ */
+export function page({ css = '', body, vh = VIEW_H, extraCss = '', look }) {
+  const L = lookOf(look);
+  return `<!doctype html><html><head><meta charset=utf-8><style>${fontFaces()}\n${tokensOf(L.colors, L.dark)}\nhtml{--vh:${vh}px}${BASE}\n${css}\n${L.font === 'clean' ? '' : fontCss(L.fonts)}\n${extraCss}</style></head><body>${body}</body></html>`;
 }

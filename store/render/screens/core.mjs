@@ -89,7 +89,7 @@ export function card(it, { bar, bolt } = {}) {
 export function filterRow(list) {
   const count = (f) => list.filter((it) => (it.kind === 'torrent' ? transfers.matchesFilter({ ...it }, f) : transfers.downloadMatchesFilter({ ...it }, f))).length;
   const chips = transfers.FILTERS.map((f, i) => `<div class="chip${i === 0 ? ' on' : ''}"><span>${f.label}</span><span class=n>${f.id === 'all' ? list.length : count(f.id)}</span></div>`).join('');
-  const fade = [0.2, 0.45, 0.7, 0.92].map((a) => `<b style="background:${alpha(colors.bg, a)}"></b>`).join('');
+  const fade = [0.2, 0.45, 0.7, 0.92].map((a) => `<b style="background:color-mix(in srgb, var(--bg) ${a * 100}%, transparent)"></b>`).join('');
   return `<div class=pwrap><div class=prow>${chips}</div><div class=pfade>${fade}</div></div>`;
 }
 
