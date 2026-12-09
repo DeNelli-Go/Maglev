@@ -8,7 +8,9 @@ import { pickAnchor } from './settingsFocusMatch';
 export { pickAnchor, rowKey, sectionKey } from './settingsFocusMatch';
 
 type ViewNode = React.ComponentRef<typeof View>;
-const FADE_MS = 1200; // design-exception: the found row glows then fades slowly so the eye can land on it; it is also the hold before the highlight clears
+// The found row stays lit while the scroll settles, then fades slowly so the eye can land on it.
+const HOLD_MS = 1500;
+const FADE_MS = 900; // design-exception: a slow glow-out so the eye can land on the found row
 
 interface FocusContextValue {
   register: (key: string, node: ViewNode | null) => void;
@@ -67,13 +69,13 @@ export function SettingsFocusProvider({
         setHighlighted(key);
         pulse.setValue(1);
         if (r) {
-          timer.current = setTimeout(() => setHighlighted(null), FADE_MS);
+          timer.current = setTimeout(() => setHighlighted(null), HOLD_MS + FADE_MS);
         } else {
-          Animated.timing(pulse, {
-            toValue: 0,
-            duration: FADE_MS,
-            useNativeDriver: false,
-          }).start(() => setHighlighted(null));
+          // Held at full strength first: the scroll runs for a moment, and a fade that began with it was gone on arrival.
+          Animated.sequence([
+            Animated.delay(HOLD_MS),
+            Animated.timing(pulse, { toValue: 0, duration: FADE_MS, useNativeDriver: false }),
+          ]).start(() => setHighlighted(null));
         }
         finish();
       },
@@ -134,15 +136,29 @@ export function FocusAnchor({ anchorKey, children }: { anchorKey: string; childr
   }, [register, anchorKey]);
   if (!ctx) return <>{children}</>;
   const on = ctx.highlighted === anchorKey;
-  const bg = on
-    ? ctx.pulse.interpolate({
-        inputRange: [0, 1],
-        outputRange: [alpha(colors.accent, 0), alpha(colors.accent, 0.18)],
-      })
-    : 'transparent';
+  // Drawn over the row, not behind it: a row with its own background would hide a tint under it.
   return (
-    <Animated.View ref={ref as never} collapsable={false} style={{ backgroundColor: bg, borderRadius: radius.md }}>
+    <View ref={ref as never} collapsable={false}>
       {children}
-    </Animated.View>
+      {on ? (
+        <Animated.View
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            opacity: ctx.pulse,
+            backgroundColor: alpha(colors.accent, 0.2),
+            borderColor: colors.accent,
+            borderWidth: 1,
+            borderRadius: radius.md,
+          }}
+        />
+      ) : null}
+    </View>
   );
 }

@@ -44,7 +44,7 @@ function check(name, cond, extra) {
   const ctx = read('components/settings/settingsFocus.tsx');
   check('anchor is a no-op outside a focus context', /if \(!ctx\) return <>\{children\}<\/>/.test(ctx));
   check('reduce-motion skips the fade and the animated scroll', /useReduceMotion/.test(ctx) && /go\(Math\.max\(0, y - 16\), !r\)/.test(ctx));
-  check('highlight fades in about 1.2 s', /1200/.test(ctx));
+  check('highlight is held while the scroll settles, then fades', /HOLD_MS = 1500/.test(ctx) && /FADE_MS = 900/.test(ctx) && /Animated\.delay\(HOLD_MS\)/.test(ctx));
   check('highlight uses theme colours only', /useTheme\(\)/.test(ctx) && !/#[0-9a-fA-F]{3,8}\b/.test(ctx));
 
   if (failed) {

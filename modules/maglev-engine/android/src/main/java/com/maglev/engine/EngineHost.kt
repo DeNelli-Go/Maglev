@@ -122,6 +122,8 @@ object EngineHost {
     private const val SERVICE_RETRY_MS = 10_000L
     private const val TILE_REFRESH_MS = 2_000L
     private const val COPY_RETRY_MS = 60_000L
+    /** How long a finished staged download may wait for its copy to start before the row says the copy failed. */
+    private const val COPY_START_GRACE_MS = 45_000L
     /** Prefix of link-download ids in the copy markers and sets, so they never collide with torrent ids. */
     private const val DL_PREFIX = "dl:"
     /**
@@ -275,6 +277,8 @@ object EngineHost {
 
     private val copying = ConcurrentHashMap.newKeySet<String>()
     private val copyFailedAt = ConcurrentHashMap<String, Long>()
+    /** When a finished staged download was first seen waiting for a copy that has not started. */
+    private val copyPendingSince = ConcurrentHashMap<String, Long>()
     private val safSweepStarted = AtomicBoolean(false)
 
     /**
@@ -976,11 +980,26 @@ object EngineHost {
     /** `listTorrents` for JS: the native list with `file_missing` on the rows Kotlin found without their file. */
     fun listTorrents(): Map<String, Any?> = withFileMissing(call { NativeCore.nativeListTorrents() })
 
+    /** True when the copy of [key] is not running and cannot begin (no name) or has not begun within [COPY_START_GRACE_MS]. */
+    private fun copyCannotStart(key: String, name: String?): Boolean {
+        if (name.isNullOrBlank()) return true
+        if (copying.contains(key)) {
+            copyPendingSince.remove(key)
+            return false
+        }
+        val since = copyPendingSince.getOrPut(key) { SystemClock.elapsedRealtime() }
+        return SystemClock.elapsedRealtime() - since > COPY_START_GRACE_MS
+    }
+
     /** [res] with `file_missing: true` on finished downloads in [missingDownloads], plus SAF sort fallbacks. */
     private fun withFileMissing(res: Map<String, Any?>): Map<String, Any?> {
         val c = ctx
         val hasFb = c != null && StorageManager.hasAnySortFallback(c)
-        if (missingDownloads.isEmpty() && !hasFb && copyFailedAt.isEmpty()) return res
+        // A custom folder in staging mode: a finished download is not in the person's folder until its copy lands.
+        val stagingTree = c?.let { StorageManager.customUri(it) }
+        // No custom folder means nothing waits for a copy, so a leftover grace timer must not carry over to a later folder.
+        if (stagingTree == null) copyPendingSince.clear()
+        if (missingDownloads.isEmpty() && !hasFb && copyFailedAt.isEmpty() && stagingTree == null) return res
         val out = LinkedHashMap(res)
         if (res["downloads"] != null) {
             out["downloads"] = Json.list(res["downloads"]).map { d ->
@@ -988,12 +1007,23 @@ object EngineHost {
                 val missing = d["state"] == "finished" && id != null && missingDownloads.contains(id)
                 val fallback = hasFb && id != null && c != null && StorageManager.hasSortFallback(c, DL_PREFIX + id)
                 // The file finished but the move into the chosen folder failed; it waits in app storage for a retry.
-                val copyFailed = d["state"] == "finished" && id != null && copyFailedAt.containsKey(DL_PREFIX + id)
-                if (missing || fallback || copyFailed) {
+                val failedBefore = d["state"] == "finished" && id != null && copyFailedAt.containsKey(DL_PREFIX + id)
+                // Finished in app storage, the move into the folder not done yet. Without this the row reads Done for the
+                // seconds the copy takes, and then flips to "Couldn't save" when the copy fails.
+                val awaitingCopy = !failedBefore && d["state"] == "finished" && id != null && c != null && stagingTree != null &&
+                    (d["folder"] as? String)?.let { StorageManager.isStagingPath(c, it) && !StorageManager.isCopied(c, DL_PREFIX + id, it, stagingTree) } == true
+                // A copy that never starts (no name to copy, or no attempt within the grace time) would read "Finishing"
+                // for ever, so it shows the copy-failed state and its recovery instead.
+                val stuck = awaitingCopy && copyCannotStart(DL_PREFIX + id!!, d["name"] as? String)
+                if (!awaitingCopy && id != null) copyPendingSince.remove(DL_PREFIX + id)
+                val copyFailed = failedBefore || stuck
+                val copyPending = awaitingCopy && !stuck
+                if (missing || fallback || copyFailed || copyPending) {
                     LinkedHashMap(d).also {
                         if (missing) it["file_missing"] = true
                         if (fallback) it["sort_fallback"] = true
                         if (copyFailed) it["copy_failed"] = true
+                        if (copyPending) it["copy_pending"] = true
                     }
                 } else {
                     d
@@ -3140,6 +3170,7 @@ object EngineHost {
                 if (deleteFiles) deleteCopyTargets.add(key)
             }
             copyFailedAt.remove(key)
+            copyPendingSince.remove(key)
             mediaScanned.remove(key)
             missingDownloads.remove(id)
             // Its site subtitles, fetched or still being fetched, go with it.
