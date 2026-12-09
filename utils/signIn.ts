@@ -180,18 +180,36 @@ export function signInStatusLabel(word: SignInStatusWord): string {
   return signInCopy.status[word];
 }
 
-// Sites whose sign-in tab just recorded a sign-in (Signed in? Back to the video), until the screen that opened the tab
-// takes the word once. In memory only: a restart forgets it, and the screen then shows the block with "Signed in to {site}".
-const signedInBack = new Set<string>();
+// Sign-ins the sign-in tab just recorded (Signed in? Back to the video), per site and per link of the Download options
+// screen that opened the tab, until that screen takes the word once. Only Download options opens a tab with a link, so a
+// sign-in started from Settings or from another screen never makes a later Download options read for the same site.
+// In memory only: a restart forgets it, and the screen then shows the block with "Signed in to {site}". A word nobody
+// took expires, so a tab closed some other way can't read a link much later.
+const SIGNED_IN_BACK_MS = 10 * 60 * 1000;
+const signedInBack = new Map<string, number>();
+const backKey = (site: string, link: string) => `${site}\n${link}`;
 
-/** The sign-in tab recorded a sign-in for [site]; the screen under it reads again when it comes back into view. */
-export function noteSignedInBack(site: string): void {
-  signedInBack.add(site);
+function pruneSignedInBack(now: number): void {
+  for (const [k, at] of signedInBack) if (now - at > SIGNED_IN_BACK_MS) signedInBack.delete(k);
 }
 
-/** True once after [noteSignedInBack] for [site]. */
-export function takeSignedInBack(site: string): boolean {
-  return signedInBack.delete(site);
+/** The sign-in tab recorded a sign-in for [site], opened from the Download options screen for [link]; that screen reads again when it comes back into view. */
+export function noteSignedInBack(site: string, link: string): void {
+  const now = Date.now();
+  pruneSignedInBack(now);
+  signedInBack.set(backKey(site, link), now);
+}
+
+/** Forgets every word for [site]: a sign-in tab was closed, so words from an earlier tab no longer apply. */
+export function clearSignedInBack(site: string): void {
+  for (const k of [...signedInBack.keys()]) if (k.startsWith(`${site}\n`)) signedInBack.delete(k);
+}
+
+/** True once after [noteSignedInBack] for [site] and [link], within ten minutes. */
+export function takeSignedInBack(site: string, link: string): boolean {
+  const at = signedInBack.get(backKey(site, link));
+  signedInBack.delete(backKey(site, link));
+  return at !== undefined && Date.now() - at <= SIGNED_IN_BACK_MS;
 }
 
 /** The page the sign-in tab opens first: YouTube's own, else the video's page when it belongs to the site, else the site's home. */
@@ -211,16 +229,22 @@ export function signInPageFor(site: string, pageUrl?: string | null): string {
 }
 
 /** The route of Maglev's browser with the sign-in tab for `site` on top. `openSignInTab` pushes it. */
-export function signInTabRoute(site: string, pageUrl?: string | null): { pathname: '/browser'; params: { url: string; signInFor: string } } {
-  return { pathname: '/browser', params: { url: signInPageFor(site, pageUrl), signInFor: site } };
+export function signInTabRoute(
+  site: string,
+  pageUrl?: string | null,
+  rereadLink?: string | null,
+): { pathname: '/browser'; params: { url: string; signInFor: string; signInRead?: string } } {
+  const params: { url: string; signInFor: string; signInRead?: string } = { url: signInPageFor(site, pageUrl), signInFor: site };
+  if (rereadLink) params.signInRead = rereadLink;
+  return { pathname: '/browser', params };
 }
 
 /**
  * Opens the sign-in tab on top of the screen that asked. Always the `/browser` stack screen, even with the Browse tab
  * on, so Back to the video returns to that screen. The tab is always a normal one (never private).
  */
-export function openSignInTab(router: { push: (href: any) => void }, site: string, pageUrl?: string | null): void {
-  router.push(signInTabRoute(site, pageUrl));
+export function openSignInTab(router: { push: (href: any) => void }, site: string, pageUrl?: string | null, rereadLink?: string | null): void {
+  router.push(signInTabRoute(site, pageUrl, rereadLink));
 }
 
 function decodeKey(k: string): string {

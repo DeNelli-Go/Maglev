@@ -81,7 +81,7 @@ export default function DownloadOptionsScreen() {
     ticketTaken.current = true;
     router.setParams({ signInTicket: undefined });
     void maglevEngine.signInTakeTicket(ticket).then((res) => {
-      if (res.ok && res.site) openSignInTab(router, res.site, url);
+      if (res.ok && res.site) openSignInTab(router, res.site, url, url);
     });
   }, [ticket, router, url]);
   const holder = typeof params.holder === 'string' && params.holder ? params.holder : null;
@@ -362,8 +362,8 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
   const blockedSite = phase === 'error' && errorCode && isSignInCode(errorCode) ? errorDetails?.site?.trim() || null : null;
   useFocusEffect(
     useCallback(() => {
-      if (blockedSite && takeSignedInBack(blockedSite)) void startRead(true, null, false, false, 'on');
-    }, [blockedSite, startRead]),
+      if (blockedSite && url && takeSignedInBack(blockedSite, url)) void startRead(true, null, false, false, 'on');
+    }, [blockedSite, startRead, url]),
   );
 
   // Opening: a playlist link goes to its picker; a link the Quick card vouched for reads at once, taking over the
@@ -674,6 +674,7 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
           code={errorCode}
           details={errorDetails}
           pageUrl={url}
+          rereadsOnReturn
           onTryWithAccount={() => void startRead(true, null, false, false, 'on')}
           onRetry={() => void startRead(true, null, false, false, 'auto')}
           onClose={close}
