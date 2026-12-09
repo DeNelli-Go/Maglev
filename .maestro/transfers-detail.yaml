@@ -19,7 +19,7 @@ name: transfers-detail
 - assertVisible: "Peers"
 - assertVisible: "Trackers"
 - assertVisible: "Pieces"
-# Since 0.30 the default Compact download page (Settings > Appearance > Download page) has no six-box grid: the "Download" and "Size"
+# Since 0.30 the default Compact download page (Settings > Appearance > Download page look) has no six-box grid: the "Download" and "Size"
 # boxes (components/detail/TorrentStats.tsx) only show in Detailed. Compact shows the progress card, a
 # Speed row and the Saved to row, so check those instead.
 - assertVisible: "Speed"

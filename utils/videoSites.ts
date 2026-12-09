@@ -177,6 +177,12 @@ export interface VideoSiteInfo {
   thumbnail: string | null;
   /** The channel or uploader, written into an MP3 as its artist. Null when the site gave none. */
   uploader: string | null;
+  /** The song's performers as the site names them (yt-dlp's `artists`, else `artist`), joined with ", ". Null when it gave none. */
+  artist: string | null;
+  /** The album a song is from, written into an M4A. Null when the site gave none. */
+  album: string | null;
+  /** The song's place on its album, written into an M4A. Null when unknown. */
+  trackNumber: number | null;
   durationSec: number | null;
   site: string;
   options: VideoSiteOption[];
@@ -810,6 +816,15 @@ function pickSmallestSingle(list: ExtractableSingle[]): ExtractableSingle | null
   return picked;
 }
 
+/** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in VideoSiteInfo.kt. */
+export function artistOf(r: Record<string, unknown>): string | null {
+  if (Array.isArray(r.artists)) {
+    const names = [...new Set(r.artists.filter((a): a is string => typeof a === 'string').map((a) => a.trim()).filter(Boolean))];
+    if (names.length > 0) return names.join(', ');
+  }
+  return typeof r.artist === 'string' && r.artist.trim() ? r.artist.trim() : null;
+}
+
 /**
  * The quality list for a page, from the trimmed format list. Never invents a size. [pick] chooses the sound: a
  * language track (by key) and a quality for every row. Without it the original language is used, Normal sound, and
@@ -1093,6 +1108,9 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     id: typeof r.id === 'string' || typeof r.id === 'number' ? String(r.id).trim() : '',
     thumbnail: typeof r.thumbnail === 'string' && r.thumbnail ? r.thumbnail : null,
     uploader: typeof r.uploader === 'string' && r.uploader.trim() ? r.uploader.trim() : null,
+    artist: artistOf(r),
+    album: typeof r.album === 'string' && r.album.trim() ? r.album.trim() : null,
+    trackNumber: typeof r.track_number === 'number' && Number.isInteger(r.track_number) && r.track_number >= 1 && r.track_number <= 65535 ? r.track_number : null,
     durationSec: duration,
     site: typeof r.extractor_key === 'string' ? r.extractor_key : '',
     options,

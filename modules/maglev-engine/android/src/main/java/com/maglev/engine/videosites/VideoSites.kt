@@ -1211,6 +1211,8 @@ object VideoSites {
     private val TOP_KEYS = listOf(
         "id", "title", "uploader", "thumbnail", "duration", "extractor_key", "webpage_url", "is_live", "live_status", "_type",
         "playlist_count",
+        // A song's own tags for an M4A, MP3 or Opus save (JioSaavn and music sites list them).
+        "album", "artist", "artists", "track_number",
     )
     private val FORMAT_KEYS = listOf(
         "format_id", "url", "ext", "vcodec", "acodec", "height", "width", "filesize", "filesize_approx",

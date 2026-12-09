@@ -975,10 +975,21 @@ impl MaglevEngine {
                 let json = serde_json::to_string(&indices).map_err(|_| bad_indices())?;
                 self.remove_files(&id, &json)?;
                 let stats = h.stats();
-                let found = self
-                    .judge_files(&id, &h, &stats)
-                    .and_then(|(_, states)| rollup(&states));
+                let judged = self.judge_files(&id, &h, &stats).map(|(_, states)| states);
+                let found = judged.as_deref().and_then(rollup);
                 self.set_meta_health(&id, found);
+                // An answer: the count starts again from the files still gone, without the ones just removed.
+                let still: Vec<u32> = judged
+                    .iter()
+                    .flatten()
+                    .filter(|(_, s)| *s == FileState::Missing)
+                    .map(|(i, _)| *i)
+                    .collect();
+                self.meta.lock().update(&id, |m| {
+                    m.missing.clear();
+                    grow_missing(m, &still);
+                });
+                self.save_meta();
             }
             "again" => {
                 let indices = parse_indices()?;
@@ -987,14 +998,21 @@ impl MaglevEngine {
                 // Progress went down on purpose; the snapshot of those files is stale.
                 // A resume that found the files gone left a FILES_MISSING error behind; the planner
                 // never restarts an errored torrent, so it would stay stopped after "Download again".
+                // The tag, the count and the pause the tag left go in one update, so no tick sees the torrent let go
+                // while still tagged. A seed-limit stop goes too (waived until finished again); a pause by the user
+                // stays (`release_for_download`).
                 self.meta.lock().update(&id, |m| {
                     m.max_progress_bytes = 0;
                     if m.last_error.as_ref().map(|e| e.code) == Some(ErrorCode::FilesMissing) {
                         m.last_error = None;
                     }
+                    m.health = None;
+                    m.lost_files.clear();
+                    m.missing.clear();
+                    release_for_download(m);
                 });
+                self.save_meta();
                 self.forget_file_snapshot(&id);
-                self.set_meta_health(&id, None);
             }
             "folder" => {
                 self.refuse_folder_change_if_debrid_owns(&id)?;
@@ -1028,7 +1046,7 @@ impl MaglevEngine {
                             "Those files still aren't in that folder.",
                         ));
                     }
-                    self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None))??;
+                    self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None, false))??;
                 } else {
                     // Checked like an add: never write into an earlier install's files or a folder Maglev
                     // can't write, so the torrent is never left without a folder.
@@ -1042,7 +1060,7 @@ impl MaglevEngine {
                     // pieces already there are kept. The old files stay where they are.
                     self.run(
                         DELETE_TIMEOUT,
-                        self.recheck_async(&id, hash, &h, Some(target.to_string_lossy().into_owned())),
+                        self.recheck_async(&id, hash, &h, Some(target.to_string_lossy().into_owned()), false),
                     )??;
                     let old = current.to_string_lossy().into_owned();
                     self.meta.lock().update(&id, |m| m.old_folder = Some(old));
@@ -1050,7 +1068,7 @@ impl MaglevEngine {
                 self.set_meta_health(&id, None);
             }
             "recheck" => {
-                self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None))??;
+                self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None, true))??;
                 self.set_meta_health(&id, None);
             }
             // The answer to `files_mismatch`: files that were there and match nothing. Skip them leaves them exactly

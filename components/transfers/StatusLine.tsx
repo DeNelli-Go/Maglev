@@ -18,7 +18,7 @@ const STATUS_LINE = 18;
  */
 const SLOT_CHARS = { speed: 9, upload: 11, size: 9, amount: 0 } as const;
 
-export type LineTone = 'muted' | 'accent' | 'danger' | 'download';
+export type LineTone = 'muted' | 'accent' | 'danger' | 'download' | 'warning';
 
 export interface StatusLineModel {
   lead: string;
@@ -35,7 +35,7 @@ export interface StatusLineModel {
 }
 
 export function toneColor(tone: LineTone, c: ThemeColors): string {
-  return tone === 'danger' ? c.danger : tone === 'accent' ? c.accentText : tone === 'download' ? c.download : c.textMuted;
+  return tone === 'danger' ? c.danger : tone === 'warning' ? c.warning : tone === 'accent' ? c.accentText : tone === 'download' ? c.download : c.textMuted;
 }
 
 /**
