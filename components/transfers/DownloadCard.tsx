@@ -48,7 +48,8 @@ export interface DownloadCardProps {
 function toneFor(d: DownloadSnapshot): ProgressTone {
   switch (d.state) {
     case 'finished':
-      return 'seed';
+      // Still moving into the chosen folder: the row says "Finishing", so the bar is still a download's.
+      return d.copyPending ? 'download' : 'seed';
     case 'paused':
       return 'paused';
     case 'error':
@@ -87,7 +88,12 @@ function DownloadCardImpl({ download: d, onPress, onAction: onActionProp, select
   const status = boosting && baseStatus.slot === 'speed' ? { ...baseStatus, bolt: true } : baseStatus;
   const pct = Math.round(downloadProgress(d) * 100);
   const indeterminate = isIndeterminate(d);
-  const [finishing, endFinish] = useFinishMoment(d.id, d.state === 'downloading' || d.state === 'verifying', d.state === 'finished', selectionMode);
+  const [finishing, endFinish] = useFinishMoment(
+    d.id,
+    d.state === 'downloading' || d.state === 'verifying' || (d.state === 'finished' && !!d.copyPending),
+    d.state === 'finished' && !d.copyPending && !d.copyFailed,
+    selectionMode,
+  );
 
   const swipe = swipePlan({ action, busy: false, selectionMode, enabled: swipeEnabled });
   const onSwipeRight = () => {
