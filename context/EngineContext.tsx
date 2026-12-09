@@ -983,9 +983,20 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ];
       if (!duplicateIsPendingRemoval(res.id, source, rows)) return res;
       await flushRemoval();
-      return add();
+      const again = await add();
+      // The re-added row has the id the removal confirmed, which would keep hiding it until the hold times out.
+      const addedId = again.id;
+      if (again.ok && addedId) {
+        updatePending((m) => {
+          if (m[addedId]?.kind !== 'remove') return m;
+          const next = { ...m };
+          delete next[addedId];
+          return next;
+        });
+      }
+      return again;
     },
-    [flushRemoval]
+    [flushRemoval, updatePending]
   );
 
   const undoRemove = useCallback(() => {
