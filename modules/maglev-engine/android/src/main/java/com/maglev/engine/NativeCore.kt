@@ -127,6 +127,10 @@ object NativeCore {
     @JvmStatic external fun nativeOpusWrite(handle: Long, packet: ByteArray): Int
     @JvmStatic external fun nativeOpusFinish(handle: Long): Int
     @JvmStatic external fun nativeOpusAbort(handle: Long)
+    // MP4 and M4A tags (not JSON). Writes a copy of `src` at `dst` (which must not exist) with the title, artist, album,
+    // track number (0: none) and cover (JPEG or PNG, may be empty). Returns 0 done, 1 the storage is full, 2 any other
+    // failure, 3 not a plain MP4 it can tag (rewrite it with the muxer first). `audioOnly` refuses a picture track.
+    @JvmStatic external fun nativeMp4Tag(src: String, dst: String, title: String, artist: String, album: String, track: Int, cover: ByteArray, audioOnly: Boolean): Int
     @JvmStatic external fun nativeSortPreview(requestJson: String): String
     @JvmStatic external fun nativeVersion(): String
     // The browser's filter engine (native/maglev-core/src/filters). Blocking calls, never on the main thread;

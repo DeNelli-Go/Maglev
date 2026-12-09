@@ -17,6 +17,7 @@ use parking_lot::Mutex;
 use crate::engine::MaglevEngine;
 use crate::error::{ok_empty, ok_envelope, panic_envelope, result_envelope, EngineError};
 use crate::mp3::{Mp3Encoder, Mp3Error, Mp3Spec};
+use crate::mp4_tags::{Mp4TagError, Mp4Tags};
 use crate::ogg_opus::{OpusError, OpusFile};
 use crate::simd::MATRIX_SIZE;
 
@@ -1101,6 +1102,8 @@ fn encoder(handle: i64) -> Option<EncoderSlot> {
 const MP3_OK: jint = 0;
 const MP3_NO_SPACE: jint = 1;
 const MP3_FAILED: jint = 2;
+/// `nativeMp4Tag` only: the file is not a plain MP4 the tag writer can rewrite.
+const MP4_NOT_PLAIN: jint = 3;
 
 fn mp3_reply(r: Result<(), Mp3Error>) -> jint {
     match r {
@@ -1289,6 +1292,46 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeOpusAbort(
 ) {
     let slot = OPUS_WRITERS.lock().remove(&handle);
     let _ = catch_unwind(AssertUnwindSafe(move || drop(slot)));
+}
+
+/// Writes a copy of the MP4 or M4A at `src` to `dst` (which must not exist) with `title`, `artist`, `album`, the track
+/// number (0: none) and `cover` (JPEG or PNG bytes) as iTunes-style tags; any of them may be empty. With `audio_only`
+/// a file with a picture track is refused. Returns 0 done, 1 the storage is full, 2 anything else, 3 not a plain MP4
+/// this writer can tag (fragmented, or not an MP4); the caller rewrites it with the muxer and tries again, or keeps it
+/// untagged. A failed copy is deleted here.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp4Tag(
+    mut env: JNIEnv,
+    _class: JClass,
+    src: JString,
+    dst: JString,
+    title: JString,
+    artist: JString,
+    album: JString,
+    track: jint,
+    cover: JByteArray,
+    audio_only: jboolean,
+) -> jint {
+    let (Some(src), Some(dst), Some(title), Some(artist), Some(album)) = (
+        read_str(&mut env, &src),
+        read_str(&mut env, &dst),
+        read_str(&mut env, &title),
+        read_str(&mut env, &artist),
+        read_str(&mut env, &album),
+    ) else {
+        return MP3_FAILED;
+    };
+    let cover = env.convert_byte_array(&cover).unwrap_or_default();
+    let tags = Mp4Tags { title, artist, album, track: u16::try_from(track).unwrap_or(0), cover };
+    catch_unwind(AssertUnwindSafe(|| {
+        match crate::mp4_tags::tag_file(std::path::Path::new(&src), std::path::Path::new(&dst), &tags, audio_only != 0) {
+            Ok(()) => MP3_OK,
+            Err(Mp4TagError::NoSpace) => MP3_NO_SPACE,
+            Err(Mp4TagError::NotPlain) => MP4_NOT_PLAIN,
+            Err(Mp4TagError::Io) => MP3_FAILED,
+        }
+    }))
+    .unwrap_or(MP3_FAILED)
 }
 
 /// Computes the type folder preview from a file name, content type, or chosen torrent file list.

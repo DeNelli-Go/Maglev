@@ -41,11 +41,14 @@ export interface AudioRung {
   smallest: boolean;
 }
 
-/** What a pick writes to disk: the file's extension and which engine conversion (if any) makes it. */
+/**
+ * What a pick writes to disk: the file's extension and the engine's `audioFormat`: `opus` or `mp3` for a conversion,
+ * `m4a` for an M4A that gets its tags written (the sound is kept), null for a file kept exactly as the site sent it.
+ */
 export interface AudioSave {
   ext: string;
   extractAudio: boolean;
-  audioFormat: 'opus' | 'mp3' | null;
+  audioFormat: 'opus' | 'mp3' | 'm4a' | null;
   mp3Bitrate: number | null;
 }
 
@@ -171,9 +174,11 @@ export function audioSaveOf(source: AudioSource, pref: AudioFormatPref, mp3: Mp3
   const format = resolvedFormat(source, pref);
   if (format === 'mp3') return { ext: 'mp3', extractAudio: false, audioFormat: 'mp3', mp3Bitrate: mp3Kbps(mp3) };
   if (format === 'opus' && source.codec === 'opus') return { ext: 'opus', extractAudio: false, audioFormat: 'opus', mp3Bitrate: null };
-  // A playlist is copied into an .m4a as it is, so only the extension is known; a plain file keeps its own.
-  if (source.stream) return { ext: 'm4a', extractAudio: true, audioFormat: null, mp3Bitrate: null };
-  return { ext: format === 'm4a' ? 'm4a' : source.ext, extractAudio: false, audioFormat: null, mp3Bitrate: null };
+  // A playlist is copied into an .m4a as it is, so only the extension is known; a plain file keeps its own. An M4A
+  // carries the title, artist, album and cover as tags; Original stays exactly the site's file.
+  const tagged = format === 'm4a' ? 'm4a' : null;
+  if (source.stream) return { ext: 'm4a', extractAudio: true, audioFormat: tagged, mp3Bitrate: null };
+  return { ext: format === 'm4a' ? 'm4a' : source.ext, extractAudio: false, audioFormat: tagged, mp3Bitrate: null };
 }
 
 /** Roughly what the MP3 weighs: its bitrate times the length. Variable averages about 190 kbps, never more than the source. */
