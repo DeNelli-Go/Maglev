@@ -13,7 +13,7 @@ object LinkFinder {
     private val HTTP_URL = Regex("^(https?)://([^\\s/?#]+)([^\\s?#]*)(\\?[^\\s#]*)?(#\\S*)?$", I)
     private val KEY_PARTS = Regex("^https?://([^/?#]+)([^?#]*)(\\?[^#]*)?", I)
     private val BTIH = Regex("urn:btih:([a-z0-9]+)", I)
-    private val SHARE_HOSTS = Regex("^(?:(?:www|m|mobile)\\.)?(?:youtube\\.com|youtu\\.be|x\\.com|twitter\\.com|instagram\\.com|reddit\\.com|facebook\\.com|tiktok\\.com)$", I)
+    private val SHARE_HOSTS = Regex("^(?:(?:www|m|mobile)\\.)?(?:youtube\\.com|music\\.youtube\\.com|youtu\\.be|x\\.com|twitter\\.com|instagram\\.com|reddit\\.com|facebook\\.com|tiktok\\.com|soundcloud\\.com)$", I)
     private val SHARE_PARAMS = Regex("^(?:s|si|t|feature|ref|ref_src|ref_url|pp)$", I)
     private val ANY_TRACKING = Regex("^(?:utm_.*|fbclid|igsh|igshid)$", I)
     private const val BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"

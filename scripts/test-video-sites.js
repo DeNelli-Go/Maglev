@@ -513,12 +513,36 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const PLs = await import('../utils/videoPlaylist.ts');
     const lists = ['https://www.jiosaavn.com/album/96/buIOjYZDrNA_', 'https://www.jiosaavn.com/s/playlist/2279fbe391defa793ad7076929a2f5c9/mood-english/LlJ8ZWT1ibN5084vKHRj2Q__', 'https://www.jiosaavn.com/featured/taaza-tunes/Me5RridRfDk_', 'https://www.jiosaavn.com/artist/krsna-songs/rYLBEve2z3U_'];
     check('jiosaavn: albums, playlists, featured lists and artists are playlists', lists.every((u) => PLs.isPlaylistUrl(u) && V.isVideoLink(u)), lists.filter((u) => !PLs.isPlaylistUrl(u)));
+    // The music links: each row is [link, isVideoLink, isMusicLink, isSongListUrl, isPlaylistUrl]. VideoSitesTest.kt runs the same table.
+    {
+      const table = [
+        ['https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy', true, true, false, false],
+        ['https://soundcloud.com/ethmusic/sets/summer-mix', true, true, true, true],
+        ['https://soundcloud.com/ethmusic/sets/summer-mix/s-AbC123', true, true, true, true],
+        ['https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy/s-AbC123', true, true, false, false],
+        ['https://on.soundcloud.com/AbCd123', true, true, false, false],
+        ['https://soundcloud.com/ethmusic/likes', false, true, false, false],
+        ['https://soundcloud.com/ethmusic/likes/s-AbC123', false, true, false, false],
+        ['https://soundcloud.com/ethmusic/tracks', false, true, false, false],
+        ['https://soundcloud.com/ethmusic/info', false, true, false, false],
+        ['https://soundcloud.com/ethmusic', false, true, false, false],
+        ['https://music.youtube.com/watch?v=MgNrAu2pzNs&si=x', true, true, false, false],
+        ['https://music.youtube.com/browse/MPREb_gTAcphH99wE', true, true, true, true],
+        ['https://music.youtube.com/playlist?list=OLAK5uy_kAbC123', true, true, false, true],
+        ['https://music.youtube.com/playlist?list=RDCLAK5uy_kAbC123', true, true, false, true],
+        ['https://music.youtube.com/playlist?list=RDabc123', true, true, false, false],
+      ];
+      const wrong = table.filter(([u, video, music, songs, playlist]) =>
+        V.isVideoLink(u) !== video || V.isMusicLink(u) !== music || V.isSongListUrl(u) !== songs || PLs.isPlaylistUrl(u) !== playlist);
+      check('music links: SoundCloud tracks, sets and private links, YouTube Music songs, albums and curated lists read as they should; a profile tab is not a track', wrong.length === 0, wrong.map((r) => r[0]));
+      check('a curated YouTube Music list is a playlist, an automatic mix is not', PLs.extractYouTubePlaylistUrl('https://music.youtube.com/watch?v=x&list=RDCLAK5uy_kAbC123') === 'https://www.youtube.com/playlist?list=RDCLAK5uy_kAbC123' && PLs.extractYouTubePlaylistUrl('https://www.youtube.com/watch?v=x&list=RDabc') === null);
+    }
     check('jiosaavn: a song, another host and a YouTube watch link are not', !PLs.isPlaylistUrl('https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk') && !PLs.isPlaylistUrl('https://evil.test/album/a/b') && !PLs.isPlaylistUrl('https://www.youtube.com/watch?v=abc&list=PL1') && PLs.isPlaylistUrl('https://www.youtube.com/playlist?list=PL1'));
     check('jiosaavn: a list starts on Audio whatever the Video setting', PLs.defaultPlaylistQuality('1080', 'video', lists[0]) === 'audio' && PLs.defaultPlaylistQuality('1080', 'video', 'https://www.youtube.com/playlist?list=PL1') === 'best');
     const song = V.buildVideoSiteInfo({ title: 'Leja Re', id: 'OQsEfQFVUXk', extractor_key: 'JioSaavnSong', duration: 224, formats: [128, 320].map((k) => ({ format_id: String(k), url: `https://aac.saavncdn.com/${k}.mp4`, ext: 'm4a', abr: k, vcodec: 'none', protocol: 'https' })) });
     check('jiosaavn: a song is Audio only, from the 320 kbps file', song.options.length > 0 && song.options.every((o) => o.audioOnly) && song.audioSources.some((x) => x.kbps === 320 && x.codec === 'aac'), song.options.map((o) => o.id));
     const ktHosts = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
-    check('jiosaavn: the card, its background job and both screens ask the same playlist question', /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(url\)/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt`)) && read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt`).includes('VideoHosts.isPlaylist(url)') && ktHosts.includes('fun isJioSaavnList') && read('app/add-download.tsx').includes('isPlaylistUrl(input)') && read('app/download-options.tsx').includes('isPlaylistUrl(url)'));
+    check('jiosaavn: the card, its background job and both screens ask the same playlist question', /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt`)) && read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt`).includes('VideoHosts.isPlaylist(c, url)') && ktHosts.includes('fun isSongList') && read('app/add-download.tsx').includes('isPlaylistUrl(input)') && read('app/download-options.tsx').includes('isPlaylistUrl(url)'));
     check('jiosaavn: a queue entry with only sound saves as Audio, and list links lose yt-dlp\'s own fragment', /soundOnly[\s\S]{0,120}if \(soundOnly\) "audio"/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt`)) && kt.includes('#__youtubedl_smuggle=') && kt.includes('plainEntryUrl(rawUrl)'));
     // Snapchat: Spotlight and short links are read; stories and profiles end on their own message; a broken reader says so.
     check('snapchat: Spotlight, short links, stories and profiles are on the list; the home page is not', ['https://www.snapchat.com/spotlight/W7_abc', 'https://www.snapchat.com/@someone/spotlight/W7_abc', 'https://snapchat.com/t/AbCd1234', 'https://story.snapchat.com/p/x', 'https://www.snapchat.com/add/someone', 'https://www.snapchat.com/@someone'].every((u) => V.isVideoLink(u) && V.videoSiteName(u) === 'Snapchat') && !V.isVideoLink('https://www.snapchat.com/'));
@@ -591,7 +615,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('refresh: not for sign-in, other states, other sites or no page', !R.shouldRefresh(dl({ error: { code: 'AUTH_REQUIRED' } }), undefined, t0)
     && !R.shouldRefresh(dl({ state: 'error' }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: 'https://example.com/a' }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: null }), undefined, t0));
   // A download started from a read refreshes on any site; one the browser found refreshes only on a listed host.
-  const off = 'https://soundcloud.com/a/b';
+  const off = 'https://www.mixcloud.com/a/b/';
   check('refresh: a marked download on an unlisted site refreshes', R.shouldRefresh(dl({ pageUrl: off, fromRead: true }), undefined, t0));
   check('refresh: an unmarked download on an unlisted site does not (a browser-found one, or one from before the mark)', !R.shouldRefresh(dl({ pageUrl: off }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: off, fromRead: false }), undefined, t0));
   check('refresh: a listed host refreshes marked or not', R.shouldRefresh(dl({ fromRead: true }), undefined, t0) && R.shouldRefresh(dl({ fromRead: false }), undefined, t0) && R.shouldRefresh(dl({}), undefined, t0));

@@ -2232,6 +2232,11 @@ export const recognisedCopy = {
   video: (site: string) => `${site} video`,
   post: (site: string) => `${site} post`,
   song: (site: string) => `${site} song`,
+  songs: (site: string) => `${site} album or playlist`,
+  /** A music site's artist page, which lists the artist's songs. */
+  artist: (site: string) => `${site} artist`,
+  /** A music site's featured page, a playlist the site curates. */
+  featured: (site: string) => `${site} playlist`,
   /** Any other address. */
   other: (host: string) => `Link to ${host}`,
 };
