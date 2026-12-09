@@ -1339,6 +1339,32 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeMp4Tag(
     .unwrap_or(MP3_FAILED)
 }
 
+/// Writes a copy of the saved MP3, Opus or M4A at `src` to `dst` (which must not exist) with `lyrics` (plain text) as its
+/// lyrics tag, every other tag and all the sound kept (see `lyrics_tags.rs`): for lyrics found after the file was
+/// written. Returns 0 done, 1 the storage is full, 2 anything else, 3 not a file it can add lyrics to (another format, a
+/// tag layout Maglev never writes, or empty or too long lyrics). A failed copy is deleted here. Not synced.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeAddLyrics(
+    mut env: JNIEnv,
+    _class: JClass,
+    src: JString,
+    dst: JString,
+    lyrics: JString,
+) -> jint {
+    let (Some(src), Some(dst), Some(lyrics)) = (read_str(&mut env, &src), read_str(&mut env, &dst), read_str(&mut env, &lyrics)) else {
+        return MP3_FAILED;
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        match crate::lyrics_tags::add_lyrics_file(std::path::Path::new(&src), std::path::Path::new(&dst), &lyrics) {
+            Ok(()) => MP3_OK,
+            Err(crate::lyrics_tags::LyricsTagError::NoSpace) => MP3_NO_SPACE,
+            Err(crate::lyrics_tags::LyricsTagError::Unsupported) => MP4_NOT_PLAIN,
+            Err(crate::lyrics_tags::LyricsTagError::Io) => MP3_FAILED,
+        }
+    }))
+    .unwrap_or(MP3_FAILED)
+}
+
 /// Computes the type folder preview from a file name, content type, or chosen torrent file list.
 /// Returns plain JSON `{"folder": ... | null, "known": bool}`.
 #[no_mangle]

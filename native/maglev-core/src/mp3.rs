@@ -160,19 +160,10 @@ fn push_text_frame(out: &mut Vec<u8>, id: &[u8; 4], text: &str) {
     push_frame(out, id, &body);
 }
 
-/// The song's words as a `USLT` frame: encoding 1 (UTF-16 with a byte order mark), language `XXX` (unknown, as
-/// ID3v2.3 allows), an empty content descriptor, then the text. `USLT` is unsynced, so the text is plain lines:
-/// Kotlin strips LRC timestamps before it gets here, and synced lyrics live only in the `.lrc` next to the file.
+/// The song's words as a `USLT` frame (see [`crate::lyrics_tags::uslt_body`], which also adds them to a file saved
+/// before they were found).
 fn push_lyrics_frame(out: &mut Vec<u8>, lyrics: &str) {
-    let mut body = vec![1u8];
-    body.extend_from_slice(b"XXX");
-    // The empty descriptor: a byte order mark and the UTF-16 terminator.
-    body.extend_from_slice(&[0xFF, 0xFE, 0, 0]);
-    body.extend_from_slice(&[0xFF, 0xFE]);
-    for unit in lyrics.chars().filter(|c| *c != '\0').collect::<String>().encode_utf16() {
-        body.extend_from_slice(&unit.to_le_bytes());
-    }
-    push_frame(out, b"USLT", &body);
+    push_frame(out, b"USLT", &crate::lyrics_tags::uslt_body(lyrics));
 }
 
 /// The picture's MIME type from its first bytes, or `None` for a format a tag reader would not show.

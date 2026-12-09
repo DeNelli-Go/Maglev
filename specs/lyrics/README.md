@@ -1,6 +1,6 @@
 # Lyrics for audio saves
 
-With the Lyrics setting on, an MP3, Opus or M4A save of a song gets its words: a lookup starts when the download is added, the conversion writes them into the file as plain text, and synced lyrics are written next to the song as `<name>.lrc` once it is finished. The lookup's result waits in a staging folder (`files/lyrics-staging/<id>/`) that a `.fetching` marker on disk and a latch in memory describe. Android can kill Maglev at any moment, the user can remove the download while its `.lrc` is being written into a picked folder, and two downloads share one conversion slot. The model checks that none of this makes a conversion wait too long, holds up another download, or deletes a file that isn't the removed download's own.
+With the Lyrics setting on, an MP3, Opus or M4A save of a song gets its words: a lookup starts when the download is added (the site's subtitles and LRCLIB at the same time), the conversion writes them into the file as plain text, and synced lyrics are written next to the song as `<name>.lrc` once it is finished. Lyrics that come after the conversion's 10 second wait are added to the finished file in the same step that writes the `.lrc`. The lookup's result waits in a staging folder (`files/lyrics-staging/<id>/`) that a `.fetching` marker on disk and a latch in memory describe. Android can kill Maglev at any moment, the user can remove the download while its `.lrc` is being written into a picked folder, and two downloads share one conversion slot. The model checks that none of this makes a conversion wait too long, holds up another download, or deletes a file that isn't the removed download's own.
 
 Check it:
 
@@ -64,13 +64,14 @@ All in `modules/maglev-engine/android/src/main/java/com/maglev/engine/`.
 | `ConversionStarts`, `LyricsRead`, `TenSecondsPass` | `EngineHost.kt` the `convert` lambda and `saveM4a`, calling `LyricsStaging.forEmbed` |
 | `TakesSlot`, `ConversionEnds` | `EngineHost.kt` `mp3Slot` in the `convert` lambda |
 | `SweepsDeadMarker`, `SweepsAWeekOld`, `PlaceClaims` | `LyricsStaging.place` |
-| `PlaceWrites`, `PlaceEnds` | `LyricsStaging.placeOne` |
+| `PlaceWrites`, `PlaceEnds` | `LyricsStaging.placeOne` (with `LyricsStaging.retag` for lyrics that came late) |
 | `YouRemove` | `EngineHost.kt` remove, calling `LyricsStaging.discard` and `LyricsStaging.removePlaced` |
 | `AndroidKills` | Android does this. No Maglev code runs. |
 
 ## What the model leaves out
 
-- Whether lyrics are found, and where from (LRCLIB or the site's subtitles): the lookup's end is either "found synced lyrics" or "none". Plain lyrics are embedded only and never placed, which is the "none" path for the folder.
+- Whether lyrics are found, and where from (LRCLIB or the site's subtitles, asked at the same time; the first synced answer ends the lookup): the lookup's end is either "found synced lyrics" or "none".
+- Adding late lyrics to the finished file (`retag`, when the conversion's wait ran out and marked the folder `.missed`). It runs inside `PlaceWrites`, under the same claim, so a removal during it is handed over the same way: the write deletes the song too if its swap put it back. The swap itself is a copy beside the song and one rename, done only when the song's size and time did not change during the copy. Plain lyrics are embedded only and never placed, which is the "none" path for the folder.
 - The M4A tag step takes no slot; it reads lyrics the same way, so `EmbedNeverPastDeadline` covers it.
 - Android killing Maglev between the `.lrc` write and its record (`lost`): that file is then not recorded, so removing the download with its files leaves it, and the next placing finds the name taken and keeps it. The window is one prefs write long.
 - The copy of a song into a picked folder: placing waits for it on a later poll, which is a step the model already has (the claim simply happens later).

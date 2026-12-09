@@ -131,6 +131,10 @@ object NativeCore {
     // track number (0: none), lyrics (may be empty) and cover (JPEG or PNG, may be empty). Returns 0 done, 1 the storage is full, 2 any other
     // failure, 3 not a plain MP4 it can tag (rewrite it with the muxer first). `audioOnly` refuses a picture track.
     @JvmStatic external fun nativeMp4Tag(src: String, dst: String, title: String, artist: String, album: String, track: Int, lyrics: String, cover: ByteArray, audioOnly: Boolean): Int
+    // Lyrics found after a song was saved (not JSON). Writes a copy of the MP3, Opus or M4A at `src` to `dst` (which must
+    // not exist) with `lyrics` (plain text) as its lyrics tag, everything else kept. Returns 0 done, 1 the storage is full,
+    // 2 any other failure, 3 not a file it can add lyrics to. Not synced.
+    @JvmStatic external fun nativeAddLyrics(src: String, dst: String, lyrics: String): Int
     @JvmStatic external fun nativeSortPreview(requestJson: String): String
     @JvmStatic external fun nativeVersion(): String
     // The browser's filter engine (native/maglev-core/src/filters). Blocking calls, never on the main thread;

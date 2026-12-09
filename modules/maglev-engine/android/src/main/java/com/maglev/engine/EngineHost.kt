@@ -3049,7 +3049,14 @@ object EngineHost {
         val res = call { NativeCore.nativeAddDownload(url, Json.toJson(opts)) }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
         // A song's words are looked up while it downloads; the conversion waits a short while for them (see LyricsStaging).
-        if (c != null && isOk(res)) (res["id"] as? String)?.let { com.maglev.engine.videosites.LyricsStaging.start(c, it, lyricsOpts) }
+        // Best effort: nothing about lyrics may turn an add that worked into a failed one.
+        if (c != null && isOk(res)) (res["id"] as? String)?.let {
+            try {
+                com.maglev.engine.videosites.LyricsStaging.start(c, it, lyricsOpts)
+            } catch (t: Throwable) {
+                Log.w(TAG, "lyrics lookup not started: ${t.javaClass.simpleName}")
+            }
+        }
         pollNow()
         return res
     }
