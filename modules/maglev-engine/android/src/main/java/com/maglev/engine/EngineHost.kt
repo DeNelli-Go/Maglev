@@ -997,6 +997,8 @@ object EngineHost {
         val hasFb = c != null && StorageManager.hasAnySortFallback(c)
         // A custom folder in staging mode: a finished download is not in the person's folder until its copy lands.
         val stagingTree = c?.let { StorageManager.customUri(it) }
+        // No custom folder means nothing waits for a copy, so a leftover grace timer must not carry over to a later folder.
+        if (stagingTree == null) copyPendingSince.clear()
         if (missingDownloads.isEmpty() && !hasFb && copyFailedAt.isEmpty() && stagingTree == null) return res
         val out = LinkedHashMap(res)
         if (res["downloads"] != null) {
@@ -3168,6 +3170,7 @@ object EngineHost {
                 if (deleteFiles) deleteCopyTargets.add(key)
             }
             copyFailedAt.remove(key)
+            copyPendingSince.remove(key)
             mediaScanned.remove(key)
             missingDownloads.remove(id)
             // Its site subtitles, fetched or still being fetched, go with it.
