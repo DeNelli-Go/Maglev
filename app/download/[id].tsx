@@ -27,6 +27,7 @@ import {
   linkProblem,
   needsNewLink,
   removeCopy,
+  shownLink,
   sourceHost,
 } from '../../utils/downloadCopy';
 import { friendlyPath, formatLimit } from '../../components/settings/SettingsParts';
@@ -69,7 +70,7 @@ type RemoveStep = 'closed' | 'choose' | 'confirmDelete';
 function barTone(d: DownloadSnapshot): ProgressTone {
   switch (d.state) {
     case 'finished':
-      return d.fileMissing ? 'error' : 'seed';
+      return d.copyFailed || d.fileMissing ? 'error' : d.copyPending ? 'download' : 'seed';
     case 'paused':
       return 'paused';
     case 'error':
@@ -99,6 +100,7 @@ export default function DownloadScreen() {
   const subtitleAvail = useSubtitleAvailability();
 
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<any>(null);
   const [removeStep, setRemoveStep] = useState<RemoveStep>('closed');
   const [limitOpen, setLimitOpen] = useState(false);
   const [subtitleTarget, setSubtitleTarget] = useState<SubtitleTarget | null>(null);
@@ -336,8 +338,9 @@ export default function DownloadScreen() {
       return false;
     }
     try {
-      dismissClip(d.urlDisplay);
-      await Clipboard.setStringAsync(d.urlDisplay);
+      const shown = shownLink(d);
+      dismissClip(shown);
+      await Clipboard.setStringAsync(shown);
       haptic('done');
       if (!quiet) showNotice({ message: LINK_COPIED_TEXT }, 2500);
       return true;
@@ -411,6 +414,8 @@ export default function DownloadScreen() {
   // A download that failed before its first byte has no file or folder contents to open.
   const noFile = (d.state === 'error' || d.state === 'needs_link') && d.downloaded <= 0;
   const host = sourceHost(d.urlDisplay);
+  // The Link row names the page the user added for a video-site download, not the stream server behind it.
+  const rowHost = sourceHost(shownLink(d));
 
   const removeNow = (deleteFiles: boolean) => {
     setRemoveStep('closed');
@@ -429,7 +434,7 @@ export default function DownloadScreen() {
           testID="download-header-action"
         />
       ) : null}
-      <IconButton icon="more" accessibilityLabel="More options" onPress={() => setMoreOpen(true)} testID="download-more" />
+      <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} testID="download-more" />
     </>
   );
 
@@ -575,21 +580,21 @@ export default function DownloadScreen() {
       {/* Rows */}
       <View style={[styles.block, styles.stack]}>
         {problem ? (
-          <ListRow title={RELINK.rowTitle} subtitle={host} icon="link" testID="download-link" />
+          <ListRow title={RELINK.rowTitle} subtitle={rowHost} icon="link" testID="download-link" />
         ) : (
           <ListRow
             title={RELINK.rowTitle}
-            subtitle={host}
+            subtitle={rowHost}
             value={canChange ? RELINK.change : RELINK.copy}
             icon="link"
             disabled={canChange && heldReason != null}
             onPress={canChange ? () => void startChangeLink() : () => void copyLink()}
             accessibilityLabel={
               canChange
-                ? `Link, ${host}. Change the link.`
+                ? `Link, ${rowHost}. Change the link.`
                 : privateLink
-                  ? `Link, ${host}. The link is private.`
-                  : `Link, ${host}. Copies the link.`
+                  ? `Link, ${rowHost}. The link is private.`
+                  : `Link, ${rowHost}. Copies the link.`
             }
             testID="download-link"
           />
@@ -655,6 +660,7 @@ export default function DownloadScreen() {
 
       {/* Header menu, laid out like the torrent's: quick actions, then Change link…, Speed limit and Find subtitles. */}
       <DownloadMoreSheet
+        returnFocusRef={moreRef}
         visible={moreOpen}
         onClose={() => setMoreOpen(false)}
         title={d.name}

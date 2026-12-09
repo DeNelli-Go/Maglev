@@ -396,6 +396,32 @@ async function main() {
     check('only files inside the cache folder count', t.isInsideDir('/c/cache/a.torrent', '/c/cache/') && !t.isInsideDir('/c/cache/../x/a.torrent', '/c/cache') && !t.isInsideDir('/c/cache', '/c/cache') && !t.isInsideDir('/other/a', '/c/cache'));
   }
 
+  console.log('duplicate after a removal');
+  {
+    const { duplicateIsPendingRemoval: dup } = await import('../utils/pendingDuplicate.ts');
+    const HASH = '0123456789abcdef0123456789abcdef01234567';
+    const rows = [{ id: 't1' }, { id: 'd1', urlDisplay: 'https://files.test/a.bin' }];
+    check('an id of the pending row is flushed', dup('d1', null, rows) === true);
+    check('an id of another row is left alone', dup('other', 'https://files.test/a.bin', rows) === false);
+    check('no id: a magnet cannot match a torrent row, so the removal stays', dup(undefined, 'magnet:?xt=urn:btih:' + HASH + '&dn=x', rows) === false);
+    check('no id: the pending link counts, with a query ignored by tracking', dup(undefined, 'https://files.test/a.bin?utm_source=x', rows) === true);
+    check('no id: an unrelated link keeps the removal and its Undo', dup(undefined, 'https://files.test/b.bin', rows) === false);
+    check('no id and no pending rows: nothing to flush', dup(undefined, 'https://files.test/a.bin', []) === false);
+    const ctx = read('context/EngineContext.tsx');
+    check('every add hands its source to the retry rule', (ctx.match(/addAfterPendingRemoval\((?:source|magnetUri|url), /g) || []).length === 3);
+    const copy = await import('../utils/downloadCopy.ts');
+    const fin = { state: 'finished', copyPending: true, fileMissing: false };
+    check('no Open while the copy is finishing', copy.downloadActions(fin).length === 0, JSON.stringify(copy.downloadActions(fin)));
+  }
+
+  console.log('site suffix');
+  {
+    check('a dash chain keeps the title and cuts only the site', d.stripSiteSuffix('A - B - YouTube', 'https://www.youtube.com/watch?v=x') === 'A - B');
+    check('a title that is only the site name stays', d.stripSiteSuffix('YouTube', 'https://www.youtube.com/watch?v=x') === 'YouTube');
+    check('a short-link host does not match the site name, so the tail stays', d.stripSiteSuffix('Clip - YouTube', 'https://youtu.be/abc') === 'Clip - YouTube');
+    check('a tail that is not the site stays', d.stripSiteSuffix('Show - Season 2', 'https://www.youtube.com/watch?v=x') === 'Show - Season 2');
+  }
+
   if (failed) {
     console.error(`\n${failed} failed`);
     process.exit(1);

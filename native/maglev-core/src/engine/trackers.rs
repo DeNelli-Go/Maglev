@@ -98,6 +98,37 @@ impl MaglevEngine {
         outcome
     }
 
+    /// A file ticked back on in a torrent that had finished. Its trackers were last told it had nothing left to
+    /// fetch (`left=0`); many trackers answer that with no seeds and wait out their whole interval (often 30 minutes)
+    /// before the next announce. A torrent that finished before a restart never met its seeds in this session, so
+    /// the file crawled along on the few peers that came anyway. A fresh announce reports the bytes left and brings
+    /// the seeds. Shares Find more peers' once-a-minute limit; nothing happens when the torrent isn't running.
+    ///
+    /// The pause and unpause run on the engine's runtime, off the caller's path: the file change has already used
+    /// its own time budget, and this is only a nudge to the trackers.
+    pub(super) fn reannounce_if_reopened(self: &Arc<Self>, id: &str, h: &Handle20, was_finished: bool) {
+        if !reopened(was_finished, h.stats().finished) {
+            return;
+        }
+        if self.reannounce_limiter.lock().try_acquire(id, Instant::now()).is_err() {
+            // The once-a-minute limit is shared with Find more peers; say so, so a slow first seed isn't a mystery.
+            info!("not re-announcing {id} after its files changed: one went out in the last minute");
+            return;
+        }
+        let me = Arc::clone(self);
+        let (id, h) = (id.to_string(), h.clone());
+        self.handle.spawn(async move {
+            let outcome = match tokio::time::timeout(OP_TIMEOUT, me.restart_peer_sources(&id, &h)).await {
+                Ok(r) => r,
+                Err(_) => Err(EngineError::internal("That took too long. Try again.")),
+            };
+            if let Err(e) = outcome {
+                warn!("re-announce after a file change failed for {id}: {}", e.message);
+                me.reannounce_limiter.lock().release(&id);
+            }
+        });
+    }
+
     // ---- trackers and .torrent export ---------------------------------------
 
     fn save_trackers(&self, change: impl FnOnce(&mut TrackerStore)) {
@@ -290,4 +321,9 @@ impl MaglevEngine {
             trackers: trackers.len(),
         })
     }
+}
+
+/// True when a change to the file selection turned a finished torrent back into one with something to fetch.
+pub(super) fn reopened(was_finished: bool, now_finished: bool) -> bool {
+    was_finished && !now_finished
 }

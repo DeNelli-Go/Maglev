@@ -1417,6 +1417,14 @@ fn a_torrent_with_every_file_removed_stays_empty_and_stopped_after_a_restart() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+#[test]
+fn ticking_a_file_back_on_in_a_finished_torrent_asks_the_trackers_again() {
+    assert!(trackers::reopened(true, false), "finished, now has a file to fetch");
+    assert!(!trackers::reopened(true, true), "a file turned off: still finished");
+    assert!(!trackers::reopened(false, false), "it was still downloading: trackers already know");
+    assert!(!trackers::reopened(false, true));
+}
+
 // ---- files deleted while Maglev is open ----------------------------------------------------------------------------
 
 /// The three-file torrent, finished from files already in its folder, then `b.bin` deleted and the scan run: held as

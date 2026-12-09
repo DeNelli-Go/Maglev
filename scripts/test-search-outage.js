@@ -50,13 +50,18 @@ function check(name, cond, extra) {
   e = await attempt(503, ddosBody, { server: 'ddos-guard' });
   check('503 with DDoS-Guard markers stays a bot check', e && e.kind === 'blocked', e && e.kind);
   e = await attempt(403, '<html><body>Forbidden</body></html>');
-  check('plain 403 HTML is still a bot check', e && e.kind === 'blocked');
+  check('plain 403 HTML is blocked, as a refusal', e && e.kind === 'blocked' && e.message === 'This source refused the search', e && e.message);
+  e = await attempt(403, '{"error":"forbidden"}', { 'content-type': 'application/json' });
+  check('a 403 with a JSON body is a refusal too, not "HTTP 403"', e && e.kind === 'blocked' && e.message === 'This source refused the search', e && e.message);
+  e = await attempt(403, ddosBody, { server: 'ddos-guard' });
+  check('a 403 bot-check page says bot check', e && e.kind === 'blocked' && e.message === 'Blocked by a bot check', e && e.message);
 
   // 2. Reasons.
   const st = (state, message) => ({ providerId: state, state, count: 0, ms: 0, message });
   const why = ans.unansweredReason;
   check('reason: timeout', why(st('timeout', 'No answer in 8s')) === "Didn't answer in time");
   check('reason: blocked', why(st('blocked', 'Blocked by a bot check')) === 'Blocked by a bot check');
+  check('reason: refused', why(st('blocked', 'This source refused the search')) === 'This source refused the search');
   check('reason: challenge', why(st('challenge', 'Needs a quick check')) === 'Needs a quick check');
   check('reason: maintenance', why(st('error', 'Down for maintenance')) === 'Down for maintenance');
   check('reason: 502/504', why(st('error', 'Not answering right now')) === 'Not answering right now');
