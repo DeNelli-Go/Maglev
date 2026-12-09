@@ -87,6 +87,7 @@ object NativeCore {
     @JvmStatic external fun nativeBoostStatus(): String
     @JvmStatic external fun nativeGetPieceBitfield(id: String, out: ByteBuffer): Int
     @JvmStatic external fun nativeSetTorrentLimits(id: String, json: String): String
+    @JvmStatic external fun nativeSetTorrentStopWhenDone(id: String, json: String): String
     @JvmStatic external fun nativeMoveStorage(id: String, destDir: String): String
     @JvmStatic external fun nativeSetHealth(id: String, tag: String): String
     @JvmStatic external fun nativeReleaseToHealth(id: String): String

@@ -123,6 +123,8 @@ interface TorrentMeta {
   priorState?: TorrentState;
   downLimitBps?: number;
   upLimitBps?: number;
+  /** This torrent's own "Stop when done" choice; undefined or null follows Settings. */
+  stopWhenDone?: boolean | null;
   /** Simulated move (dev only): progress 0 to 1 and destination folder. */
   moveProgress?: number;
   moveDest?: string;
@@ -861,6 +863,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
       error: null,
       downLimitBps: m.downLimitBps ?? 0,
       upLimitBps: m.upLimitBps ?? 0,
+      stopWhenDone: m.stopWhenDone ?? null,
       moveProgress: t.state === 'MOVING' ? (m.moveProgress ?? 0) : null,
       health: m.health ?? null,
       includedBytes: t.files.filter((f) => f.priority > 0).reduce((n, f) => n + f.length, 0),
@@ -910,6 +913,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
     bw.uploadLimitBytesPerSec = cfg.upload_limit_bps;
     bw.seedingRatioLimit = cfg.seed_ratio_limit as typeof bw.seedingRatioLimit;
     bw.seedingDurationLimitSeconds = (cfg.seed_time_limit_mins * 60) as typeof bw.seedingDurationLimitSeconds;
+    bw.stopWhenDone = cfg.stop_when_done === true;
     bw.peerTimeoutMins = Math.floor((cfg.peer_timeout_secs ?? 600) / 60) as typeof bw.peerTimeoutMins;
     this.nativeConfig = { ...cfg };
     this.recalculateGovernance();
@@ -1387,7 +1391,27 @@ export class MaglevMockEngine implements MaglevEngineApi {
       if (refusal) return fail(refusal.code, refusal.message);
       m.health = null;
     }
+    // Like the engine: a finished torrent with "Stop when done" on stays finished and stopped.
+    const t = this.torrents.get(id);
+    if (t && t.progressPercent >= 100 && this.stopsWhenDone(id)) {
+      this.stopAsDone(t);
+      this.broadcast();
+      return ok();
+    }
     return this.resumeTorrent(id) ? ok() : fail('NOT_FOUND', 'Torrent not found.');
+  }
+
+  /** The torrent's own "Stop when done" choice, or the one in Settings. */
+  private stopsWhenDone(id: string): boolean {
+    return this.meta.get(id)?.stopWhenDone ?? this.settings.bandwidth.stopWhenDone === true;
+  }
+
+  /** The engine's finished stop: COMPLETED with the `seed_limit` tag, nothing moving. */
+  private stopAsDone(t: { id: string; state: TorrentState; uploadSpeedBytes: number; downloadSpeedBytes: number }): void {
+    t.state = 'COMPLETED';
+    this.metaOf(t.id).pausedBy = 'seed_limit';
+    t.uploadSpeedBytes = 0;
+    t.downloadSpeedBytes = 0;
   }
 
   /** Resumes the torrent and exempts it from the rule pauses until it finishes, is removed or is paused. */
@@ -1764,6 +1788,16 @@ export class MaglevMockEngine implements MaglevEngineApi {
     if (!f) return fail('NOT_FOUND', 'File not found.');
     if (f.priority === 0) return fail('UNSUPPORTED', 'This file is skipped, so it is not being downloaded.');
     return { ok: true, url: `http://127.0.0.1:8080/stream/${id}/${fileIndex}`, mime: mimeFor(f.path) };
+  }
+
+  public async setTorrentStopWhenDone(id: string, value: boolean | null): Promise<EngineResult> {
+    const t = this.torrents.get(id);
+    if (!t) return fail('NOT_FOUND', 'Torrent not found.');
+    this.metaOf(id).stopWhenDone = value;
+    // Turning it on for a torrent that is sharing stops it at once; turning it off starts nothing.
+    if (t.state === 'SEEDING' && this.stopsWhenDone(id)) this.stopAsDone(t);
+    this.broadcast();
+    return ok();
   }
 
   public async setTorrentLimits(id: string, limits: TorrentLimits): Promise<EngineResult> {
@@ -2416,6 +2450,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
         const doneMeta = this.metaOf(t.id);
         if (!doneMeta.finishedAt) doneMeta.finishedAt = Math.max(1, Math.floor(Date.now() / 1000));
         if (!doneMeta.allowedSeeding) doneMeta.allowedAnyway = false;
+        if (this.stopsWhenDone(t.id)) this.stopAsDone(t);
         this.completedListeners.forEach((l) => l({ id: t.id, name: t.name }));
 
         // Auto-Move Completed Downloads (Task 2.11)
@@ -2442,6 +2477,11 @@ export class MaglevMockEngine implements MaglevEngineApi {
         t.ratio = parseFloat((t.uploadedBytes / t.downloadedBytes).toFixed(2));
       }
 
+      // "Stop when done" turned on (in Settings or for this torrent) while it was sharing.
+      if (this.stopsWhenDone(t.id)) {
+        this.stopAsDone(t);
+        return;
+      }
       // Check Seeding Governance Limits
       let stopSeeding = false;
       if (bw.seedingRatioLimit > 0 && t.ratio >= bw.seedingRatioLimit) {

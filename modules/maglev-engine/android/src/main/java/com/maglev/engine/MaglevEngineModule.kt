@@ -523,6 +523,9 @@ class MaglevEngineModule : Module() {
         AsyncFunction("setTorrentLimits") { id: String, limits: Map<String, Any?>, promise: Promise ->
             engine(promise) { EngineHost.setTorrentLimits(id, limits) }
         }
+        AsyncFunction("setTorrentStopWhenDone") { id: String, value: Boolean?, promise: Promise ->
+            engine(promise) { EngineHost.setTorrentStopWhenDone(id, value) }
+        }
         AsyncFunction("moveStorage") { id: String, target: Map<String, Any?>, promise: Promise ->
             // Probes the disk and may read free space, so keep it off the serialized engine thread.
             io(promise) { EngineHost.moveStorage(id, target) }

@@ -2344,6 +2344,18 @@ object EngineHost {
         return res
     }
 
+    /** JS setTorrentStopWhenDone. Null follows the setting; Rust saves the choice with the torrent. */
+    fun setTorrentStopWhenDone(id: String, value: Boolean?): Map<String, Any?> {
+        val json = when (value) {
+            null -> "null"
+            true -> "true"
+            false -> "false"
+        }
+        val res = call { NativeCore.nativeSetTorrentStopWhenDone(id, json) }
+        pollNow()
+        return res
+    }
+
     private const val TREE_STAGING_ONLY =
         "Maglev can't keep active torrents in this folder. Pick a folder inside Download, or use the default."
 

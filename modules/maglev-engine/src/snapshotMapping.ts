@@ -60,6 +60,7 @@ export function snapshotToTelemetry(s: Snapshot): TorrentTelemetry {
     addedAt: s.addedAt,
     downLimitBps: s.downLimitBps ?? 0,
     upLimitBps: s.upLimitBps ?? 0,
+    stopWhenDone: s.stopWhenDone ?? null,
     moveProgress: s.state === 'MOVING' ? (s.moveProgress ?? 0) : null,
     health: s.health ?? null,
     includedBytes: s.includedBytes ?? 0,
