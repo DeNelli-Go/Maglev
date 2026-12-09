@@ -135,6 +135,10 @@ pub(crate) struct TorrentStateLocked {
     fatal_errors_tx: Option<tokio::sync::oneshot::Sender<anyhow::Error>>,
 
     unflushed_bitv_bytes: u64,
+
+    // MAGLEV PATCH (hunk 32): when the bitfield was last saved, so a slow download saves it at least every
+    // FLUSH_BITV_EVERY too, not only after FLUSH_BITV_EVERY_BYTES.
+    last_bitv_flush: Instant,
 }
 
 impl TorrentStateLocked {
@@ -167,11 +171,23 @@ impl TorrentStateLocked {
         } else {
             trace!("flushed bitfield");
             self.unflushed_bitv_bytes = 0;
+            self.last_bitv_flush = Instant::now();
         }
     }
 }
 
-const FLUSH_BITV_EVERY_BYTES: u64 = 16 * 1024 * 1024;
+pub const FLUSH_BITV_EVERY_BYTES: u64 = 16 * 1024 * 1024;
+
+/// MAGLEV PATCH (hunk 32): the longest a completed piece waits to be saved in the bitfield. A process that is
+/// killed (an app update, Android reclaiming memory) never reaches the pause-time save of hunk 31, so without this
+/// up to FLUSH_BITV_EVERY_BYTES of checked pieces were forgotten and the shown percent went back after the restart.
+/// The save is a snapshot queued to the flusher task, a few kilobytes even for a big torrent.
+pub const FLUSH_BITV_EVERY: Duration = Duration::from_secs(10);
+
+/// MAGLEV PATCH (hunk 32): whether the pieces completed since the last save should be saved now.
+pub fn bitv_flush_due(unflushed_bytes: u64, since_last: Duration) -> bool {
+    unflushed_bytes >= FLUSH_BITV_EVERY_BYTES || (unflushed_bytes > 0 && since_last >= FLUSH_BITV_EVERY)
+}
 
 /// MAGLEV PATCH: how many outgoing connects may wait on the network at once: two thirds of the
 /// peer limit (at least 1), so a third of the slots stay free for incoming peers and for connects
@@ -342,6 +358,7 @@ impl TorrentStateLive {
                 file_priorities,
                 fatal_errors_tx: Some(fatal_errors_tx),
                 unflushed_bitv_bytes: 0,
+                last_bitv_flush: Instant::now(),
             }),
             files: paused.files,
             stats: AtomicStats {
@@ -1126,7 +1143,7 @@ impl TorrentStateLive {
             .wake_streams_on_piece_completed(id, self.metadata.lengths());
 
         locked.unflushed_bitv_bytes += self.metadata.lengths().piece_length(id) as u64;
-        if locked.unflushed_bitv_bytes >= FLUSH_BITV_EVERY_BYTES {
+        if bitv_flush_due(locked.unflushed_bitv_bytes, locked.last_bitv_flush.elapsed()) {
             locked.try_flush_bitv(&self.shared, true)
         }
 

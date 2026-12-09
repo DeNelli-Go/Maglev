@@ -9,6 +9,8 @@ import { doneLead } from './stats/format.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
+import { isVideoSiteUrl } from './videoSites.ts';
+import { scrubUrl } from './backup/format.ts';
 import { isApk } from './fileKind.ts';
 import { canInstallApks } from './installFlag.ts';
 import { audioCopy, existingFile, sortByTypeCopy } from '../constants/copy.ts';
@@ -649,6 +651,17 @@ export function linkProblem(d: DownloadSnapshot): { title: string; body: string 
   if (d.error?.code === 'AUTH_REQUIRED') return { title: 'Needs sign-in', body: AUTH_BODY };
   if (d.error?.code === 'LINK_REFUSED') return { title: 'Site refused', body: LINK_REFUSED_TEXT };
   return { title: 'Link expired', body: d.error?.message || 'The server no longer accepts this link.' };
+}
+
+/**
+ * The address the Link row shows and Copy copies. A download a video site read started points at a stream server whose
+ * address expires and says nothing to the user, so it is the page the user added (the watch link). A plain file, a
+ * browser find and a record with no page keep the file's own address.
+ */
+export function shownLink(d: Pick<DownloadSnapshot, 'urlDisplay' | 'pageUrl' | 'fromRead'>): string {
+  const page = d.pageUrl?.trim();
+  if (page && /^https?:\/\//i.test(page) && (d.fromRead || isVideoSiteUrl(page))) return scrubUrl(page);
+  return d.urlDisplay;
 }
 
 /** The host of a download's address and nothing after it: never the path, a query or anything more. */
