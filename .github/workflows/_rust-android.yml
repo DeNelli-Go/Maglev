@@ -1,9 +1,8 @@
 name: Rust Android (reusable)
 
 # Cross-compiles native/maglev-core for every Android ABI and uploads one
-# artifact per ABI. Each artifact contains `<abi>/libmaglev_core.so` and
-# `<abi>/libqjs.so` (QuickJS-NG, the JavaScript engine yt-dlp runs for YouTube,
-# built by scripts/build-quickjs.sh), so the caller can merge them straight into jniLibs/.
+# artifact per ABI. Each artifact contains `<abi>/libmaglev_core.so`, so the
+# caller can merge them straight into jniLibs/.
 
 on:
   workflow_call:
@@ -109,57 +108,12 @@ jobs:
           # restores the newest one for the same target and toolchain.
           save-if: ${{ inputs.save-cache }}
 
-      # QuickJS-NG, built from a pinned release whose source checksum the script checks. The key is the script's hash, and
-      # the script holds the version, the checksum and the build flags, so a new version or flag builds again.
-      - name: Restore the JavaScript engine built by this script
-        id: qjs
-        if: inputs.cache-so
-        uses: actions/cache/restore@v6
-        with:
-          path: qjs-cache/${{ matrix.abi }}/libqjs.so
-          key: quickjs-${{ matrix.abi }}-${{ hashFiles('scripts/build-quickjs.sh') }}
-
       - name: Setup Android NDK
-        id: ndk
-        if: steps.so.outputs.cache-hit != 'true' || steps.qjs.outputs.cache-hit != 'true'
+        if: steps.so.outputs.cache-hit != 'true'
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r27c
           add-to-path: true
-
-      - name: Build the JavaScript engine
-        if: steps.qjs.outputs.cache-hit != 'true'
-        env:
-          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
-        run: scripts/build-quickjs.sh ${{ matrix.abi }} qjs-cache
-
-      - name: Check the JavaScript engine
-        shell: bash
-        run: |
-          set -euo pipefail
-          QJS="qjs-cache/${{ matrix.abi }}/libqjs.so"
-          test -f "$QJS" || { echo "FAIL: missing $QJS"; exit 1; }
-          SIZE=$(stat -c %s "$QJS")
-          echo "libqjs.so: $SIZE bytes"
-          # A stripped qjs is about 0.9 to 1.3 MB; anything far smaller is not the engine.
-          [ "$SIZE" -ge 500000 ] || { echo "FAIL: $SIZE bytes is too small for qjs"; exit 1; }
-          # yt-dlp finds the engine by the version line of `qjs --help` ("QuickJS-ng version ...").
-          strings -a "$QJS" | grep -q 'QuickJS-ng version' || { echo "FAIL: no QuickJS-ng version string"; exit 1; }
-          ALIGNS=$(readelf -lW "$QJS" | awk '$1 == "LOAD" { print $NF }')
-          echo "LOAD segment alignments: $ALIGNS"
-          test -n "$ALIGNS" || { echo "FAIL: no LOAD segments found"; exit 1; }
-          for a in $ALIGNS; do
-            [ "$a" = "0x4000" ] || { echo "FAIL: LOAD align $a is not 0x4000 (16 KB)"; exit 1; }
-          done
-
-      # A pull request's save sits in a scope nothing else can read, so every run with cache-so may save. Only an engine
-      # that passed the checks above is kept.
-      - name: Save the JavaScript engine
-        if: inputs.cache-so && steps.qjs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: qjs-cache/${{ matrix.abi }}/libqjs.so
-          key: ${{ steps.qjs.outputs.cache-primary-key }}
 
       - name: Install cargo-ndk
         if: steps.so.outputs.cache-hit != 'true'
@@ -249,13 +203,12 @@ jobs:
           mkdir -p jniLibs-stage/${{ matrix.abi }}
           cp native/maglev-core/target/${{ matrix.target }}/release/libmaglev_core.so \
              jniLibs-stage/${{ matrix.abi }}/libmaglev_core.so
-          cp qjs-cache/${{ matrix.abi }}/libqjs.so jniLibs-stage/${{ matrix.abi }}/libqjs.so
 
       - name: Upload jniLibs artifact
         uses: actions/upload-artifact@v7
         with:
           name: jniLibs-${{ matrix.abi }}
-          # Directory root is jniLibs-stage, so the artifact holds <abi>/libmaglev_core.so and <abi>/libqjs.so.
+          # Directory root is jniLibs-stage, so the artifact holds <abi>/libmaglev_core.so.
           path: jniLibs-stage
           if-no-files-found: error
           retention-days: 7

@@ -34,12 +34,6 @@ const PACKAGING_BLOCK = `
         resources {
             excludes += ["org/apache/commons/codec/language/bm/**"]
         }
-        // youtubedl-android 0.18.1 ships its own lib/<abi>/libqjs.so, and so does the QuickJS-NG build in jniLibs
-        // (scripts/build-quickjs.sh). Both are the qjs command-line engine, so either one serves; without this the
-        // merge of native libs stops on "2 files found with path lib/<abi>/libqjs.so".
-        jniLibs {
-            pickFirsts += ["lib/*/libqjs.so"]
-        }
     }
 `;
 

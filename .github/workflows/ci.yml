@@ -483,10 +483,8 @@ jobs:
       - name: Verify jniLibs layout
         run: |
           for abi in ${MAGLEV_ABIS//,/ }; do
-            for lib in libmaglev_core.so libqjs.so; do
-              test -f "modules/maglev-engine/android/src/main/jniLibs/$abi/$lib" \
-                || { echo "Missing $abi/$lib"; find modules/maglev-engine/android/src/main/jniLibs -type f; exit 1; }
-            done
+            test -f "modules/maglev-engine/android/src/main/jniLibs/$abi/libmaglev_core.so" \
+              || { echo "Missing $abi/libmaglev_core.so"; find modules/maglev-engine/android/src/main/jniLibs -type f; exit 1; }
           done
           ls -l modules/maglev-engine/android/src/main/jniLibs/*/
 
@@ -621,17 +619,28 @@ jobs:
           ls "$WORK" | grep -q . || { echo "::error::no libpython.zip.so found in any APK"; exit 1; }
 
       - name: Verify the JavaScript engine is in every APK
-        # lib/<abi>/libqjs.so is QuickJS-NG (scripts/build-quickjs.sh), which yt-dlp runs for YouTube's challenges. Every
-        # ABI that carries yt-dlp's Python must carry it too, or YouTube on that ABI quietly runs without it.
+        # lib/<abi>/libqjs.so is QuickJS's qjs, which the youtubedl-android library ships and passes to yt-dlp
+        # (--js-runtimes) for YouTube's challenges. Every ABI that carries yt-dlp's Python must carry it, and a 64-bit copy
+        # must be 16 KB aligned: Android 15+ phones with 16 KB pages refuse a 4 KB-aligned ELF file.
         shell: bash
         run: |
           set -euo pipefail
+          WORK=$(mktemp -d)
           for apk in android/app/build/outputs/apk/release/*.apk; do
             for entry in $(unzip -Z1 "$apk" 'lib/*/libpython.zip.so'); do
               ABI=$(echo "$entry" | cut -d/ -f2)
               unzip -Z1 "$apk" "lib/$ABI/libqjs.so" >/dev/null 2>&1 \
                 || { echo "::error::$(basename "$apk") has no lib/$ABI/libqjs.so"; exit 1; }
               echo "$(basename "$apk") $ABI: libqjs.so present"
+              case "$ABI" in arm64-v8a | x86_64) ;; *) continue ;; esac
+              OUT="$WORK/$(basename "$apk" .apk)-$ABI-libqjs.so"
+              unzip -p "$apk" "lib/$ABI/libqjs.so" > "$OUT"
+              ALIGNS=$(readelf -lW "$OUT" | awk '$1 == "LOAD" { print $NF }')
+              test -n "$ALIGNS" || { echo "::error::$(basename "$apk") $ABI libqjs.so has no LOAD segments"; exit 1; }
+              for a in $ALIGNS; do
+                [ $((a)) -ge 16384 ] || { echo "::error::$(basename "$apk") $ABI libqjs.so LOAD align $a is under 16 KB"; exit 1; }
+              done
+              echo "$(basename "$apk") $ABI: libqjs.so LOAD alignments $(echo $ALIGNS)"
             done
           done
 
