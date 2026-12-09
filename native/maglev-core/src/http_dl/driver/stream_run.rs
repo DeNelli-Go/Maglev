@@ -1474,8 +1474,9 @@ mod tests {
         for n in ["Film 1080p.mp4.video.part", "Film 1080p.mp4.audio.part", "Film 1080p.mp4.mux.tmp"] {
             std::fs::write(d.join(n), b"x").unwrap();
         }
-        // Removing an unfinished stream drops its parts whether or not files were asked for.
         delete_files(&rec, false, false);
+        assert!(d.join("Film 1080p.mp4.video.part").exists());
+        delete_files(&rec, true, false);
         for n in ["Film 1080p.mp4.video.part", "Film 1080p.mp4.audio.part", "Film 1080p.mp4.mux.tmp"] {
             assert!(!d.join(n).exists(), "{n}");
         }

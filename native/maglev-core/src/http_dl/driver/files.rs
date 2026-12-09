@@ -115,17 +115,13 @@ pub(super) fn delete_partial(rec: &DlRecord) {
     remove_stream_parts(&folder, &rec.name);
 }
 
-/// `Remove`: the sidecar always goes. An unfinished download's part file goes too, asked or not: a half file is never
-/// something the user keeps, and a pre-allocated one can be gigabytes. The exception is a download still waiting on a
-/// file already in its folder (`existing`): that part may be another app's, so it goes only when asked. A finished
-/// download's file goes only when asked.
+/// `Remove`: the sidecar always goes. The part file (or, for a finished download, the file) goes when asked.
 pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
     if rec.name.is_empty() {
         return;
     }
     let folder = PathBuf::from(&rec.folder);
     let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
-    let delete = delete || (!was_finished && rec.existing.is_none());
     if delete && !was_finished {
         remove_stream_parts(&folder, &rec.name);
     }
