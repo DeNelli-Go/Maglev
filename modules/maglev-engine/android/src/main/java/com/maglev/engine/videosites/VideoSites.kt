@@ -1272,7 +1272,7 @@ object VideoSites {
         for (k in TOP_KEYS) {
             if (src.has(k) && !src.isNull(k)) out.put(k, src.get(k))
         }
-        src.optString("description", "").takeIf { it.isNotBlank() && !src.isNull("description") }?.let { out.put("description", it.take(DESCRIPTION_CHARS)) }
+        src.optString("description", "").takeIf { it.isNotBlank() && !src.isNull("description") }?.let { out.put("description", takeCodePoints(it, DESCRIPTION_CHARS)) }
         src.optJSONArray("chapters")?.let { list ->
             val kept = JSONArray()
             for (i in 0 until minOf(list.length(), MAX_CHAPTERS)) {

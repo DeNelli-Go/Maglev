@@ -61,7 +61,7 @@ object VideoEmbed {
     fun stage(c: Context, id: String, tags: Map<*, *>) {
         if (!QuickSharePrefs.embedInVideo(c) || !id.matches(SAFE_ID)) return
         val json = JSONObject()
-        fun text(key: String) = (tags[key] as? String)?.trim()?.take(MAX_TEXT)?.takeIf { it.isNotEmpty() }
+        fun text(key: String) = (tags[key] as? String)?.trim()?.let { takeCodePoints(it, MAX_TEXT) }?.takeIf { it.isNotEmpty() }
         text("title")?.let { json.put("title", it) }
         text("artist")?.let { json.put("artist", it) }
         text("date")?.takeIf { DATE.matches(it) }?.let { json.put("date", it) }
@@ -70,7 +70,7 @@ object VideoEmbed {
         for (raw in (tags["chapters"] as? List<*>).orEmpty().take(MAX_CHAPTERS)) {
             val m = raw as? Map<*, *> ?: continue
             val start = (m["start_ms"] as? Number)?.toLong()?.takeIf { it >= 0 } ?: continue
-            val title = (m["title"] as? String)?.trim()?.take(MAX_TEXT)?.takeIf { it.isNotEmpty() } ?: continue
+            val title = (m["title"] as? String)?.trim()?.let { takeCodePoints(it, MAX_TEXT) }?.takeIf { it.isNotEmpty() } ?: continue
             chapters.put(JSONObject().put("start_ms", start).put("title", title))
         }
         if (chapters.length() > 0) json.put("chapters", chapters)
@@ -176,4 +176,14 @@ object VideoEmbed {
             if (d?.get("state") == "finished" || (d == null && now - folder.lastModified() > SWEEP_AFTER_MS)) folder.deleteRecursively()
         }
     }
+}
+
+/**
+ * The first [max] characters of [s] as people count them (code points), so an emoji or another character outside the
+ * basic plane is never cut in half, as `String.take` can. The rest of the text is kept as it is.
+ */
+internal fun takeCodePoints(s: String, max: Int): String {
+    if (s.length <= max) return s
+    if (s.codePointCount(0, s.length) <= max) return s
+    return s.substring(0, s.offsetByCodePoints(0, max))
 }
