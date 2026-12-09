@@ -2906,6 +2906,9 @@ object EngineHost {
                         val opus = spec.format == "opus"
                         if (c == null) throw StreamMuxer.MuxException(if (opus) OpusRoute.FAILED else Mp3Route.FAILED)
                         val stillWanted = { muxTracker.isWaiting(job.id) }
+                        // Lyrics go in as plain text; a lookup still running is waited for, 10 s at most. Before the
+                        // slot, so a slow lookup never holds up another download's conversion.
+                        val lyrics = com.maglev.engine.videosites.LyricsStaging.forEmbed(c, job.id)
                         // One conversion at a time: each runs a decoder and the encoder flat out, and a phone has few
                         // hardware decoders. The others wait here, and drop out when their download is removed.
                         while (!mp3Slot.tryAcquire(500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
@@ -2916,8 +2919,6 @@ object EngineHost {
                             val cover = Mp3Converter.prepareCover(
                                 spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
                             )
-                            // Lyrics go in as plain text; a lookup still running is waited for, 10 s at most.
-                            val lyrics = com.maglev.engine.videosites.LyricsStaging.forEmbed(c, job.id)
                             if (opus) {
                                 val r = OpusRoute.convert(
                                     c, job.id, src, o,
