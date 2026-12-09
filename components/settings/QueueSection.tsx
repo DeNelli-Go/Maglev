@@ -33,6 +33,7 @@ const DURATIONS: { value: SeedingDurationLimit; label: string }[] = [
 const stopCopy = {
   title: 'Stop when done',
   subtitle: 'Finished torrents stop instead of sharing.',
+  limitsWhileOn: 'Only for torrents set to keep sharing in their own options.',
 } as const;
 
 const PEER_TIMEOUTS: { value: PeerTimeoutMins; label: string }[] = [
@@ -91,25 +92,22 @@ export function QueueSection() {
             />
           }
         />
-        {/* Nothing shares while the switch is on, so the two sharing limits have nothing to limit. */}
-        {b.stopWhenDone ? null : (
-          <>
-            <ChipGroup
-              label="Share until I have uploaded N× the size"
-              caption="Stop sharing after you upload this many times the size. 1.0 means one full copy."
-              options={RATIOS}
-              value={b.seedingRatioLimit}
-              onChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, seedingRatioLimit: v } }))}
-            />
-            <ChipGroup
-              label="Share for at most"
-              caption="Stop sharing after this long."
-              options={DURATIONS}
-              value={b.seedingDurationLimitSeconds}
-              onChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, seedingDurationLimitSeconds: v } }))}
-            />
-          </>
-        )}
+        {/* Kept, and still changeable, while the switch is on: a torrent set to keep sharing in its own options
+            still stops at these limits. The captions say so. */}
+        <ChipGroup
+          label="Share until I have uploaded N× the size"
+          caption={b.stopWhenDone ? stopCopy.limitsWhileOn : 'Stop sharing after you upload this many times the size. 1.0 means one full copy.'}
+          options={RATIOS}
+          value={b.seedingRatioLimit}
+          onChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, seedingRatioLimit: v } }))}
+        />
+        <ChipGroup
+          label="Share for at most"
+          caption={b.stopWhenDone ? stopCopy.limitsWhileOn : 'Stop sharing after this long.'}
+          options={DURATIONS}
+          value={b.seedingDurationLimitSeconds}
+          onChange={(v) => updateSettings((prev) => ({ bandwidth: { ...prev.bandwidth, seedingDurationLimitSeconds: v } }))}
+        />
       </Card>
     </>
   );

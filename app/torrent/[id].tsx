@@ -431,6 +431,9 @@ export default function TorrentDetailScreen() {
 
   // "Stop when done": the torrent's own choice, or Settings. The tap shows at once; the engine's answer replaces it.
   const stopGlobal = settings.bandwidth.stopWhenDone;
+  // Read at tap time: the sheet can stay open while Settings change, and its callback must not compare with an old value.
+  const stopGlobalRef = useRef(stopGlobal);
+  stopGlobalRef.current = stopGlobal;
   const [stopPending, setStopPending] = useState<boolean | null | undefined>(undefined);
   const stopOwn = stopPending !== undefined ? stopPending : (snap?.stopWhenDone ?? null);
   const stopOn = stopOwn ?? stopGlobal;
@@ -615,7 +618,7 @@ export default function TorrentDetailScreen() {
     async (on: boolean) => {
       if (!id) return;
       // Matching Settings goes back to following them, so a later change in Settings reaches this torrent too.
-      const own = on === stopGlobal ? null : on;
+      const own = on === stopGlobalRef.current ? null : on;
       setStopPending(own);
       const res = await maglevEngine.setTorrentStopWhenDone(id, own);
       if (!res.ok) {
@@ -623,7 +626,7 @@ export default function TorrentDetailScreen() {
         showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.stopWhenDoneFailed });
       }
     },
-    [id, stopGlobal, showNotice],
+    [id, showNotice],
   );
 
   const handleLimits = useCallback(
