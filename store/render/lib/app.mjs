@@ -43,6 +43,9 @@ const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, 
   load('constants/fontStyles.ts'),
 ]);
 
+/** More of the app's own .ts modules, by path from the repository root. */
+export const loadApp = (rels) => Promise.all(rels.map(load));
+
 export { copy, format, rates, subs, hardening, transfers, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles };
 
 /**

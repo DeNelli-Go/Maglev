@@ -11,6 +11,7 @@
 import * as core from './screens/core.mjs';
 import * as more from './screens/more.mjs';
 import * as settings from './screens/settings.mjs';
+import * as stats from './screens/stats.mjs';
 
 export const FRAMES = [
   { id: 'any-link', l1: 'One app for', l2: 'any link', sub: 'Videos, posts, torrents, APKs, PDFs and images.', screen: core.transfersScreen, fade: 110, site: 'transfers' },
@@ -30,6 +31,7 @@ export const FRAMES = [
       panels: [settings.modePanel, settings.accentPanel, settings.fontPanel, settings.wifiOnlyPanel, settings.schedulePanel, settings.autoDownloadPanel],
     },
   },
+  { id: 'stats', l1: 'Watch your', l2: 'downloads add up', sub: 'See what you saved, day by day.', screen: stats.statsScreen, key: ['.vs', '.city', '.axis', '.read'], scale: 1.06, pad: 0, bg: '#0D1117', fade: 110 },
 ];
 
 /**
@@ -45,7 +47,7 @@ export const SITE_ONLY = [
 /**
  * fastlane phoneScreenshots 1.png, 2.png and on, in this order: the first impression first. Customise stays on the website and README.
  */
-export const FASTLANE = ['any-link', 'quality', 'browser', 'ad-blocker', 'boost', 'search', 'subtitles'];
+export const FASTLANE = ['any-link', 'quality', 'browser', 'ad-blocker', 'boost', 'search', 'subtitles', 'stats'];
 
 /** Bare screens the website shows (store/render/out/screens/<id>.png). */
 export const SITE = Object.fromEntries([...FRAMES, ...SITE_ONLY].filter((f) => f.site).map((f) => [f.id, f.site]));
