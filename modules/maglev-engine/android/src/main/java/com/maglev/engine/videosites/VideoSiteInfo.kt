@@ -46,6 +46,12 @@ object VideoSiteInfo {
         val album: String? = null,
         /** The song's place on its album (yt-dlp's `track_number`), written into an M4A. Null when unknown. */
         val trackNumber: Int? = null,
+        /** The day the video came out as `YYYY-MM-DD` (yt-dlp's `upload_date`), written into a saved video. Null when unknown. */
+        val uploadDate: String? = null,
+        /** The start of the video's description (cut by [VideoSites.trim]), written into a saved video. Null when it has none. */
+        val description: String? = null,
+        /** The video's chapters in order, written into a saved video. Empty when the site lists none. */
+        val chapters: List<Chapter> = emptyList(),
     ) {
         /** A post with both photos and videos: the switch then also offers All, and starts on it. */
         val mixed: Boolean get() = photos.isNotEmpty() && videoItems.isNotEmpty()
@@ -53,6 +59,9 @@ object VideoSiteInfo {
         /** Who a sound file names as its artist: the song's performers when the site lists them, else the uploader. */
         val tagArtist: String? get() = artist ?: uploader
     }
+
+    /** A chapter of a video: where it starts, in milliseconds, and its title. */
+    data class Chapter(val startMs: Long, val title: String)
 
     /** One video of a post with photos: its place (1-based, counting the photos too), its picture and length when known. */
     data class PostVideo(val position: Int, val thumbnail: String?, val durationSec: Double?)
@@ -528,7 +537,44 @@ object VideoSiteInfo {
             artistOf(r),
             str(r, "album")?.trim()?.ifEmpty { null },
             trackNumberOf(r),
+            dateOf(str(r, "upload_date")),
+            str(r, "description")?.trim()?.ifEmpty { null },
+            chaptersOf(r),
         )
+    }
+
+    /** yt-dlp's `upload_date` (`20240501`) as `2024-05-01`, or null when it isn't eight digits. */
+    internal fun dateOf(raw: String?): String? {
+        val d = raw?.trim() ?: return null
+        if (!Regex("\\d{8}").matches(d)) return null
+        return "${d.substring(0, 4)}-${d.substring(4, 6)}-${d.substring(6, 8)}"
+    }
+
+    /** yt-dlp's `chapters` (`start_time` in seconds and `title`), in order of start, without untitled ones. */
+    internal fun chaptersOf(r: JSONObject): List<Chapter> {
+        val list = r.optJSONArray("chapters") ?: return emptyList()
+        val out = ArrayList<Chapter>()
+        for (i in 0 until list.length()) {
+            val c = list.optJSONObject(i) ?: continue
+            val start = c.optDouble("start_time", -1.0)
+            val title = if (c.isNull("title")) "" else c.optString("title", "").trim()
+            if (start.isNaN() || start.isInfinite() || start < 0 || title.isEmpty()) continue
+            out += Chapter((start * 1000).toLong(), title)
+        }
+        return out.sortedBy { it.startMs }
+    }
+
+    /**
+     * What a saved video carries inside it (see `videoTags` in handbook/engine-boundary.md): the title, the uploader, the
+     * date, the description, the chapters and the thumbnail's link. Empty values are left out.
+     */
+    fun videoTagOptions(info: Info): Map<String, Any?> = buildMap {
+        if (info.title.isNotBlank()) put("title", info.title)
+        info.uploader?.let { put("artist", it) }
+        info.uploadDate?.let { put("date", it) }
+        info.description?.let { put("description", it) }
+        if (info.chapters.isNotEmpty()) put("chapters", info.chapters.map { mapOf("startMs" to it.startMs, "title" to it.title) })
+        info.thumbnail?.takeIf { it.startsWith("https://", ignoreCase = true) }?.let { put("thumbnail", it) }
     }
 
     /** yt-dlp's `track_number` when it is a whole number in 1..65535, as `trackNumber` in utils/videoSites.ts; a string or a fraction is none. */
@@ -658,6 +704,10 @@ object VideoSiteInfo {
         } else if (o.extractAudio) {
             opts["extractAudio"] = true
         }
+        // A video Maglev joins (two parts) or rewraps (a stream) carries its title, channel, date, description, chapters
+        // and picture inside the file when the setting says so (Kotlin checks it when the download is added). One file
+        // saved as the site sent it is never rewritten, so it gets none, as on Download options.
+        if (!o.audioOnly && !o.extractAudio && (o.audio != null || o.stream != null)) videoTagOptions(info).takeIf { it.isNotEmpty() }?.let { opts["videoTags"] = it }
         return opts
     }
 

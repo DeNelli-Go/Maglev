@@ -2125,6 +2125,11 @@ export const videoSitesCopy = {
     captionNoNotifications: "Maglev needs notifications to tell you when a download can't start, so the card still opens.",
     turnOnNotifications: 'Turn on notifications',
   },
+  embedInVideo: {
+    title: 'Put subtitles, cover and chapters in the video',
+    caption:
+      'Joined videos get their title, channel, date, cover, chapters and the subtitles you pick inside the file. Subtitles are still saved as their own file too.',
+  },
   playlist: {
     folders: 'Playlists get their own folder',
     foldersSubtitle: 'A playlist or album is saved in a folder with its name.',

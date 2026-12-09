@@ -3,6 +3,7 @@
 import { sizeLabel } from '../constants/format.ts';
 import { videoSitesCopy } from '../constants/copy.ts';
 import type { AudioCodec, AudioSource } from './audioLadder.ts';
+import type { VideoTags } from '../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { VIDEO_HOST_RULES } from '../constants/videoHosts.generated.ts';
 import { snapchatCopy } from '../constants/copy.ts';
 
@@ -199,6 +200,12 @@ export interface VideoSiteInfo {
   album: string | null;
   /** The song's place on its album, written into an M4A. Null when unknown. */
   trackNumber: number | null;
+  /** The day the video came out as `YYYY-MM-DD`, written into a saved video. Null when unknown. */
+  uploadDate: string | null;
+  /** The start of the video's description, written into a saved video. Null when it has none. */
+  description: string | null;
+  /** The video's chapters in order of start, written into a saved video. Empty when the site lists none. */
+  chapters: { startMs: number; title: string }[];
   durationSec: number | null;
   site: string;
   options: VideoSiteOption[];
@@ -833,6 +840,41 @@ function pickSmallestSingle(list: ExtractableSingle[]): ExtractableSingle | null
   return picked;
 }
 
+/** yt-dlp's `upload_date` (`20240501`) as `2024-05-01`, or null when it isn't eight digits. As `dateOf` in VideoSiteInfo.kt. */
+export function dateOf(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !/^\d{8}$/.test(raw.trim())) return null;
+  const d = raw.trim();
+  return `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
+}
+
+/** yt-dlp's `chapters` (`start_time` in seconds, `title`) in order of start, untitled ones left out. As `chaptersOf` in VideoSiteInfo.kt. */
+export function chaptersOf(raw: unknown): { startMs: number; title: string }[] {
+  if (!Array.isArray(raw)) return [];
+  const out: { startMs: number; title: string }[] = [];
+  for (const c of raw) {
+    if (!c || typeof c !== 'object') continue;
+    const { start_time: start, title } = c as { start_time?: unknown; title?: unknown };
+    if (typeof start !== 'number' || !Number.isFinite(start) || start < 0 || typeof title !== 'string' || !title.trim()) continue;
+    out.push({ startMs: Math.floor(start * 1000), title: title.trim() });
+  }
+  return out.sort((a, b) => a.startMs - b.startMs);
+}
+
+/**
+ * What a saved video carries inside its file (`videoTags` of the add): the title, the uploader, the date, the
+ * description, the chapters and the thumbnail's link. Empty values are left out. As `videoTagOptions` in VideoSiteInfo.kt.
+ */
+export function videoTagsOf(info: VideoSiteInfo): VideoTags {
+  return {
+    ...(info.title ? { title: info.title } : {}),
+    ...(info.uploader ? { artist: info.uploader } : {}),
+    ...(info.uploadDate ? { date: info.uploadDate } : {}),
+    ...(info.description ? { description: info.description } : {}),
+    ...(info.chapters.length > 0 ? { chapters: info.chapters } : {}),
+    ...(info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? { thumbnail: info.thumbnail } : {}),
+  };
+}
+
 /** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in VideoSiteInfo.kt. */
 export function artistOf(r: Record<string, unknown>): string | null {
   if (Array.isArray(r.artists)) {
@@ -1128,6 +1170,9 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     artist: artistOf(r),
     album: typeof r.album === 'string' && r.album.trim() ? r.album.trim() : null,
     trackNumber: typeof r.track_number === 'number' && Number.isInteger(r.track_number) && r.track_number >= 1 && r.track_number <= 65535 ? r.track_number : null,
+    uploadDate: dateOf(r.upload_date),
+    description: typeof r.description === 'string' && r.description.trim() ? r.description.trim() : null,
+    chapters: chaptersOf(r.chapters),
     durationSec: duration,
     site: typeof r.extractor_key === 'string' ? r.extractor_key : '',
     options,

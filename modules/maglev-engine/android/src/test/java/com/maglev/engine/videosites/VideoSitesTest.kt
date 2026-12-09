@@ -85,7 +85,8 @@ class VideoSitesTest {
         assertEquals("T", out.getString("title"))
         assertFalse(out.has("thumbnail"))
         assertEquals("x", out.getString("uploader"))
-        assertFalse(out.has("description"))
+        // Kept, cut short, for the saved video's description tag.
+        assertEquals("long text", out.getString("description"))
         val f = out.getJSONArray("formats").getJSONObject(0)
         assertEquals(720, f.getInt("height"))
         assertFalse(f.has("fragments"))
