@@ -1,4 +1,3 @@
-| Event | `onLoadError` | `{url, kind}`. A main-frame load failed and no page came. `kind` is `notFound`, `redirectNotFound` (a site's redirect pointed at a missing name), `offline` (no network that reaches the internet), `timeout`, `refused` or `other`. The screen shows its own page over WebView's raw one. `onPage` carries `loadFailed`, true until the next load starts, and the bar ends (`loading` false, `progress` 100). |
 # Engine boundary
 
 The exact line between the three layers: what TypeScript can call, what Kotlin passes to Rust, what comes back, and what the app tells the user when something fails.
@@ -239,6 +238,7 @@ The view `MaglevBrowserView` has these for blocking:
 | Command | `setVisitExempt(on)` | "Reload without blocking" (true) or "Reload with blocking" (false) for this tab, then reloads. The exemption ends by itself when the tab's page moves to another site. It never touches Allowed sites. |
 | Command | `openAnyway(url)` | The blocked page's Open anyway: loads `url` once without the `$document` check. The next visit is blocked again. |
 | Event | `onBlockedPage` | `{url, reason, list}`. `reason` is `list` (a `$document` rule matched a GET main-frame load; `list` is the id of the list that has the rule, or null when Maglev can't tell) or `couldntStart` (the first engine didn't come within two compile budgets). The page under it is empty. |
+| Event | `onLoadError` | `{url, kind}`. A main-frame load failed and no page came. `kind` is `notFound`, `redirectNotFound` (a site's redirect pointed at a missing name), `offline` (no network that reaches the internet), `timeout`, `refused` or `other`. The screen shows its own page over WebView's raw one. `onPage` carries `loadFailed`, true until the next load starts, and the bar ends (`loading` false, `progress` 100). `onPage` also carries `committed`: true once the current load has a page on screen (`onPageCommitVisible`, never for a failed load). A Try again keeps the screen's page up until `committed` is true, so WebView's raw error page never shows in between. |
 | Event | `onPage` | Adds `visitExempt` (boolean): this tab's visit is exempt. |
 
 The view takes its look from Maglev, not the phone:
