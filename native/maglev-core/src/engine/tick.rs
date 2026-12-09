@@ -102,6 +102,52 @@ impl MaglevEngine {
         }
     }
 
+    /// A seed-limit stop with a file ticked since has something to download again (`releases_seed_stop`). Decided
+    /// before the plan, so the pass right after the tick (`set_included_files` runs one) also queues it. Only a torrent
+    /// with no health tag is released, and only with its folder there and its downloaded files in place: a missing SD
+    /// card leaves it stopped, and files gone (a staged copy freed at the stop, say) send it to Needs your choice, never
+    /// to a silent download of everything again. `files_missing` takes the metadata lock itself, so this runs outside it.
+    fn release_seed_stops(&self, handles: &[Handle20], gated: &HashSet<String>) {
+        let moving: HashSet<String> = self.moves.lock().keys().cloned().collect();
+        for h in handles {
+            let id = h.info_hash().as_string();
+            if moving.contains(&id) || gated.contains(&id) || nothing_selected(h) {
+                continue;
+            }
+            let held = self
+                .meta
+                .lock()
+                .get(&id)
+                .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) && m.health.is_none())
+                .unwrap_or(false);
+            if !held {
+                continue;
+            }
+            let mut stats = h.stats();
+            stats.finished = real_finished(h, &stats);
+            if !releases_seed_stop(Some(PAUSED_BY_SEED_LIMIT), stats.finished, rq_state(&stats)) {
+                continue;
+            }
+            if !folder_scannable(h.output_folder()) {
+                continue;
+            }
+            let missing = self.files_missing(&id, h).is_some();
+            self.meta.lock().update(&id, |m| {
+                if m.paused_by.as_deref() != Some(PAUSED_BY_SEED_LIMIT) || m.health.is_some() {
+                    return;
+                }
+                if missing {
+                    m.health = Some(HEALTH_FILES_MISSING.to_string());
+                    m.paused_by = Some(HEALTH_FILES_MISSING.to_string());
+                    m.queued = false;
+                } else {
+                    m.paused_by = None;
+                    m.queued = true;
+                }
+            });
+        }
+    }
+
     pub(super) async fn ensure_paused(&self, h: &Handle20) {
         let rq = rq_state(&h.stats());
         if is_running(rq) {
@@ -229,6 +275,7 @@ impl MaglevEngine {
         // Torrents whose check hasn't ended yet and that hold files of Maglev's own: judged first, and left out of
         // the plan until they are.
         let gated = self.run_gates(&handles).await;
+        self.release_seed_stops(&handles, &gated);
         let now = now_secs();
         let cfg = self.config.lock().clone();
         let blocked = self.blocked.lock().clone();
@@ -311,12 +358,6 @@ impl MaglevEngine {
                     || (rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL));
                 // Kept in step with the settings every pass, so librqbit refuses upload the moment it finishes.
                 h.set_maglev_no_seed(stops_when_done(m.stop_when_done, cfg.stop_when_done));
-                // A file ticked after a seed-limit stop: it has something to download again, so the planner queues it
-                // instead of leaving it stopped, and it stops again once that file is in.
-                if releases_seed_stop(m.paused_by.as_deref(), stats.finished, rq) {
-                    m.paused_by = None;
-                    m.queued = true;
-                }
                 if matches!(rq, RqState::Live | RqState::Paused) {
                     let has_snapshot = self.filehealth.lock().has(&id);
                     match snapshot_step(has_snapshot, stats.finished, m.health.is_none()) {

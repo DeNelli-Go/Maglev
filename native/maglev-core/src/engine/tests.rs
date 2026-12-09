@@ -1426,36 +1426,57 @@ fn repause_if_held_stops_a_seed_limit_stop_again() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-// Ticking a file again after a seed-limit stop releases it into the queue: it is not done any more, so it
-// downloads (and stops again once finished). A Resume of it waives nothing.
-#[test]
-fn a_ticked_file_releases_a_seed_limit_stop() {
-    let (engine, base, id, h) = finished_torrent("stop-when-done-unskip");
+/// Two of the three files on disk with only those two ticked: finished, then stopped by the switch. The third file
+/// was never downloaded, so ticking it gives the torrent something to download.
+fn stopped_with_an_untouched_file(name: &str) -> (Arc<MaglevEngine>, std::path::PathBuf, String, Handle20) {
+    let files: Vec<(&str, Vec<u8>)> = vec![("a.bin", vec![1u8; 16_384]), ("b.bin", vec![2u8; 16_384])];
+    let (engine, base, id, _) = add_over_existing(name, &files);
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    let h = engine.find(hash).expect("added");
+    engine.run(Duration::from_secs(20), h.wait_until_initialized()).unwrap().unwrap();
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
     engine.set_included_files(&id, "[0,1]").unwrap();
     engine.apply_config(&stop_when_done_config(true)).unwrap();
     for _ in 0..3 {
         let _ = engine.run(OP_TIMEOUT, engine.tick());
     }
     assert_eq!(engine.meta.lock().get(&id).unwrap().paused_by.as_deref(), Some(PAUSED_BY_SEED_LIMIT));
-    // c.bin's data is still on disk, so take it away: the torrent then has something to download.
-    std::fs::remove_file(base.join("dl").join("Show").join("c.bin")).unwrap();
+    (engine, base, id, h)
+}
+
+// Ticking that file releases the stop in the pass right after: it is not done any more, so it is queued (and stops
+// again once finished). Nothing is waived.
+#[test]
+fn a_ticked_file_releases_a_seed_limit_stop() {
+    let (engine, base, id, _h) = stopped_with_an_untouched_file("stop-when-done-unskip");
     engine.set_included_files(&id, "[0,1,2]").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let _ = engine.run(OP_TIMEOUT, engine.tick());
-        let tag = engine.meta.lock().get(&id).and_then(|m| m.paused_by.clone());
-        if tag.as_deref() != Some(PAUSED_BY_SEED_LIMIT) || Instant::now() >= deadline {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let stats = h.stats();
-    if !real_finished(&h, &stats) {
+    let _ = engine.run(OP_TIMEOUT, engine.tick());
+    {
         let meta = engine.meta.lock();
         let m = meta.get(&id).unwrap();
         assert_ne!(m.paused_by.as_deref(), Some(PAUSED_BY_SEED_LIMIT), "an unfinished torrent is never the finished stop");
+        assert_eq!(m.health, None);
         assert!(!m.limits_waived);
     }
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The same with a downloaded file gone since the stop (a staged copy freed once it was in the user's folder): the
+// torrent goes to Needs your choice instead of being queued to download everything again.
+#[test]
+fn a_ticked_file_with_files_gone_needs_a_choice() {
+    let (engine, base, id, h) = stopped_with_an_untouched_file("stop-when-done-unskip-gone");
+    std::fs::remove_file(h.output_folder().join("a.bin")).unwrap();
+    engine.set_included_files(&id, "[0,1,2]").unwrap();
+    let _ = engine.run(OP_TIMEOUT, engine.tick());
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.health.as_deref(), Some(HEALTH_FILES_MISSING));
+        assert!(!m.queued);
+    }
+    assert!(!is_running(rq_state(&h.stats())));
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
