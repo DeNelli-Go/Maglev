@@ -33,7 +33,6 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
-import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -450,7 +449,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     fun setBlockThirdPartyCookies(value: Boolean) {
         blockThirdPartyCookies = value
-        if (!destroyed) CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !value)
+        if (!destroyed) WebViewSupport.cookieManager()?.setAcceptThirdPartyCookies(webView, !value)
     }
 
     /**
@@ -1285,9 +1284,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         s.userAgentString = ua
         currentUserAgent = ua
 
-        val cookies = CookieManager.getInstance()
-        cookies.setAcceptCookie(true)
-        cookies.setAcceptThirdPartyCookies(w, !blockThirdPartyCookies)
+        WebViewSupport.cookieManager()?.let { cookies ->
+            cookies.setAcceptCookie(true)
+            cookies.setAcceptThirdPartyCookies(w, !blockThirdPartyCookies)
+        }
 
         w.addJavascriptInterface(bridge, PageScan.BRIDGE_NAME)
         w.addJavascriptInterface(fileJobs.bridge, PageFileJobs.BRIDGE_NAME)

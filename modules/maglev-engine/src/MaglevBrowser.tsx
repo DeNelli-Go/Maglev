@@ -304,6 +304,33 @@ const NativeBrowser: React.ComponentType<NativeProps & React.RefAttributes<Magle
   browserAvailable ? requireNativeViewManager<NativeProps>('MaglevEngine', 'MaglevBrowserView') : null;
 
 const NOT_AVAILABLE = "The browser isn't available in this build.";
+/** The screens show their own copy first (constants/copy.ts `noWebView`); this is the last guard. */
+const NO_WEBVIEW = "Maglev's browser needs Android System WebView or Chrome.";
+
+/**
+ * False when this phone has no working WebView: Chrome and Android System WebView are both turned off or broken (seen on
+ * Android 7 to 9, where Chrome provides it). Then the native view can't be made, so nothing that needs a WebView may
+ * mount: the browser, its sign-in tab and the Cloudflare check. Downloads, torrents and video links don't need one.
+ * True where there is no such answer (web, the dev simulator, an older build). Sync and cheap: Kotlin keeps the answer.
+ */
+export function webViewAvailable(): boolean {
+  try {
+    if (typeof Native?.webViewAvailable !== 'function') return true;
+    return Native.webViewAvailable() !== false;
+  } catch {
+    return true;
+  }
+}
+
+/** Opens the system page of Chrome or Android System WebView (whichever is installed), else the list of apps. */
+export async function openWebViewSettings(): Promise<boolean> {
+  try {
+    if (typeof Native?.openWebViewSettings !== 'function') return false;
+    return (await Native.openWebViewSettings()) === true;
+  } catch {
+    return false;
+  }
+}
 
 export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserProps>(function MaglevBrowser(
   { onPage, onFound, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
@@ -340,10 +367,12 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
     [],
   );
 
-  if (!NativeBrowser) {
+  // Read on every render: the answer can turn false once the WebView's first load failed, and the view must not mount.
+  const noWebView = NativeBrowser != null && !webViewAvailable();
+  if (!NativeBrowser || noWebView) {
     return (
       <View style={[styles.fallback, rest.style]}>
-        <Text style={styles.fallbackText}>{NOT_AVAILABLE}</Text>
+        <Text style={styles.fallbackText}>{noWebView ? NO_WEBVIEW : NOT_AVAILABLE}</Text>
       </View>
     );
   }

@@ -445,6 +445,19 @@ export const historyCopy = {
 } as const;
 
 /** Labels for browser tabs, the link menu and pop-ups. */
+/**
+ * A phone with no working WebView (Chrome and Android System WebView both off or broken). Maglev's browser, its sign-in
+ * and the Cloudflare check need one; downloads, torrents and video links don't.
+ */
+export const noWebView = {
+  title: "The browser can't open",
+  body:
+    "Maglev's browser needs Android System WebView or Chrome. Turn on Chrome or Android System WebView, then open Maglev again. Downloads, torrents and video links still work.",
+  openSettings: 'Open app settings',
+  back: 'Back',
+  solver: "This check needs Android System WebView or Chrome. Turn one on, then open Maglev again.",
+};
+
 export const browserTabs = {
   tabButtonLabel: (count: number | string) => `Tabs, ${count} open`,
   /** Shown in the tab button above 99. */

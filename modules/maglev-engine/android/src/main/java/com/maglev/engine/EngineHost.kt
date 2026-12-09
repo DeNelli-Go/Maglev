@@ -452,7 +452,8 @@ object EngineHost {
      * - `SignInFiles.sweep` deletes every cookies file of an earlier run and every file in `run/` no live record owns;
      * - `SignInGrants.sweep` drops the grants of queues that aren't running (nothing else drops one a start owes);
      * - on the main thread, before any WebView exists in this process: the private profiles of earlier sessions are deleted,
-     *   and `CookieManager` is created once, so a headless read on a worker thread never needs the main thread to start WebView;
+     *   and `CookieManager` is created once, so a headless read on a worker thread never needs the main thread to start WebView
+     *   (`WebViewSupport.probe`, which also records whether this phone has a working WebView at all);
      * - on a phone without profiles, a marker left set by a private session that never cleaned up runs the full cookie cleanup now.
      * Each step is its own try: one failing never keeps the engine from starting.
      */
@@ -474,7 +475,7 @@ object EngineHost {
         val warm = Runnable {
             try {
                 com.maglev.engine.browser.PrivateProfiles.sweep()
-                android.webkit.CookieManager.getInstance()
+                com.maglev.engine.browser.WebViewSupport.probe()
             } catch (t: Throwable) {
                 Log.w(TAG, "webview warm-up skipped: ${t.javaClass.simpleName}")
             }

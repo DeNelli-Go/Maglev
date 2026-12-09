@@ -18,6 +18,7 @@ import {
   type FoundItem,
   maglevEngine,
   type MaglevBrowserRef,
+  webViewAvailable,
 } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
@@ -30,6 +31,7 @@ import { Banner, Button, Dialog, EmptyBlock, IconActionRow, IconButton, ListRow,
 import { FoundTray } from '../components/browser/FoundTray';
 import { PageSlot, TabWebView, type PageSlotName, type TabHandlers } from '../components/browser/TabWebView';
 import { TabPlaceholder } from '../components/browser/TabPlaceholder';
+import { NoWebView } from '../components/browser/NoWebView';
 import { TabSwitcher } from '../components/browser/TabSwitcher';
 import { GroupStrip } from '../components/browser/GroupStrip';
 import { GroupSheet } from '../components/browser/GroupSheet';
@@ -150,8 +152,17 @@ function normalSite(raw: string): string | null {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(site) ? site : null;
 }
 
+/**
+ * The browser route. A phone with no working WebView gets a plain screen instead: the native view can't be made there,
+ * and mounting it would close Maglev.
+ */
+export default function BrowserRoute({ inTab = false }: { inTab?: boolean }) {
+  if (!webViewAvailable()) return <NoWebView inTab={inTab} />;
+  return <BrowserScreen inTab={inTab} />;
+}
+
 /** inTab: shown inside the tab bar, which already pads for the system navigation area, so the bottom inset is skipped. */
-export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
+function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const { colors, dark } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();

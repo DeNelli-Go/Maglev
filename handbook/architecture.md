@@ -129,6 +129,7 @@ Only numbers the code enforces. `scripts/test-power-budget.js` checks the servic
 | Notification updates | at most every 2 s | `NOTIFY_MIN_INTERVAL_MS` |
 | Rust runtime | one tokio runtime, 2 worker threads | `RS/engine.rs` |
 | Live browser tabs | 3 live WebViews, 50 tabs; older ones sleep | `utils/browser/tabs.ts` `MAX_LIVE`, `MAX_TABS` |
+| Browser filter engine at start | Loaded at start only on a phone with a working WebView and at least 3 GB that Android doesn't call low-RAM; otherwise when the browser first opens. No WebView is created at start: only `CookieManager`, once, when the engine starts. A phone with no working WebView keeps downloads, torrents and video links, without the browser ([engine-boundary](engine-boundary.md#phones-without-a-webview)). | `KT/browser/filters/FilterStore.kt` `warmAtStart`, `KT/browser/WebViewSupport.kt` |
 | Free-space reserve | 200 MB kept free; "tight" within 1 GB | `utils/admission.ts`, `KT/storage/Admission.kt` |
 | Link download retries | 10 attempts, 5 for stalls | `RS/http_dl/machine.rs` |
 | Stream counts as active | 60 s after the last byte served | `RS/streaming.rs` |

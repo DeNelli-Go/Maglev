@@ -14,6 +14,7 @@ import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
 import com.maglev.engine.browser.StreamLinkRefresh
 import com.maglev.engine.browser.TabStates
+import com.maglev.engine.browser.WebViewSupport
 import com.maglev.engine.debrid.debridFunctions
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.network.NetworkWatcher
@@ -237,7 +238,9 @@ class MaglevEngineModule : Module() {
             }
             EngineHost.emitter = { name, body -> sendEvent(name, body) }
             FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
-            context?.let { FilterStore.warm(it) }
+            // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
+            // browser first opens.
+            context?.let { FilterStore.warmAtStart(it) }
         }
 
         OnDestroy {
@@ -726,7 +729,17 @@ class MaglevEngineModule : Module() {
         // Cookies the shared WebView jar holds for a URL ("a=1; b=2"), or "" when none.
         // CookieManager.getCookie includes HttpOnly cookies such as cf_clearance.
         AsyncFunction("getCookies") { url: String, promise: Promise ->
-            promise.resolve(runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull() ?: "")
+            promise.resolve(WebViewSupport.cookies(url))
+        }
+
+        // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
+        // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
+        Function("webViewAvailable") { WebViewSupport.available(context) }
+
+        // Opens the system page of Chrome or Android System WebView (whichever is installed), else the list of apps.
+        AsyncFunction("openWebViewSettings") { promise: Promise ->
+            val c = context
+            promise.resolve(c != null && WebViewSupport.openSettings(c))
         }
 
         // The browser's sign-in for a pasted link: {Cookie, User-Agent}, or {} when the jar holds no cookie for that exact
@@ -754,7 +767,7 @@ class MaglevEngineModule : Module() {
             }
             // Then the page-path pass below, which also reaches cookies on the directories of each link's own path.
             runCatching {
-                val cm = android.webkit.CookieManager.getInstance()
+                val cm = WebViewSupport.cookieManager() ?: return@runCatching
                 for (url in urls) {
                     val parsed = Uri.parse(url)
                     val host = parsed.host ?: continue

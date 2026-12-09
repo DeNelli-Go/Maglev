@@ -107,6 +107,8 @@ object FilterStore {
     private val lock = java.lang.Object()
     private var app: Context? = null
     private var started = false
+    /** The first engine's load or compile has been started (see [warmAtStart]). */
+    private var loadStarted = false
     private var epoch = 0L
     private var active: Gen? = null
 
@@ -151,12 +153,29 @@ object FilterStore {
     // region Start (the model's Start and Load)
 
     /** Loads or compiles the first engine in the background, once per process. Safe from any thread. */
-    fun warm(context: Context) {
+    fun warm(context: Context) = prepare(context, load = true)
+
+    /**
+     * What the app's start and its status calls use: reads the switches, and starts the engine as [warm] does except on
+     * a phone with no working WebView (there is no browser to block for) or with little memory
+     * (`WebViewSupport.lowMemory`). There the engine, with every list it holds, comes into memory only when the browser
+     * first opens ([warm] from the browser view and [awaitPage]), not at every start.
+     */
+    fun warmAtStart(context: Context) {
+        val c = context.applicationContext
+        val load = com.maglev.engine.browser.WebViewSupport.available(c) && !com.maglev.engine.browser.WebViewSupport.lowMemory(c)
+        prepare(context, load)
+    }
+
+    private fun prepare(context: Context, load: Boolean) {
         synchronized(lock) {
-            if (started) return
-            started = true
-            app = context.applicationContext
-            readPrefs(context.applicationContext)
+            if (!started) {
+                started = true
+                app = context.applicationContext
+                readPrefs(context.applicationContext)
+            }
+            if (!load || loadStarted) return
+            loadStarted = true
         }
         if (!NativeCore.loaded) return
         pool.execute {
@@ -407,7 +426,7 @@ object FilterStore {
         catalogLists: Map<String, Pair<String, String>> = emptyMap(),
         quietIds: Collection<String> = emptyList(),
     ) {
-        warm(context)
+        warmAtStart(context)
         synchronized(lock) {
             custom = customLists.filter { (_, u) -> u.startsWith("https://", ignoreCase = true) }
             // Only an entry that FilterCatalog accepts (its id of the catalog's shape, https, a known format) counts.
