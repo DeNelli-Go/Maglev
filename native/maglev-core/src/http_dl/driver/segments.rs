@@ -1121,7 +1121,7 @@ fn open_parts_file(folder: &Path, name: &str, total: u64, held: u64, fresh: bool
         .open(part_path(folder, name))
         .map_err(|e| io_event(&e, 0))?;
     let held = if fresh { 0 } else { held };
-    if !fits(Some(total), held, space_at(folder)) {
+    if !fits(Some(total), held, free_space(folder)) {
         return Err(Event::Enospc);
     }
     if fresh {

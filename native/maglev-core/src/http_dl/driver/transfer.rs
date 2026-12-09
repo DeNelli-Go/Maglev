@@ -19,7 +19,7 @@ impl Downloads {
                 // the pause and be lost (`resume` takes the same lock).
                 let _start = self.start_lock.lock();
                 let (start_paused, space_ok) = self
-                    .update(&id, |r, _| (r.start_paused || held, fits(r.size, r.held, space_at(Path::new(&r.folder)))))
+                    .update(&id, |r, _| (r.start_paused || held, fits(r.size, r.held, free_space(Path::new(&r.folder)))))
                     .unwrap_or((false, true));
                 // The slot is checked and taken under one lock, so two starts can't both pass the cap.
                 let (state, _) = {
@@ -286,8 +286,8 @@ impl Downloads {
                     let size = learned.or(total);
                     if let Some(sz) = size {
                         // The size is known now: stop before allocating more than the storage can hold.
-                        let space = tokio::task::block_in_place(|| space_at(&folder));
-                        if !fits(Some(sz), offset, space) {
+                        let free = tokio::task::block_in_place(|| free_space(&folder));
+                        if !fits(Some(sz), offset, free) {
                             self.dispatch(&id, Event::Enospc);
                             return;
                         }
@@ -469,7 +469,7 @@ impl Downloads {
             file.set_len(0).map_err(|e| io_event(&e, 0))?;
             if let Some(t) = total {
                 // Never allocate more than the storage can hold, with the reserve left over.
-                if !fits(Some(t), 0, space_at(&folder)) {
+                if !fits(Some(t), 0, free_space(&folder)) {
                     return Err(Event::Enospc);
                 }
                 file.set_len(t).map_err(|e| io_event(&e, 0))?;
@@ -659,8 +659,8 @@ impl Downloads {
             // Unknown size: stop with Storage full when the free space drops below the reserve.
             if total.is_none() && last_space.elapsed() >= SIDECAR_FLUSH {
                 last_space = Instant::now();
-                let space = tokio::task::block_in_place(|| space_at(&folder));
-                if !fits(None, 0, space) {
+                let free = tokio::task::block_in_place(|| free_space(&folder));
+                if !fits(None, 0, free) {
                     // Storage is full: try to keep the held bytes, but a failed write only loses them.
                     let _ = wb.flush(&mut write);
                     let pos = wb.written();
