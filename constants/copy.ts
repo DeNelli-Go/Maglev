@@ -1766,6 +1766,8 @@ export const PLAYLIST_COPY = {
   reading: 'Reading the playlist…',
   readFailedTitle: "Couldn't read this playlist",
   tryAgain: 'Try again',
+  /** On a finished playlist: runs only the videos that failed again, in the same list. */
+  tryAgainFailed: (n: number) => `Try again for ${n} failed`,
   back: 'Back',
   picked: (n: number, total: number) => `${n} of ${total} picked`,
   showingFirst: (shown: number, total: number) => `Showing the first ${shown} of ${total}`,
@@ -2045,6 +2047,12 @@ export const videoSitesCopy = {
     captionAsk: 'Video quality is set to Ask each time, so video links still open the card. Pick a quality below to skip it.',
     captionNoNotifications: "Maglev needs notifications to tell you when a download can't start, so the card still opens.",
     turnOnNotifications: 'Turn on notifications',
+  },
+  playlist: {
+    folders: 'Playlists get their own folder',
+    foldersSubtitle: 'A playlist or album is saved in a folder with its name.',
+    numbering: 'Number files in playlist order',
+    numberingSubtitle: 'Files start with their place in the list, like 01 - Title.',
   },
 } as const;
 

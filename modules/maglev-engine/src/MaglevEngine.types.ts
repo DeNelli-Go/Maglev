@@ -1550,6 +1550,12 @@ export interface MaglevEngineApi {
    * account (and any the list stopped after `SIGN_IN_MISSING`) run again. `INVALID_STATE` for any refusal.
    */
   videoQueueRetryWithAccount(id: string): Promise<EngineResult<{}>>;
+  /**
+   * Try again on a playlist queue that is done: the entries that failed or took too long (only `entryId` when given) run
+   * again in the same queue, and what was added stays. Without `entryId`, entries the list stopped itself before reaching
+   * run again too. `INVALID_STATE` for a batch, a queue that isn't done, or an entry that didn't fail.
+   */
+  videoQueueRetryFailed(id: string, entryId?: string | null): Promise<EngineResult<{}>>;
   /** "Stop using my account" on a running queue's card: its grant goes, the list is untouched. `INVALID_STATE` when it has none. */
   videoQueueStopAccount(id: string): Promise<EngineResult<{}>>;
   /** Stop adding: the entry being read is killed and every entry left ends as `stopped`. */
@@ -1786,6 +1792,11 @@ export interface VideoQueueRequest {
     mp3Bitrate: 'variable' | '320' | '256' | '192' | '128' | '96';
   };
   folder?: string;
+  /**
+   * A playlist or album saved into a folder named after it: inside the type folder when Sort by type is on, else inside
+   * the download folder. Kept with the queue, so a Try again saves into the same folder. The engine cleans the name.
+   */
+  subfolder?: string;
   /** Every download the queue adds waits paused until `videoQueueStartAll`. Kept on disk with the queue. Restore sets it. */
   paused?: boolean;
   /** How the queue's reads use your account. A saved queue only ever holds `auto` or `off`. */
@@ -1801,7 +1812,14 @@ export interface VideoQueueRequest {
    * whatever `quality` says, and `'video'` is saved under its `title` (the name you typed and its place in the post).
    * Without `kind` an entry follows `quality` and the site's own title.
    */
-  entries: { id: string; title: string; url: string; kind?: 'photo' | 'video' }[];
+  entries: {
+    id: string;
+    title: string;
+    url: string;
+    kind?: 'photo' | 'video';
+    /** The entry's place in the playlist as digits ("01"): its file is named "01 - Title". */
+    number?: string;
+  }[];
 }
 
 export type LinkEntryKind = 'video' | 'torrent' | 'file' | 'stream' | 'link';
@@ -1847,6 +1865,8 @@ export interface VideoQueueEntry {
   url: string;
   /** In a queue of a post's photos and videos (All): what the entry is; in a link batch, the entry's kind. Absent in any other queue. */
   kind?: 'photo' | 'video' | null | LinkEntryKind;
+  /** The playlist position ("01") the file name starts with, when the queue numbers its files. */
+  number?: string | null;
   result: VideoQueueEntryResult;
   /** The read's error code, set with `failed`. */
   code?: string | null;
@@ -1890,6 +1910,8 @@ export interface VideoQueue {
   audio?: VideoQueueRequest['audio'];
   signIn?: 'auto' | 'off';
   folder?: string | null;
+  /** The playlist's own folder, so a plain Try again keeps saving into it. */
+  subfolder?: string | null;
 }
 
 export interface VideoJob {
