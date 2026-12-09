@@ -1290,6 +1290,7 @@ export const quickShareCopy = {
       SITE_UPCOMING: "This video hasn't started yet",
       NETWORK: "You're offline",
       VIDEO_SITES_OUTDATED: 'Video support needs an update',
+      SITE_JS_ENGINE_FAILED: "Can't read YouTube on this phone",
       PLAYLIST_EMPTY: 'Nothing to download in this playlist',
       LAN_ADDRESS: 'This address is on your own network',
       SITE_FAILED: "Couldn't read this video",
@@ -2071,6 +2072,8 @@ export function videoReadErrorTitle(code: string | null | undefined, post = fals
       return 'Video support needs an update';
     case 'VIDEO_SITES_UNAVAILABLE':
       return "Video sites aren't available";
+    case 'SITE_JS_ENGINE_FAILED':
+      return "Can't read YouTube on this phone";
     case 'LAN_ADDRESS':
       return empty.addDownload.badLink.title;
     default:
