@@ -31,9 +31,17 @@ export function barShown(items: readonly MessageItem[], dismissed: ReadonlySet<s
   return arriving || items.some((i) => !dismissed.has(i.key));
 }
 
-/** The keys a swipe hides: everything the bar holds now, on top of what was hidden before. */
+/**
+ * A swipe never hides a danger item: storage full stops every download, so the bar keeps saying why while it holds.
+ * Such an item is never in the dismissed set, so its coming doesn't bring back what the swipe hid either.
+ */
+export function hideable(item: MessageItem): boolean {
+  return item.tone !== 'danger';
+}
+
+/** The keys a swipe hides: everything the bar holds now but its danger items, on top of what was hidden before. */
 export function dismissAll(dismissed: ReadonlySet<string>, items: readonly MessageItem[]): Set<string> {
-  return new Set([...dismissed, ...items.map((i) => i.key)]);
+  return new Set([...dismissed, ...items.filter(hideable).map((i) => i.key)]);
 }
 
 /**
@@ -53,7 +61,7 @@ export function undoDismiss(dismissed: ReadonlySet<string>, hidden: readonly str
  */
 export function nextDismissed(dismissed: ReadonlySet<string>, items: readonly MessageItem[]): ReadonlySet<string> {
   if (dismissed.size === 0) return dismissed;
-  if (items.some((i) => !dismissed.has(i.key))) return new Set();
+  if (items.some((i) => hideable(i) && !dismissed.has(i.key))) return new Set();
   const keys = new Set(items.map((i) => i.key));
   const kept = [...dismissed].filter((k) => keys.has(k));
   return kept.length === dismissed.size ? dismissed : new Set(kept);

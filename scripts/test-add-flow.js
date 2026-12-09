@@ -42,7 +42,7 @@ check('empty state copy mentions links and torrents', /Nothing downloading/.test
 check('empty state offers Search and Browser tiles', /onSearch:/.test(empty) && /onBrowse:/.test(empty) && /title="Search"/.test(empty) && /title="Browser"/.test(empty));
 check('empty state tiles are wired to Search and Browser', /onPress=\{onSearch\}/.test(empty) && /onPress=\{onBrowse\}/.test(empty));
 check('clipboard copy works for any link', /Add the link you copied/.test(copy) && !/Magnet link in clipboard/.test(copy));
-check('the message bar offers the copied link by its name or host', /clipboardLabel\(p\.clip\)/.test(bar) && /new URL|host/i.test(read('constants', 'clipboardCopy.ts')));
+check('the message bar offers the copied link by its name or host', /clipboardLabel\((p\.)?clip\)/.test(bar) && /new URL|host/i.test(read('constants', 'clipboardCopy.ts')));
 check('FAB label mentions link and torrent', /Add a link or torrent/.test(fab));
 
 // Add multiple links: the + menu row, the paste box and the review list.

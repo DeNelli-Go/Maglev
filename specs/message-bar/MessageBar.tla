@@ -14,8 +14,9 @@
 CONSTANTS
   Things,    \* item keys, e.g. {"adding", "storage"}
   Adding,    \* the key whose end plays the train
+  Pinned,    \* the danger keys a swipe never hides (storage full stops every download)
   DESIGN     \* "forgets" (MessageBar.cfg), "remembers", "trainIgnoresSwipe",
-             \* "keepsHidden" or "restoresBefore"
+             \* "keepsHidden", "restoresBefore" or "hidesDanger"
 
 VARIABLES
   items,       \* what holds now, as the last poll saw it
@@ -37,6 +38,10 @@ Shown == arriving \/ (items \ dismissed) # {}
 \* it) kept the old keys hidden behind the new one.
 Revives == DESIGN \notin {"keepsHidden", "restoresBefore"}
 
+\* What a swipe can hide. The rejected design "hidesDanger" hid storage full
+\* with the rest, so nothing on screen said why every download had stopped.
+Hideable == IF DESIGN = "hidesDanger" THEN Things ELSE Things \ Pinned
+
 TypeOK ==
   /\ items \subseteq Things
   /\ dismissed \subseteq Things
@@ -57,13 +62,14 @@ Init ==
   /\ fresh = {}
   /\ hiddenByYou = FALSE
 
-\* A poll sees a new thing.
+\* A poll sees a new thing. A pinned one shows by itself (it is never
+\* dismissed), so it doesn't bring back what the swipe hid.
 ThingAppears(t) ==
   /\ t \notin items
   /\ items' = items \cup {t}
-  /\ dismissed' = IF Revives /\ t \notin dismissed THEN {} ELSE dismissed
+  /\ dismissed' = IF Revives /\ t \notin dismissed /\ t \in Hideable THEN {} ELSE dismissed
   /\ fresh' = fresh \cup {t}
-  /\ hiddenByYou' = (hiddenByYou /\ t \in dismissed)
+  /\ hiddenByYou' = (hiddenByYou /\ (t \in dismissed \/ t \notin Hideable))
   /\ UNCHANGED <<swiped, before, undoOpen, arriving>>
 
 \* A poll no longer sees it. The shipped design forgets it was dismissed, so
@@ -94,14 +100,15 @@ TrainDocks ==
 
 \* You swipe the bar away. The bar can't be swiped while the train plays: a
 \* swipe then would hide nothing while the train keeps the bar drawn. The
-\* rejected design takes the swipe anyway and the train plays on.
+\* rejected design takes the swipe anyway and the train plays on. A pinned
+\* item stays, so the bar stays drawn with it.
 YouSwipe ==
   /\ Shown
   /\ ~hiddenByYou
   /\ (~arriving \/ DESIGN = "trainIgnoresSwipe")
-  /\ swiped' = items \ dismissed
+  /\ swiped' = (items \ dismissed) \cap Hideable
   /\ before' = dismissed
-  /\ dismissed' = dismissed \cup items
+  /\ dismissed' = dismissed \cup (items \cap Hideable)
   /\ undoOpen' = TRUE
   /\ fresh' = {}
   /\ hiddenByYou' = TRUE
@@ -138,8 +145,12 @@ Spec == Init /\ [][Next]_vars
 \* A thing that appeared since your swipe always shows the bar.
 NewThingShows == (fresh \cap items) # {} => Shown
 
-\* A bar you swiped away stays away until something new comes or you undo.
-StaysAway == hiddenByYou => ~Shown
+\* A bar you swiped away stays away until something new comes or you undo,
+\* unless a pinned item holds: then it shows that and nothing you hid.
+StaysAway == hiddenByYou => ~arriving /\ (items \ dismissed) \subseteq Pinned
+
+\* Storage full is always on the bar while it holds: a swipe never hides it.
+PinnedShows == (items \cap Pinned) # {} => Shown
 
 \* The bar is never drawn with nothing in it.
 NeverEmpty == Shown => (items # {} \/ arriving)

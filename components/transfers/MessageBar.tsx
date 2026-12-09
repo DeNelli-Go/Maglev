@@ -164,7 +164,13 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
   const count = view.items.length;
 
   return (
-    <Animated.View style={[styles.wrap, wrapStyle]} testID="message-bar">
+    // Folded away, its last items stay drawn at height 0 until they fade: a screen reader must not find them there.
+    <Animated.View
+      style={[styles.wrap, wrapStyle]}
+      testID="message-bar"
+      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+      accessibilityElementsHidden={!shown}
+    >
       <View style={styles.pad}>
         <GestureDetector gesture={pan}>
           <Animated.View style={[styles.card, cardStyle]} onLayout={onCardLayout}>

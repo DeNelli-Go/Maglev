@@ -10,7 +10,7 @@ import { reasonForBlock, visibleBlocks } from '../../utils/blocks/reasons';
 import { useMinuteTick } from '../../utils/blocks/useMinuteTick';
 import { boostStripModel } from '../../utils/boost';
 import type { LowSpaceWarning } from './lowSpace';
-import { addingKey, barShown, dismissAll, getDismissed, nextDismissed, setDismissed, stepCounts, subscribeDismissed, undoDismiss, type MessageAction, type MessageItem } from './messageBarModel';
+import { addingKey, barShown, dismissAll, hideable, getDismissed, nextDismissed, setDismissed, stepCounts, subscribeDismissed, undoDismiss, type MessageAction, type MessageItem } from './messageBarModel';
 import { useBoostStatus } from './useBoostStatus';
 import { batchCanUndo, batchDone, queueLive, type VideoWork } from './useVideoWork';
 
@@ -70,13 +70,17 @@ export interface MessageBarState {
  * Also the rail and whether the bar shows (see messageBarModel.ts).
  */
 export function useMessageBar(p: MessageBarInputs): MessageBarState {
+  // Each input on its own, so the items below are rebuilt when one of them changes, not on every render of the screen
+  // (the inputs object is new each time).
+  const { lowSpace, hasTransfers, hasUnfinished, hasSeedEligible, onFreeSpace, oneConnection, clip, onAddClip, onDismissClip, blocks } = p;
+  const { stop, stopAccount, undo } = p.work;
   const router = useRouter();
   const { settings } = useSettings();
   const { showNotice } = useEngineActions();
   const [boost, readBoost] = useBoostStatus(settings.network.boost.enabled);
   const shownBlocks = useMemo(
-    () => (p.hasTransfers ? visibleBlocks(p.blocks, { hasUnfinished: p.hasUnfinished, hasSeedEligible: p.hasSeedEligible }) : []),
-    [p.blocks, p.hasTransfers, p.hasUnfinished, p.hasSeedEligible],
+    () => (hasTransfers ? visibleBlocks(blocks, { hasUnfinished, hasSeedEligible }) : []),
+    [blocks, hasTransfers, hasUnfinished, hasSeedEligible],
   );
   // A schedule's "Resumes at" must not show a time that has passed.
   const now = useMinuteTick(shownBlocks.some((b) => b.tag === 'schedule'));
@@ -107,9 +111,9 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
       // A batch behind another that is still running hasn't started: it waits its turn.
       const turn = q.state === 'running' && n === 0 && working.slice(0, at).some((o) => o.state === 'running');
       const short = copy.adding(n, q.total, q.batch ? 'links' : 'videos');
-      const actions: MessageAction[] = [{ label: C.stopAdding, onPress: () => void p.work.stop(q.id), disabled: off }];
-      if (q.usesAccount) actions.push({ label: signInCopy.queueStopAccount, onPress: () => void p.work.stopAccount(q.id), disabled: off });
-      if (can.has(q.id)) actions.push({ label: BC.undo, onPress: () => void p.work.undo(q.id), disabled: off });
+      const actions: MessageAction[] = [{ label: C.stopAdding, onPress: () => void stop(q.id), disabled: off }];
+      if (q.usesAccount) actions.push({ label: signInCopy.queueStopAccount, onPress: () => void stopAccount(q.id), disabled: off });
+      if (can.has(q.id)) actions.push({ label: BC.undo, onPress: () => void undo(q.id), disabled: off });
       actions.push(details);
       out.push({
         key: addingKey(q.id),
@@ -135,22 +139,22 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
       };
     });
     // The measured warning joins the storage entry, so there is one storage item, not two.
-    if (p.lowSpace && p.hasUnfinished && p.hasTransfers) {
+    if (lowSpace && hasUnfinished && hasTransfers) {
       const storage: MessageItem = {
         key: 'storage',
         tone: 'danger',
         icon: 'storage',
         short: copy.lowSpace,
-        title: p.lowSpace.title,
-        body: p.lowSpace.body,
-        actions: [{ label: workRowCopy.freeSpace, onPress: p.onFreeSpace }],
+        title: lowSpace.title,
+        body: lowSpace.body,
+        actions: [{ label: workRowCopy.freeSpace, onPress: onFreeSpace }],
       };
       const at = held.findIndex((e) => e.key === 'storage');
       if (at >= 0) held[at] = storage;
       else held.unshift(storage);
     }
     out.push(...held);
-    const model = p.hasTransfers ? boostStripModel(settings.network.boost.enabled, boost, p.oneConnection) : null;
+    const model = hasTransfers ? boostStripModel(settings.network.boost.enabled, boost, oneConnection) : null;
     if (model) {
       const c = networkCopy.boost;
       const label = model.button === 'stop' ? c.stop : model.button === 'changeLimit' ? c.changeLimit : c.openSettings;
@@ -171,24 +175,24 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
         actions: model.button ? [{ label, onPress: press }] : [],
       });
     }
-    if (p.clip) {
+    if (clip) {
       out.push({
-        key: 'clip:' + p.clip,
+        key: 'clip:' + clip,
         tone: 'neutral',
         icon: 'clipboard',
         short: copy.copiedLink,
         title: clipboardCopy.title,
-        body: clipboardLabel(p.clip),
+        body: clipboardLabel(clip),
         actions: [
-          { label: clipboardCopy.download, onPress: p.onAddClip },
-          { label: clipboardCopy.notNow, onPress: p.onDismissClip },
+          { label: clipboardCopy.download, onPress: onAddClip },
+          { label: clipboardCopy.notNow, onPress: onDismissClip },
         ],
       });
     }
     return out;
     // countsKey stands for counts, a new object every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [working, busy, undoable, countsKey, shownBlocks, now, p, router, settings.network.boost.enabled, boost, readBoost]);
+  }, [working, busy, undoable, countsKey, shownBlocks, now, stop, stopAccount, undo, lowSpace, hasUnfinished, hasTransfers, onFreeSpace, oneConnection, clip, onAddClip, onDismissClip, router, settings.network.boost.enabled, boost, readBoost]);
 
   const dismissed = useSyncExternalStore(subscribeDismissed, getDismissed, getDismissed);
   const keys = items.map((i) => i.key).join('\n');
@@ -203,7 +207,8 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
   itemsRef.current = items;
   const dismiss = useCallback(() => {
     const before = getDismissed();
-    const hidden = itemsRef.current.map((i) => i.key).filter((k) => !before.has(k));
+    // A danger item is never hidden (hideable), so a swipe with only that left hides nothing.
+    const hidden = itemsRef.current.filter(hideable).map((i) => i.key).filter((k) => !before.has(k));
     // Nothing new to hide: no toast, so there is never an Undo that does nothing.
     if (hidden.length === 0) return;
     setDismissed(dismissAll(before, itemsRef.current));
@@ -217,11 +222,14 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
     );
   }, [showNotice]);
 
+  // What the bar draws: every item, except what a swipe hid while a danger item keeps the bar up on its own.
+  const drawn = useMemo(() => items.filter((i) => !dismissed.has(i.key)), [items, dismissed]);
+  const addingVisible = drawn.some((i) => i.key.startsWith('adding:'));
   return {
-    items,
-    rail,
+    items: drawn,
+    rail: addingVisible ? rail : null,
     shown: barShown(items, dismissed, p.arriving),
-    addingVisible: items.some((i) => i.key.startsWith('adding:') && !dismissed.has(i.key)),
+    addingVisible,
     dismiss,
   };
 }
