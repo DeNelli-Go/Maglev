@@ -74,6 +74,7 @@ import { isVideoPageUrl, isVideoSiteUrl, videoSiteName } from '../utils/videoSit
 import { activeGroup, activeTab, backTarget, getGroup, getTab, groupTabs, isBlank, liveTabs, nextGroupColor, swipeStrip, switcherEntries, type GroupMeta } from '../utils/browser/tabs';
 import * as popupsApi from '../utils/browser/popups';
 import { redirectSiteKey, setRedirectBlock } from '../utils/browser/siteRules';
+import { clearSignedInBack, noteSignedInBack } from '../utils/signIn';
 import { appendBlockedRedirect, type BlockedRedirect } from '../utils/browser/blockedRedirects';
 import { redirectPair } from '../utils/browser/redirects';
 import { referrerFor } from '../utils/browser/referrer';
@@ -154,7 +155,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const { colors, dark } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const params = useLocalSearchParams<{ url?: string; open?: string; newTab?: string; source?: string; signInFor?: string; relink?: string; relinkResume?: string }>();
+  const params = useLocalSearchParams<{ url?: string; open?: string; newTab?: string; source?: string; signInFor?: string; signInRead?: string; relink?: string; relinkResume?: string }>();
   const { showNotice, downloads, probeUrl, startDownload, resumeDownload } = useMaglevEngine();
   const [prefs] = useBrowserPrefs();
   const tabs = useTabs();
@@ -368,6 +369,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // Sign-in tabs: the tabs whose first finished page still needs a cookie note, and the note's token per site.
   const pendingBegin = useRef(new Set<string>());
   const signInTokens = useRef(new Map<string, string>());
+  // The link of the Download options screen that opened each sign-in tab (only that screen reads again on return).
+  const signInReads = useRef(new Map<string, string>());
   const [signInBusy, setSignInBusy] = useState(false);
   const activeSignInSite = signInForTab(activeId);
 
@@ -392,8 +395,13 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       setSignInBusy(true);
       const token = signInTokens.current.get(site) ?? null;
       signInTokens.current.delete(site);
+      const readLink = signInReads.current.get(site) ?? null;
+      signInReads.current.delete(site);
+      // Words from an earlier tab for this site no longer apply, whatever this tap records.
+      clearSignedInBack(site);
       try {
-        await maglevEngine.signInRecordTab(site, token);
+        const r = await maglevEngine.signInRecordTab(site, token);
+        if (r.ok && r.recorded && readLink) noteSignedInBack(site, readLink);
       } catch {
         // Nothing is recorded; the opener still reads again.
       }
@@ -575,7 +583,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   useEffect(() => {
     if (!ready) return;
     if (typeof params.url !== 'string' || !params.url.trim()) return;
-    const key = `${params.url}|${params.open ?? ''}`;
+    const key = `${params.url}|${params.open ?? ''}|${params.signInRead ?? ''}`;
     if (key === handled.current) return;
     handled.current = key;
     const t = toBrowserUrl(params.url, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst);
@@ -589,6 +597,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (!r.id) return;
       // The note is taken after this page has loaded, so the cookies the page itself sets on a first visit don't count.
       signInTokens.current.delete(signInSite);
+      if (typeof params.signInRead === 'string' && params.signInRead) signInReads.current.set(signInSite, params.signInRead);
+      else signInReads.current.delete(signInSite);
       pendingBegin.current.add(r.id);
       if (r.reused) view(r.id)?.loadUrl(t.url);
       return;
@@ -601,7 +611,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const r = openTabChecked({ url: t.url });
       if (fromLink && r.id) linkTabs.current.add(r.id);
     }
-  }, [ready, params.url, params.open, params.source, params.newTab, params.signInFor, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
+  }, [ready, params.url, params.open, params.source, params.newTab, params.signInFor, params.signInRead, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
 
   // "Get a new link from the page": the download waiting for a link from this page, in memory only.
   const relink = useRelinkHandOff({
@@ -1572,7 +1582,9 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     slot={slotOf(t.id)}
                     offset={swipeX}
                     pageWidth={pageWidth}
-                    adBlock={prefs.adBlock}
+                    // A sign-in tab keeps third-party cookies on and ad block off: a site's checkpoint or captcha runs in
+                    // cross-site frames, and a blocked frame would send the page round the sign-in loop again.
+                    adBlock={prefs.adBlock && !signInForTab(t.id)}
                     allowAdsHosts={prefs.allowAdsHosts}
                     desktopMode={desktop}
                     textZoom={prefs.browserTextZoom}
@@ -1582,7 +1594,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     popupBlockHosts={prefs.popupBlockHosts}
                     redirectBlockHosts={prefs.redirectBlockHosts}
                     redirectAllowPairs={prefs.redirectAllowPairs}
-                    blockThirdPartyCookies={prefs.blockThirdPartyCookies}
+                    blockThirdPartyCookies={prefs.blockThirdPartyCookies && !signInForTab(t.id)}
                     httpsFirst={prefs.httpsFirst}
                     globalPrivacyControl={prefs.globalPrivacyControl}
                     pullToRefresh

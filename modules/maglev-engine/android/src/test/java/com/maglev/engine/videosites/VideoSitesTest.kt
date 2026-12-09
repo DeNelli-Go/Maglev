@@ -1,6 +1,7 @@
 package com.maglev.engine.videosites
 
 import com.maglev.engine.videosites.signin.Cookie
+import com.maglev.engine.videosites.signin.SignInCookies
 import com.maglev.engine.videosites.signin.SignInSites
 import com.maglev.engine.videosites.signin.SignInSource
 import com.maglev.engine.videosites.signin.SignInStore
@@ -21,6 +22,45 @@ class VideoSitesTest {
         val sites = SignInStore.parseNetscape(text, 0).cookies.mapNotNull { SignInSites.siteOf(it.domain) }.distinct().sorted()
         assertEquals(listOf("example.org", "google.com", "youtube.com"), sites)
         assertEquals("youtube.com", SignInSites.siteOf(".youtube.com"))
+    }
+
+    private fun cookie(name: String, value: String, domain: String = ".instagram.com", expires: Long = 4_000_000_000L) =
+        Cookie(domain, "/", name, value, expires, secure = true, httpOnly = true)
+
+    @Test fun instagramIsSignedInByItsSessionCookie() {
+        assertEquals("sessionid", SignInSites.loginCookieName("instagram.com"))
+        assertNull(SignInSites.loginCookieName("vimeo.com"))
+        assertTrue(SignInCookies.hasLoginCookie(listOf(cookie("csrftoken", "a"), cookie("sessionid", "abc")), "instagram.com"))
+        assertFalse(SignInCookies.hasLoginCookie(listOf(cookie("csrftoken", "a"), cookie("sessionid", "")), "instagram.com"))
+        assertFalse(SignInCookies.hasLoginCookie(listOf(cookie("sessionid", "abc", domain = ".example.org")), "instagram.com"))
+        assertEquals(true, SignInCookies.signedInDirect(listOf(cookie("sessionid", "abc")), "instagram.com"))
+        assertEquals(false, SignInCookies.signedInDirect(listOf(cookie("csrftoken", "a")), "instagram.com"))
+        assertNull(SignInCookies.signedInDirect(listOf(cookie("a", "b", domain = ".vimeo.com")), "vimeo.com"))
+    }
+
+    @Test fun aRewrittenCookieThatIsNotAnAuthCookieDoesNotCount() {
+        // vimeo.com has no known auth cookie names: a bot-check or session-tracker cookie refreshing is not a sign-in.
+        val old = cookie("__cf_bm", "one", domain = ".vimeo.com")
+        val before = SignInCookies.noteOf(listOf(old))
+        assertFalse(SignInCookies.signedInSince(before, listOf(old), "vimeo.com"))
+        assertFalse(SignInCookies.signedInSince(before, listOf(old.copy(value = "two")), "vimeo.com"))
+        // The note never holds the value itself.
+        assertFalse(before.keys.any { it.contains("one") } || before.values.any { it.contains("one") })
+        // A site with auth names ignores a rewritten cookie that isn't one of them.
+        val csrf = cookie("csrftoken", "a")
+        assertFalse(SignInCookies.signedInSince(SignInCookies.noteOf(listOf(csrf)), listOf(csrf.copy(value = "b")), "instagram.com"))
+    }
+
+    @Test fun aRewrittenAuthCookieCountsAsANewSignIn() {
+        val old = cookie("sessionid", "one")
+        val before = SignInCookies.noteOf(listOf(old))
+        // Same name, same value: the old session, not a sign-in.
+        assertFalse(SignInCookies.signedInSince(before, listOf(old), "instagram.com"))
+        assertFalse(SignInCookies.loginCookieChanged(before, listOf(old), "instagram.com"))
+        // Same name, new value: the sign-in rewrote it.
+        assertTrue(SignInCookies.signedInSince(before, listOf(old.copy(value = "two")), "instagram.com"))
+        assertTrue(SignInCookies.loginCookieChanged(before, listOf(old.copy(value = "two")), "instagram.com"))
+        assertTrue(SignInCookies.loginCookieChanged(emptyMap(), listOf(old), "instagram.com"))
     }
 
     @Test fun unsupportedSite() =
