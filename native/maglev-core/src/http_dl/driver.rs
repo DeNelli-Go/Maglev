@@ -558,6 +558,93 @@ fn clean_page_url(raw: Option<&str>) -> Option<String> {
     (matches!(u.scheme(), "http" | "https") && u.host_str().is_some()).then(|| t.to_string())
 }
 
+/// Is a link from a read of another video than the one this download is? When both the download and the new link
+/// name their video (the `video` option: site and id, from the read), that settles it. Otherwise their pages are
+/// compared by `PageKey`, so the same page spelled another way (`www.` or `m.`, a trailing slash, a share or
+/// tracking query, `youtu.be`, or a secret query cut off when the record was saved) is the same video. Unknown on
+/// either side is not another video: the file checks still apply.
+fn another_video(rec: &DlRecord, opts: &DownloadOptions) -> bool {
+    let named = |v: Option<&crate::http_dl::existing::VideoMark>| v.map(|v| v.origin.trim().to_string()).filter(|o| !o.is_empty());
+    if let (Some(a), Some(b)) = (named(rec.video.as_ref()), named(opts.video.as_ref())) {
+        return a != b;
+    }
+    let old = rec.page_url.as_deref().and_then(PageKey::of);
+    let new = clean_page_url(opts.page_url.as_deref()).as_deref().and_then(PageKey::of);
+    matches!((old, new), (Some(a), Some(b)) if !a.same_page(&b))
+}
+
+/// A taken link from a read names the video the download now is, so a later link is compared with that one.
+fn take_video(rec: &mut DlRecord, opts: &DownloadOptions) {
+    let new = opts.video.as_ref().map(|v| v.origin.trim()).filter(|o| !o.is_empty());
+    if let (Some(v), Some(o)) = (rec.video.as_mut(), new) {
+        v.origin = o.to_string();
+    }
+}
+
+/// A page link without the parts that change between copies of it: the host without `www.`, `m.` or `mobile.`,
+/// the path without a trailing slash, and the query without share and tracking keys. YouTube's short forms
+/// (`youtu.be/<id>`, `/shorts/<id>`, `/live/<id>`, `/embed/<id>`) become its watch page with only `v`.
+#[derive(Debug, PartialEq)]
+struct PageKey {
+    host: String,
+    path: String,
+    query: Vec<(String, String)>,
+}
+
+impl PageKey {
+    fn of(url: &str) -> Option<PageKey> {
+        let u = reqwest::Url::parse(url).ok()?;
+        let mut host = u.host_str()?.to_ascii_lowercase();
+        for p in ["www.", "m.", "mobile."] {
+            if let Some(rest) = host.strip_prefix(p) {
+                host = rest.to_string();
+                break;
+            }
+        }
+        let path = u.path().trim_end_matches('/').to_string();
+        let query: Vec<(String, String)> = u
+            .query_pairs()
+            .filter(|(k, _)| !share_key(&k.to_ascii_lowercase()))
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        let youtube = host == "youtube.com" || host == "music.youtube.com";
+        let id = if host == "youtu.be" {
+            path.trim_start_matches('/').split('/').next().map(str::to_string)
+        } else if youtube && path == "/watch" {
+            query.iter().find(|(k, _)| k == "v").map(|(_, v)| v.clone())
+        } else if youtube {
+            ["/shorts/", "/live/", "/embed/"]
+                .iter()
+                .find_map(|p| path.strip_prefix(p))
+                .map(|rest| rest.split('/').next().unwrap_or("").to_string())
+        } else {
+            None
+        };
+        if let Some(id) = id.filter(|i| !i.is_empty()) {
+            return Some(PageKey { host: "youtube.com".into(), path: "/watch".into(), query: vec![("v".into(), id)] });
+        }
+        Some(PageKey { host, path, query })
+    }
+
+    /// The same host and path, and no query key the two give different values. A key only one side has is no
+    /// difference: the saved page may have lost its whole query to the secret rule (`persisted_page_url`).
+    fn same_page(&self, other: &PageKey) -> bool {
+        self.host == other.host
+            && self.path == other.path
+            && self.query.iter().all(|(k, v)| other.query.iter().filter(|(k2, _)| k2 == k).all(|(_, v2)| v2 == v))
+    }
+}
+
+/// Query keys that sites and apps add when a page link is shared or tracked; they never name another video.
+fn share_key(k: &str) -> bool {
+    k.starts_with("utm_")
+        || matches!(
+            k,
+            "si" | "feature" | "fbclid" | "gclid" | "igshid" | "igsh" | "_r" | "_t" | "ref" | "ref_src" | "share" | "s" | "t"
+                | "lang" | "is_from_webapp" | "sender_device" | "sender_web_id" | "mibextid" | "pp"
+        )
+}
+
 /// What is written to disk of a page URL (the same rule as for the link): a query with a secret-looking
 /// key is cut off, so are a user name and password, and a URL that is then empty is not saved.
 fn persisted_page_url(url: &str) -> Option<String> {
@@ -777,6 +864,7 @@ impl NewLinkBind<'_> {
         if let Some(p) = clean_page_url(self.opts.page_url.as_deref()) {
             rec.page_url = Some(p);
         }
+        take_video(rec, self.opts);
         live.auth = self.auth.clone();
         live.cookie = h.cookie;
         live.referer = h.referer;

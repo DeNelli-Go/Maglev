@@ -379,13 +379,16 @@ impl Downloads {
     /// another file is `FILE_CHANGED`, as it always was. A paused plain-file download takes a link to the same file
     /// (`paused_link_fit`) and stays paused (the app resumes it when it was the one that paused it). Another file, a
     /// server that can't continue, or a record that never knew its size and ETag changes nothing and answers
-    /// `FILE_CHANGED`; the app then offers "Start over with this link", which is `options.restart`.
+    /// `FILE_CHANGED`; the app then offers "Start over with this link", which is `options.restart`. A link read from
+    /// another video than the one a `NeedsLink` download holds bytes of (`another_video`) is `FILE_CHANGED` too, and
+    /// changes nothing.
     pub async fn refresh_url(self: &Arc<Self>, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {
         let opts = parse_options(options_json)?;
         let (clean, auth) = parse_http_url(url)?;
-        let (state, size, validator, is_stream, old_url, old_lan, old_pinned) = self
+        let (state, size, validator, is_stream, old_url, old_lan, old_pinned, other_video) = self
             .update(id, |r, _| {
-                (r.state, r.size, r.validator.clone(), r.stream.is_some(), r.url.clone(), r.allow_lan, r.lan_pinned.clone())
+                let other = r.held > 0 && another_video(r, &opts);
+                (r.state, r.size, r.validator.clone(), r.stream.is_some(), r.url.clone(), r.allow_lan, r.lan_pinned.clone(), other)
             })
             .ok_or_else(EngineError::not_found)?;
         let paused = matches!(state, State::Paused(_));
@@ -409,6 +412,12 @@ impl Downloads {
                 return Err(EngineError::new(ErrorCode::InvalidState, "A video stream takes a new link only when it needs one"));
             }
             return self.refresh_stream_url(id, clean, auth, opts).await;
+        }
+        if state == State::NeedsLink && other_video {
+            // `link_matches` takes any link for a record that never knew its size or ETag, so a link read from another
+            // video is refused here, as a stream refuses it: nothing changes, the bytes and the page included, and the
+            // download still waits for a link to its own video.
+            return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
         }
         // A device on the user's network they allowed once stays allowed for a new link to the same host (or one of
         // its pinned addresses), with the addresses it was pinned to; the app never sends the permission again.

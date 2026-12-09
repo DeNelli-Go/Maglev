@@ -1227,3 +1227,50 @@ async fn allowing_a_lan_host_pins_its_addresses_and_needs_the_lan_error() {
     assert!(saved.contains("\"allow_lan\":true"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+
+// ---- one video, however its page is spelled --------------------------------------------------------------------
+
+fn same(a: &str, b: &str) -> bool {
+    PageKey::of(a).unwrap().same_page(&PageKey::of(b).unwrap())
+}
+
+#[test]
+fn one_page_spelled_another_way_is_the_same_page() {
+    // YouTube's short and share forms are its watch page.
+    assert!(same("https://www.youtube.com/watch?v=abc&list=x", "https://youtu.be/abc?si=share"));
+    assert!(same("https://m.youtube.com/shorts/abc", "https://www.youtube.com/watch?v=abc&feature=share&pp=1"));
+    // A share or tracking query, a host with www. or m., a trailing slash.
+    assert!(same("https://www.tiktok.com/@a/video/1", "https://tiktok.com/@a/video/1/?_r=1&is_from_webapp=1&utm_source=x"));
+    assert!(same("https://m.facebook.com/watch?v=7", "https://www.facebook.com/watch/?v=7&mibextid=z"));
+    // The saved page lost its query to the secret rule: the pasted one with its query is still that page.
+    assert!(same("https://cdn.page.test/watch", "https://cdn.page.test/watch?id=2&token=t"));
+}
+
+#[test]
+fn another_video_is_another_page() {
+    assert!(!same("https://www.youtube.com/watch?v=abc", "https://youtu.be/def"));
+    assert!(!same("https://www.tiktok.com/@a/video/1", "https://www.tiktok.com/@a/video/2"));
+    assert!(!same("https://www.facebook.com/watch?v=7", "https://www.facebook.com/watch?v=8"));
+    assert!(!same("https://page.test/video/1", "https://other.test/video/1"));
+}
+
+#[test]
+fn the_read_ids_settle_which_video_a_link_is() {
+    use crate::http_dl::existing::VideoMark;
+    let mark = |o: &str| Some(VideoMark { origin: o.into(), ..VideoMark::default() });
+    let rec = DlRecord { page_url: Some("https://www.tiktok.com/@a/video/1".into()), video: mark("TikTok:1"), ..DlRecord::default() };
+    // The TikTok app's short link names no video in its spelling; the read's id does.
+    let short = DownloadOptions { page_url: Some("https://vm.tiktok.com/ZMabc/".into()), video: mark("TikTok:1"), ..DownloadOptions::default() };
+    assert!(!another_video(&rec, &short));
+    let other = DownloadOptions { page_url: Some("https://www.tiktok.com/@a/video/1".into()), video: mark("TikTok:2"), ..DownloadOptions::default() };
+    assert!(another_video(&rec, &other));
+    // Without an id on one side the pages decide, and an unknown page is not another video.
+    let page_only = DownloadOptions { page_url: Some("https://www.tiktok.com/@a/video/2".into()), ..DownloadOptions::default() };
+    assert!(another_video(&rec, &page_only));
+    assert!(!another_video(&rec, &DownloadOptions::default()));
+    // A taken link's id becomes the download's.
+    let mut r = rec.clone();
+    take_video(&mut r, &other);
+    assert_eq!(r.video.as_ref().map(|v| v.origin.as_str()), Some("TikTok:2"));
+}
