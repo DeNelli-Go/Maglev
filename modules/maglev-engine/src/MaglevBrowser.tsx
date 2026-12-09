@@ -137,6 +137,11 @@ export type MaglevBrowserProps = {
    */
   urlSource?: 'typed' | 'link';
   /**
+   * The Referer for the first load of `url`: the page that opened this tab. Sent only with that address (also when a
+   * reload or the https try loads it again), and never on a move from https to http. Absent for a typed address.
+   */
+  referrer?: string;
+  /**
    * The tab this view shows. When the view is destroyed it keeps the page's back/forward list and scroll
    * position in memory under this id; a later view with the same id restores it instead of loading `url`.
    */
@@ -230,6 +235,7 @@ type NativeEvent<T> = { nativeEvent: T };
 type NativeProps = {
   url?: string;
   urlSource?: 'typed' | 'link';
+  referrer?: string;
   tabId?: string;
   active?: boolean;
   popupPolicy?: 'ask' | 'block' | 'allow';
