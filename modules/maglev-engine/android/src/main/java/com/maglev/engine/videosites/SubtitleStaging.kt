@@ -98,15 +98,17 @@ object SubtitleStaging {
 
     /**
      * The fetched subtitle files of download [id], for putting into the video while it is joined (see VideoEmbed). A
-     * fetch still running in this process is waited for, at most [waitMs]. The files stay staged: they are still written
+     * fetch still running in this process is waited for, at most [waitMs] and only while [stillWanted] (false once the
+     * download is removed; then none are given). The files stay staged: they are still written
      * next to the video when it finishes, since players differ in which they show. See [embeddable] for which count.
      */
-    fun filesForEmbed(context: Context, id: String, waitMs: Long): List<Pair<File, String>> {
+    fun filesForEmbed(context: Context, id: String, waitMs: Long, stillWanted: () -> Boolean): List<Pair<File, String>> {
         if (!isStaged(context, id)) return emptyList()
         val until = System.currentTimeMillis() + waitMs
-        while (synchronized(lock) { id in fetching } && System.currentTimeMillis() < until) {
+        while (stillWanted() && synchronized(lock) { id in fetching } && System.currentTimeMillis() < until) {
             Thread.sleep(250)
         }
+        if (!stillWanted()) return emptyList()
         return synchronized(lock) { embeddable(dir(context, id)) }
     }
 

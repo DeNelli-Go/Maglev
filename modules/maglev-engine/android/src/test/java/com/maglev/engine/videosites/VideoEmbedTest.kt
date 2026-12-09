@@ -7,6 +7,8 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** What VideoEmbed decides without a phone: track names, cut texts, and which staging folders a poll removes. */
 class VideoEmbedTest {
@@ -26,6 +28,25 @@ class VideoEmbedTest {
         // YouTube's track in the video's own language: never "English (Orig)".
         assertEquals("eng" to "English (original)", VideoEmbed.language("en-orig"))
         assertEquals("und", VideoEmbed.language("zz").first)
+        // A code Locale can't name is the name itself, cut to 64 characters.
+        val long = "x".repeat(200)
+        assertEquals("und" to "x".repeat(64), VideoEmbed.language(long))
+    }
+
+    @Test fun theWritersAnswerCarriesTheTracksWritten() {
+        assertEquals(0 to 0, VideoEmbed.embedAnswer(0))
+        assertEquals(0 to 2, VideoEmbed.embedAnswer(2 shl 8))
+        assertEquals(3 to 0, VideoEmbed.embedAnswer(3))
+    }
+
+    @Test fun aWaitEndsWhenTheDownloadIsRemoved() {
+        val latch = CountDownLatch(1)
+        val started = System.nanoTime()
+        assertFalse(VideoEmbed.awaitWhile(latch, 30_000) { false })
+        assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(5))
+        assertFalse(VideoEmbed.awaitWhile(latch, 300) { true })
+        latch.countDown()
+        assertTrue(VideoEmbed.awaitWhile(latch, 30_000) { true })
     }
 
     @Test fun textIsCutOnWholeCharacters() {
@@ -56,6 +77,12 @@ class VideoEmbedTest {
             assertFalse(File(root, "goneLongAgo").exists())
             // Not listed yet: a fresh add is given time to appear.
             assertTrue(File(root, "justAdded").exists())
+            // While the engine restores its list nothing goes, not even a folder a week old.
+            File(root, "restored").mkdirs()
+            File(root, "restored").setLastModified(now - VideoEmbed.SWEEP_AFTER_MS - 60_000)
+            VideoEmbed.sweepIn(root, emptyList(), now, restoring = true)
+            assertTrue(File(root, "restored").exists())
+            assertTrue(File(root, "joining").exists())
         } finally {
             root.deleteRecursively()
         }

@@ -950,7 +950,7 @@ object EngineHost {
         runPendingMuxes(downloads)
         copyStagedDownloads(downloads)
         noteFolderErrors(downloads, torrents)
-        placeVideoSubtitles(downloads)
+        placeVideoSubtitles(downloads, restoring = summary.initializing > 0)
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
@@ -3266,9 +3266,9 @@ object EngineHost {
      * Writes the site subtitles of finished video downloads next to the video. When they could not be fetched or
      * written, the finished notice is posted again saying so: the video itself is fine.
      */
-    private fun placeVideoSubtitles(downloads: List<Map<String, Any?>>) {
+    private fun placeVideoSubtitles(downloads: List<Map<String, Any?>>, restoring: Boolean) {
         val c = ctx ?: return
-        com.maglev.engine.videosites.VideoEmbed.sweep(c, downloads)
+        com.maglev.engine.videosites.VideoEmbed.sweep(c, downloads, restoring)
         com.maglev.engine.videosites.SubtitleStaging.place(c, downloads, { StorageManager.copiedUri(c, DL_PREFIX + it) }) { d, note ->
             val id = d["id"] as? String ?: return@place
             val name = d["name"] as? String ?: id

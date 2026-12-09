@@ -48,8 +48,16 @@ object VideoEmbed {
     /** The cover fetches running in this process, by download id; each opens when its fetch has ended either way. */
     private val coverFetches = ConcurrentHashMap<String, CountDownLatch>()
 
-    /** A folder whose download isn't in the list is kept this long first: a fresh add may not be listed yet. */
-    internal const val SWEEP_AFTER_MS = 10 * 60 * 1000L
+    /**
+     * A folder whose download isn't in the list is kept this long first, a week as SubtitleStaging keeps its own: a
+     * fresh add may not be listed yet, and a download missing from one list may come back. This is SubtitleStaging's rule
+     * (only unlisted folders, only once a week old), and this sweep also waits until the engine has restored its list,
+     * so it needs no state model of its own.
+     */
+    internal const val SWEEP_AFTER_MS = 7L * 24 * 60 * 60 * 1000
+
+    /** A track name longer than this many characters is cut (a site can send any language code as the name). */
+    private const val MAX_NAME = 64
 
     /** Room kept free besides the copy, so other downloads writing at the same time never run out. */
     private const val SPACE_MARGIN = 64L * 1024 * 1024
@@ -135,15 +143,21 @@ object VideoEmbed {
             to.delete()
             val d = dir(c, id)
             val spec = try { JSONObject(File(d, TAGS).readText()) } catch (_: Throwable) { JSONObject() }
+            // Removing the download deletes both staging folders: the waits below end then, rather than hold the join.
+            val stillWanted = { File(d, TAGS).isFile || SubtitleStaging.isStaged(c, id) }
             val subtitles = JSONArray()
-            for ((f, code) in SubtitleStaging.filesForEmbed(c, id, SUBTITLE_WAIT_MS)) {
+            for ((f, code) in SubtitleStaging.filesForEmbed(c, id, SUBTITLE_WAIT_MS, stillWanted)) {
                 val (language, name) = language(code)
                 subtitles.put(JSONObject().put("path", f.path).put("language", language).put("name", name))
             }
             if (subtitles.length() > 0) spec.put("subtitles", subtitles)
             // A small or quick download can be joined before its picture came. The wait is short: past it, no cover.
             val coverFetch = coverFetches[id]
-            if (coverFetch != null && !coverFetch.await(COVER_WAIT_MS, TimeUnit.MILLISECONDS)) Log.i(TAG, "join $id: cover not ready")
+            if (coverFetch != null && !awaitWhile(coverFetch, COVER_WAIT_MS, stillWanted)) Log.i(TAG, "join $id: cover not ready")
+            if (!stillWanted()) {
+                Log.i(TAG, "join $id: kept plain, the download was removed")
+                return false
+            }
             val cover = Mp3Converter.prepareCover(File(d, COVER).takeIf { it.isFile })
             if (spec.length() == 0 && cover.isEmpty()) return false
             val folder = to.parentFile ?: return false
@@ -153,14 +167,16 @@ object VideoEmbed {
                 Log.i(TAG, "join $id: kept plain, not enough room for a copy")
                 return false
             }
-            val r = NativeCore.nativeMp4Embed(from.path, to.path, spec.toString(), cover)
+            val (r, tracks) = embedAnswer(NativeCore.nativeMp4Embed(from.path, to.path, spec.toString(), cover))
             if (r != 0) {
                 Log.w(TAG, "join $id: kept plain, the writer answered $r")
                 to.delete()
                 return false
             }
             FileOutputStream(to, true).use { it.fd.sync() }
-            Log.i(TAG, "join $id: tags ${spec.length()}, subtitles ${subtitles.length()}, cover ${cover.isNotEmpty()}")
+            // The tracks written, out of those sent: a file that can't take a new mdat, or cues all past the video's end,
+            // gets fewer (the files are still written next to the video).
+            Log.i(TAG, "join $id: tags ${spec.length()}, subtitles $tracks of ${subtitles.length()}, cover ${cover.isNotEmpty()}")
             return true
         } catch (t: Throwable) {
             // An engine without the writer (an old build), a file it can't read, a full disk: the plain join stays.
@@ -168,6 +184,26 @@ object VideoEmbed {
             to.delete()
             return false
         }
+    }
+
+    /**
+     * [nativeMp4Embed][NativeCore.nativeMp4Embed]'s answer split in two: the result in its low byte (0 done) and, when
+     * done, how many subtitle tracks it wrote, from the bits above.
+     */
+    internal fun embedAnswer(r: Int): Pair<Int, Int> = (r and 0xFF) to (r ushr 8)
+
+    /**
+     * Waits up to [waitMs] for [latch], checking [stillWanted] every quarter second. True when the latch opened, false
+     * when the time ran out or [stillWanted] turned false first.
+     */
+    internal fun awaitWhile(latch: CountDownLatch, waitMs: Long, stillWanted: () -> Boolean): Boolean {
+        val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs)
+        while (stillWanted()) {
+            val left = until - System.nanoTime()
+            if (left <= 0) break
+            if (latch.await(minOf(left, TimeUnit.MILLISECONDS.toNanos(250)), TimeUnit.NANOSECONDS)) return true
+        }
+        return latch.count == 0L
     }
 
     /**
@@ -188,7 +224,7 @@ object VideoEmbed {
             original -> "$shown (original)"
             else -> shown
         }
-        return (iso3.takeIf { it.length == 3 } ?: "und") to name
+        return (iso3.takeIf { it.length == 3 } ?: "und") to takeCodePoints(name, MAX_NAME)
     }
 
     /** The download was removed: what was kept for it goes. */
@@ -196,14 +232,20 @@ object VideoEmbed {
         if (id.matches(SAFE_ID)) dir(c, id).deleteRecursively()
     }
 
-    /** Called on every poll: drops the folders of finished downloads, and of downloads gone from the list a while. */
-    fun sweep(c: Context, downloads: List<Map<String, Any?>>) = sweepIn(root(c), downloads, System.currentTimeMillis())
+    /**
+     * Called on every poll: drops the folders of finished downloads, and of downloads gone from the list a while.
+     * [restoring] (the engine still restoring its downloads) skips it: the list isn't whole yet.
+     */
+    fun sweep(c: Context, downloads: List<Map<String, Any?>>, restoring: Boolean) =
+        sweepIn(root(c), downloads, System.currentTimeMillis(), restoring)
 
     /**
      * [sweep] over the staging folder [root] at time [now]: a finished download's folder goes, a listed download that
      * isn't finished keeps its folder (it is joined later), and an unlisted one goes once it is [SWEEP_AFTER_MS] old.
+     * Nothing goes while [restoring].
      */
-    internal fun sweepIn(root: File, downloads: List<Map<String, Any?>>, now: Long) {
+    internal fun sweepIn(root: File, downloads: List<Map<String, Any?>>, now: Long, restoring: Boolean = false) {
+        if (restoring) return
         val ids = root.list() ?: return
         if (ids.isEmpty()) return
         val byId = HashMap<String, Map<String, Any?>>()
