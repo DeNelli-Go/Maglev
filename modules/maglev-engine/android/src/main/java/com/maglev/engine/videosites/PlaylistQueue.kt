@@ -1323,8 +1323,9 @@ internal object BatchRules {
     fun failureCode(code: String?): String = code ?: VideoSites.FAILED
 
     /**
-     * The code a link's check failed with, kept apart from a video read's codes so the list can say what went wrong ("Can't
-     * reach this site", "This page doesn't exist") instead of "Couldn't read this video". A 404 or 410 becomes `HTTP_404`.
+     * The code a file or link entry failed with when its probe (`runFile`) fails, so the list can say what went wrong
+     * ("Can't reach this site", "This page doesn't exist"). A 404 or 410 becomes `HTTP_404`. Only that path uses it: a
+     * failed video read keeps `failureCode`.
      */
     fun probeFailureCode(code: String?, httpStatus: Int?): String =
         if (code == "HTTP_STATUS" && (httpStatus == 404 || httpStatus == 410)) "HTTP_404" else failureCode(code)

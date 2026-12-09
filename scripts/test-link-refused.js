@@ -89,6 +89,15 @@ async function main() {
   check('streams: 401 Auth, 403 Refused', /Status\(401, _\) => ProbeFail::Auth\(401\)/.test(sr) && /Status\(403, _\) => ProbeFail::Refused\(403\)/.test(sr));
   check('Rust tests exist', /mod link_refused_tests/.test(drv) && /a_403_is_a_refused_link_unless_the_link_carried_a_login/.test(drv));
 
+  // The Link row and Copy show a scrubbed page address: no user name, password or secret-looking query value.
+  const shown = copy.shownLink({ urlDisplay: 'https://cdn.test/s.m3u8', pageUrl: 'https://me:pw@www.youtube.com/watch?v=abc&token=zzz', fromRead: true });
+  check('shownLink drops userinfo and secret query keys', shown === 'https://www.youtube.com/watch?v=abc', shown);
+  check('sourceHost of the shown link is the bare host', copy.sourceHost(shown) === 'www.youtube.com');
+  // A probe failure with a 404 or 410 answer becomes HTTP_404, and only the runFile probe path uses it.
+  const pq = read(KT + 'videosites/PlaylistQueue.kt');
+  check('probeFailureCode maps 404 and 410 to HTTP_404', /code == "HTTP_STATUS" && \(httpStatus == 404 \|\| httpStatus == 410\)\) "HTTP_404"/.test(pq));
+  check('probeFailureCode is used by the probe path only', (pq.match(/probeFailureCode\(code,/g) || []).length === 1);
+
   if (failed) {
     console.error(`\n${failed} check(s) failed`);
     process.exit(1);

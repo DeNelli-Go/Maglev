@@ -10,6 +10,7 @@ import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reas
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
 import { isVideoSiteUrl } from './videoSites.ts';
+import { scrubUrl } from './backup/format.ts';
 import { audioCopy, existingFile, sortByTypeCopy } from '../constants/copy.ts';
 import { debridRowCopy } from './debridCopy.ts';
 import type { DebridService } from 'maglev-engine';
@@ -639,7 +640,7 @@ export function linkProblem(d: DownloadSnapshot): { title: string; body: string 
  */
 export function shownLink(d: Pick<DownloadSnapshot, 'urlDisplay' | 'pageUrl' | 'fromRead'>): string {
   const page = d.pageUrl?.trim();
-  if (page && /^https?:\/\//i.test(page) && (d.fromRead || isVideoSiteUrl(page))) return page;
+  if (page && /^https?:\/\//i.test(page) && (d.fromRead || isVideoSiteUrl(page))) return scrubUrl(page);
   return d.urlDisplay;
 }
 
