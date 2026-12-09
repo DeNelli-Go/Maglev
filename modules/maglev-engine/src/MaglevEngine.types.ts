@@ -312,6 +312,8 @@ export type EngineErrorCode =
   | 'SITE_NO_FORMAT'
   /** The read failed while the yt-dlp that came with the app still runs: Update now. */
   | 'VIDEO_SITES_OUTDATED'
+  /** A YouTube read failed because the JavaScript engine the app ships doesn't run on this phone. */
+  | 'SITE_JS_ENGINE_FAILED'
   /** Video-site reads (1.3). Messages and actions: `utils/videoSites.ts` (`VIDEO_SITE_MESSAGES`, `videoSiteErrorAction`). */
   | 'SITE_STREAM_ONLY'
   | 'SITE_PROTECTED'
