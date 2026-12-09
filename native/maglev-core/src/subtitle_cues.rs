@@ -14,6 +14,12 @@ pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_CUES: usize = 200_000;
 /// A cue's text is cut to this many bytes at a character boundary; a tx3g sample holds at most 65535.
 const MAX_CUE_TEXT: usize = 4096;
+/// A track gets at most this many samples. The input caps (file size, cue count) don't bound the samples: a crafted
+/// file of short overlapping cues makes one sample per millisecond, each with different text.
+pub const MAX_SAMPLES: usize = 20_000;
+/// At most this many cues share the screen; past it the one that started first gives way to the newest. Real
+/// subtitles have two or three at once; this keeps each sample's work small however the cues overlap.
+const MAX_ACTIVE: usize = 64;
 
 /// One cue: shown from `start_ms` until `end_ms`, its lines joined with `\n`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,14 +118,8 @@ fn clean(raw: &str) -> String {
     let mut plain = String::with_capacity(raw.len());
     let mut i = 0;
     while let Some(c) = raw[i..].chars().next() {
-        let close = match c {
-            '<' => Some('>'),
-            '{' if raw[i + 1..].starts_with('\\') => Some('}'),
-            _ => None,
-        };
-        // A tag runs to its closing mark; an opening mark with none after it is kept as text.
-        if let Some(end) = close.and_then(|m| raw[i..].find(m)) {
-            i += end + 1;
+        if let Some(n) = tag_len(&raw[i..]) {
+            i += n;
             continue;
         }
         plain.push(c);
@@ -128,6 +128,25 @@ fn clean(raw: &str) -> String {
     let decoded = decode_refs(&plain);
     let lines: Vec<&str> = decoded.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     cut(lines.join("\n"), MAX_CUE_TEXT)
+}
+
+/// The byte length of the tag `rest` starts with, or None when it starts with text. `<` opens a tag only when a letter,
+/// a digit (WebVTT's `<00:00:01.000>`), `/` or `!` follows it, and `{\\` opens an SRT override; either is a tag only
+/// when its closing mark comes before the next opening mark or line end. So "I <3 you" and "a < b and b > c" stay text.
+fn tag_len(rest: &str) -> Option<usize> {
+    let (open, close) = if let Some(after) = rest.strip_prefix('<') {
+        let next = after.chars().next()?;
+        if !(next == '/' || next == '!' || next.is_ascii_alphanumeric()) {
+            return None;
+        }
+        ('<', '>')
+    } else if rest.starts_with("{\\") {
+        ('{', '}')
+    } else {
+        return None;
+    };
+    let end = rest[1..].find([close, open, '\n'])? + 1;
+    rest[end..].starts_with(close).then_some(end + 1)
 }
 
 /// Decodes `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&nbsp;`, the direction marks and numeric references.
@@ -191,7 +210,11 @@ fn cut(mut s: String, max: usize) -> String {
 /// The samples of a text track for `cues`, end to end from time zero. Cues overlapping in time share one sample, each
 /// line once, in the order the cues start; a gap is an empty sample. With `limit_ms` (the video's length) nothing
 /// runs past it. Empty when no cue is left.
-pub fn layout(cues: &[Cue], limit_ms: Option<u64>) -> Vec<Sample> {
+///
+/// The track stops early, keeping what came before, once its samples would take more than `budget` bytes as tx3g
+/// samples (two length bytes and the text each) or number more than [`MAX_SAMPLES`]. The budget is checked while
+/// laying out, before any sample data is made, so a hostile file never allocates past it.
+pub fn layout(cues: &[Cue], limit_ms: Option<u64>, budget: usize) -> Vec<Sample> {
     let limit = limit_ms.unwrap_or(u64::MAX);
     let mut list: Vec<(usize, &Cue, u64)> = cues
         .iter()
@@ -211,30 +234,54 @@ pub fn layout(cues: &[Cue], limit_ms: Option<u64>) -> Vec<Sample> {
     let mut out: Vec<Sample> = Vec::new();
     let mut active: Vec<(usize, &Cue, u64)> = Vec::new();
     let mut next = 0;
+    let mut used = 0usize;
     for w in cuts.windows(2) {
         let (from, to) = (w[0], w[1]);
         active.retain(|(_, _, end)| *end > from);
         while next < list.len() && list[next].1.start_ms <= from {
             if list[next].2 > from {
+                if active.len() == MAX_ACTIVE {
+                    active.remove(0);
+                }
                 active.push(list[next]);
             }
             next += 1;
         }
-        let mut lines: Vec<&str> = Vec::new();
-        for (_, c, _) in &active {
-            for l in c.text.lines() {
-                if !lines.contains(&l) {
-                    lines.push(l);
-                }
-            }
-        }
-        let text = cut(lines.join("\n"), MAX_CUE_TEXT);
+        let text = window_text(&active);
         match out.last_mut() {
             Some(last) if last.text == text => last.dur_ms += to - from,
-            _ => out.push(Sample { dur_ms: to - from, text }),
+            _ => {
+                let size = 2 + text.len();
+                if out.len() == MAX_SAMPLES || used + size > budget {
+                    break;
+                }
+                used += size;
+                out.push(Sample { dur_ms: to - from, text });
+            }
         }
     }
     out
+}
+
+/// The text on screen while `active` show: each line once, in the order the cues started, cut to [`MAX_CUE_TEXT`].
+/// It stops reading once the cut is reached, so a window costs at most about that many bytes of work.
+fn window_text(active: &[(usize, &Cue, u64)]) -> String {
+    let mut seen = std::collections::HashSet::new();
+    let mut text = String::new();
+    'cues: for (_, c, _) in active {
+        for l in c.text.lines() {
+            if seen.insert(l) {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(l);
+                if text.len() >= MAX_CUE_TEXT {
+                    break 'cues;
+                }
+            }
+        }
+    }
+    cut(text, MAX_CUE_TEXT)
 }
 
 #[cfg(test)]
@@ -295,7 +342,7 @@ mod tests {
 
     #[test]
     fn layout_fills_gaps_and_starts_at_zero() {
-        let out = layout(&[cue(1000, 2000, "a"), cue(3000, 4000, "b")], None);
+        let out = layout(&[cue(1000, 2000, "a"), cue(3000, 4000, "b")], None, usize::MAX);
         assert_eq!(out, vec![s(1000, ""), s(1000, "a"), s(1000, ""), s(1000, "b")]);
     }
 
@@ -303,7 +350,7 @@ mod tests {
     fn layout_merges_overlaps_each_line_once() {
         // YouTube's rolling captions: the next cue repeats the line before it.
         let cues = [cue(0, 2000, "hello world"), cue(1000, 3000, "hello world\nthis is"), cue(2500, 3500, "more")];
-        let out = layout(&cues, None);
+        let out = layout(&cues, None, usize::MAX);
         assert_eq!(
             out,
             vec![s(1000, "hello world"), s(1500, "hello world\nthis is"), s(500, "hello world\nthis is\nmore"), s(500, "more")]
@@ -314,15 +361,15 @@ mod tests {
 
     #[test]
     fn layout_joins_back_to_back_samples_with_the_same_text() {
-        assert_eq!(layout(&[cue(0, 1000, "x"), cue(1000, 2000, "x")], None), vec![s(2000, "x")]);
+        assert_eq!(layout(&[cue(0, 1000, "x"), cue(1000, 2000, "x")], None, usize::MAX), vec![s(2000, "x")]);
     }
 
     #[test]
     fn layout_stops_at_the_video_end() {
-        let out = layout(&[cue(500, 5000, "long"), cue(6000, 7000, "after")], Some(3000));
+        let out = layout(&[cue(500, 5000, "long"), cue(6000, 7000, "after")], Some(3000), usize::MAX);
         assert_eq!(out, vec![s(500, ""), s(2500, "long")]);
-        assert!(layout(&[cue(4000, 5000, "late")], Some(3000)).is_empty());
-        assert!(layout(&[], None).is_empty());
+        assert!(layout(&[cue(4000, 5000, "late")], Some(3000), usize::MAX).is_empty());
+        assert!(layout(&[], None, usize::MAX).is_empty());
     }
 
     #[test]
@@ -331,6 +378,66 @@ mod tests {
         let c = clean(&long);
         assert!(c.len() <= MAX_CUE_TEXT);
         assert!(c.chars().all(|ch| ch == 'é'));
+    }
+
+    #[test]
+    fn a_lone_angle_or_brace_is_text_not_a_tag() {
+        assert_eq!(clean("I <3 you"), "I <3 you");
+        assert_eq!(clean("I <3 you\nit's > fine"), "I <3 you\nit's > fine");
+        assert_eq!(clean("a < b and b > c"), "a < b and b > c");
+        assert_eq!(clean("<b>bold</b> and 1 < 2"), "bold and 1 < 2");
+        assert_eq!(clean("x <y < z> w"), "x <y < z> w");
+        assert_eq!(clean("{\\an8}Top {not a tag}"), "Top {not a tag}");
+        assert_eq!(clean("a {\\b1 b\nc} d"), "a {\\b1 b\nc} d");
+    }
+
+    /// An SRT time for `ms`.
+    fn srt_time(ms: u64) -> String {
+        format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+    }
+
+    fn bytes_of(samples: &[Sample]) -> usize {
+        samples.iter().map(|s| 2 + s.text.len()).sum()
+    }
+
+    #[test]
+    fn a_hostile_file_stays_under_the_budget_and_finishes_fast() {
+        // 186,000 cues a millisecond apart, each half a second long with its own line: about 500 on screen at once, so
+        // every millisecond would be a new sample of 4 KB (about 760 MB) without the caps. It fits the 8 MiB file cap.
+        let mut srt = String::new();
+        for i in 0..186_000u64 {
+            srt.push_str(&format!("{} --> {}\n{i:x}\n\n", srt_time(i + 1), srt_time(i + 501)));
+        }
+        assert!(srt.len() as u64 <= MAX_FILE_BYTES, "{} bytes", srt.len());
+        let cues = parse(srt.as_bytes());
+        assert_eq!(cues.len(), 186_000);
+        let budget = 64 * 1024 * 1024;
+        let started = std::time::Instant::now();
+        let out = layout(&cues, None, budget);
+        assert!(started.elapsed().as_secs() < 10, "took {:?}", started.elapsed());
+        assert!(!out.is_empty() && out.len() <= MAX_SAMPLES);
+        assert!(bytes_of(&out) <= budget);
+        assert!(out.iter().all(|s| s.text.len() <= MAX_CUE_TEXT && s.text.lines().count() <= MAX_ACTIVE));
+        // A small budget stops the track early and keeps what fits.
+        let small = layout(&cues, None, 10_000);
+        assert!(!small.is_empty() && bytes_of(&small) <= 10_000);
+        // The same samples as the full track up to the stop (the last may be shorter: it would have grown after it).
+        assert_eq!(small[..small.len() - 1], out[..small.len() - 1]);
+        assert!(layout(&cues, None, 0).is_empty());
+    }
+
+    #[test]
+    fn cues_that_never_end_stay_quick() {
+        // Every cue runs to hour 999 and they start a millisecond apart: each window adds one to the screen.
+        let cues: Vec<Cue> = (0..200_000u64).map(|i| cue(i, 999 * 3_600_000, &format!("line {i}"))).collect();
+        let started = std::time::Instant::now();
+        let out = layout(&cues, None, usize::MAX);
+        assert!(started.elapsed().as_secs() < 10, "took {:?}", started.elapsed());
+        assert_eq!(out.len(), MAX_SAMPLES);
+        // The newest cues stay on screen, the oldest give way.
+        let last = &out[out.len() - 1];
+        assert_eq!(last.text.lines().count(), MAX_ACTIVE);
+        assert!(!last.text.lines().any(|l| l == "line 0"));
     }
 
     #[test]

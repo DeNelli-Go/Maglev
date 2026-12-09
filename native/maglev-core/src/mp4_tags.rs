@@ -34,7 +34,7 @@ const MAX_CHAPTER_TITLE: usize = 255;
 /// More subtitle tracks than this are left out.
 const MAX_TEXT_TRACKS: usize = 16;
 /// All subtitle samples together stay under this, so the new `mdat` keeps a 32-bit size.
-const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_TEXT_BYTES: usize = 64 * 1024 * 1024;
 
 /// The tags to write. An empty text, a track number of 0, an empty cover or an empty list is left out.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -51,7 +51,8 @@ pub struct Mp4Tags {
     pub description: String,
     /// Chapters, in any order; written sorted by start, at most 255.
     pub chapters: Vec<Chapter>,
-    /// Soft subtitle tracks, in the order given. A track with no cue inside the video is left out.
+    /// Soft subtitle tracks, in the order given. A track with no cue inside the video is left out; past
+    /// [`MAX_TEXT_BYTES`] of samples in all, a track ends early and the ones after it are left out.
     pub subtitles: Vec<Subtitle>,
 }
 
@@ -225,7 +226,7 @@ fn clip(s: &str) -> &str {
 }
 
 /// `s` trimmed and cut to at most `max` bytes at a character boundary.
-fn clip_to(s: &str, max: usize) -> &str {
+pub(crate) fn clip_to(s: &str, max: usize) -> &str {
     let s = s.trim();
     if s.len() <= max {
         return s;
@@ -407,6 +408,8 @@ struct Plan {
     moov: Vec<u8>,
     /// Written after the last byte of the old file: the subtitle tracks' `mdat`, empty without them.
     tail: Vec<u8>,
+    /// How many subtitle tracks `moov` gained.
+    texts: usize,
 }
 
 /// Reads up to `buf.len()` bytes; fewer only at the end of the input.
@@ -423,9 +426,13 @@ fn read_up_to<R: Read>(r: &mut R, buf: &mut [u8]) -> io::Result<usize> {
     Ok(n)
 }
 
+/// Where the new subtitle tracks switch to 64-bit chunk offsets: when their samples would end past this byte.
+const WIDE_AT: u64 = u32::MAX as u64;
+
 /// Rebuilds `moov` of the `len`-byte MP4 in `r` with the tags. `audio_only` refuses a file without a sound track or
-/// with a picture track (an M4A must be sound only).
-fn plan<R: Read + Seek>(r: &mut R, len: u64, tags: &Mp4Tags, audio_only: bool) -> Result<Plan, Mp4TagError> {
+/// with a picture track (an M4A must be sound only). `wide_at` is [`WIDE_AT`] except in tests, which lower it to reach
+/// the 64-bit offsets without a 4 GB file.
+fn plan<R: Read + Seek>(r: &mut R, len: u64, tags: &Mp4Tags, audio_only: bool, wide_at: u64) -> Result<Plan, Mp4TagError> {
     let mut top = Vec::new();
     let mut pos = 0u64;
     // Fewer than 8 bytes at the very end can't be a box; they are copied along as they are.
@@ -526,7 +533,7 @@ fn plan<R: Read + Seek>(r: &mut R, len: u64, tags: &Mp4Tags, audio_only: bool) -
     let data_at = |moov_len: u64| moov_at.start + moov_len + (len - moov_at.end) + 8;
     let mut wide = false;
     let mut new_len = size_with(false);
-    if !texts.is_empty() && data_at(new_len) + text_bytes > u64::from(u32::MAX) {
+    if !texts.is_empty() && data_at(new_len) + text_bytes > wide_at {
         wide = true;
         new_len = size_with(true);
     }
@@ -557,7 +564,7 @@ fn plan<R: Read + Seek>(r: &mut R, len: u64, tags: &Mp4Tags, audio_only: bool) -
         }
         tail = make_box(b"mdat", &data);
     }
-    Ok(Plan { moov_start: moov_at.start, moov_end: moov_at.end, moov: out, tail })
+    Ok(Plan { moov_start: moov_at.start, moov_end: moov_at.end, moov: out, tail, texts: texts.len() })
 }
 
 /// The Nero chapter list (`chpl`, version 1, as ffmpeg writes it): a reserved word, the count, then each chapter's start
@@ -654,19 +661,28 @@ fn text_tracks(moov: &[u8], kids: &[BoxAt], traks: &[BoxAt], len: u64, boxes_end
     let mut out = Vec::new();
     let mut total = 0usize;
     for s in tags.subtitles.iter().take(MAX_TEXT_TRACKS) {
-        let samples = crate::subtitle_cues::layout(&s.cues, limit_ms);
+        if next == u32::MAX {
+            break;
+        }
+        // The room left is given to the layout, which stops there: a track that would pass it ends early with what
+        // fits, and no sample data past it is ever made.
+        let samples = crate::subtitle_cues::layout(&s.cues, limit_ms, MAX_TEXT_BYTES - total);
         if samples.is_empty() {
             continue;
         }
         let data = crate::mp4_text::sample_data(&samples);
-        if total + data.len() > MAX_TEXT_BYTES || next == u32::MAX {
-            break;
-        }
+        debug_assert!(total + data.len() <= MAX_TEXT_BYTES);
         total += data.len();
         out.push(NewText { id: next, language: s.language.clone(), name: s.name.clone(), width, height, samples, data });
         next += 1;
     }
     out
+}
+
+/// The answer `nativeMp4Embed` gives for a copy written with `tracks` subtitle tracks: 0 (done) in the low byte and
+/// the count above it, so an older caller reading only "0 is done" still sees a plain 0 when no track was written.
+pub fn embed_answer(tracks: usize) -> i32 {
+    (tracks.min(MAX_TEXT_TRACKS) as i32) << 8
 }
 
 /// Copies `n` bytes from `from` in `r` to `w`.
@@ -682,10 +698,16 @@ fn copy_range<R: Read + Seek, W: Write>(r: &mut R, w: &mut W, from: u64, n: u64)
     Ok(())
 }
 
-/// Writes the tagged copy of the `len`-byte MP4 in `r` to `w`.
-pub fn tag_stream<R: Read + Seek, W: Write>(r: &mut R, len: u64, w: &mut W, tags: &Mp4Tags, audio_only: bool) -> Result<(), Mp4TagError> {
-    let p = plan(r, len, tags, audio_only)?;
-    write_plan(r, w, &p, len).map_err(|e| io_error(&e))
+/// Writes the tagged copy of the `len`-byte MP4 in `r` to `w`. Returns how many subtitle tracks it holds now, which
+/// can be fewer than asked for (see [`Mp4Tags::subtitles`]).
+pub fn tag_stream<R: Read + Seek, W: Write>(r: &mut R, len: u64, w: &mut W, tags: &Mp4Tags, audio_only: bool) -> Result<usize, Mp4TagError> {
+    tag_stream_at(r, len, w, tags, audio_only, WIDE_AT)
+}
+
+fn tag_stream_at<R: Read + Seek, W: Write>(r: &mut R, len: u64, w: &mut W, tags: &Mp4Tags, audio_only: bool, wide_at: u64) -> Result<usize, Mp4TagError> {
+    let p = plan(r, len, tags, audio_only, wide_at)?;
+    write_plan(r, w, &p, len).map_err(|e| io_error(&e))?;
+    Ok(p.texts)
 }
 
 fn write_plan<R: Read + Seek, W: Write>(r: &mut R, w: &mut W, p: &Plan, len: u64) -> io::Result<()> {
@@ -697,8 +719,8 @@ fn write_plan<R: Read + Seek, W: Write>(r: &mut R, w: &mut W, p: &Plan, len: u64
 }
 
 /// Writes a tagged copy of the MP4 at `src` to `dst`, which must not exist. A failed write deletes `dst`. Not synced:
-/// the caller syncs or copies it before the rename that puts it in place.
-pub fn tag_file(src: &Path, dst: &Path, tags: &Mp4Tags, audio_only: bool) -> Result<(), Mp4TagError> {
+/// the caller syncs or copies it before the rename that puts it in place. Returns how many subtitle tracks were written.
+pub fn tag_file(src: &Path, dst: &Path, tags: &Mp4Tags, audio_only: bool) -> Result<usize, Mp4TagError> {
     let mut input = File::open(src).map_err(|_| Mp4TagError::Io)?;
     let len = input.metadata().map_err(|_| Mp4TagError::Io)?.len();
     let out = OpenOptions::new().write(true).create_new(true).open(dst).map_err(|e| io_error(&e))?;
@@ -1048,17 +1070,34 @@ mod tests {
     }
     /// A video: mvhd (1000 a second, 10 s, next track id 3), a 640x360 picture track (id 1) and a sound track (id 2).
     fn movie(moov_first: bool, tail: &[u8]) -> Vec<u8> {
+        movie_v(moov_first, tail, false)
+    }
+
+    /// [`movie`], with version 1 `mvhd` and `tkhd` (64-bit times) when `v1`.
+    fn movie_v(moov_first: bool, tail: &[u8], v1: bool) -> Vec<u8> {
         let ftyp = bx(b"ftyp", b"isom\0\0\x02\0isomiso2mp41");
         let mdat = bx(b"mdat", MEDIA);
-        let mut mvhd = vec![0u8; 100];
-        mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
-        mvhd[16..20].copy_from_slice(&10_000u32.to_be_bytes());
-        mvhd[96..100].copy_from_slice(&3u32.to_be_bytes());
+        let mvhd = if v1 {
+            let mut m = vec![0u8; 112];
+            m[0] = 1;
+            m[20..24].copy_from_slice(&1000u32.to_be_bytes());
+            m[24..32].copy_from_slice(&10_000u64.to_be_bytes());
+            m[108..112].copy_from_slice(&3u32.to_be_bytes());
+            m
+        } else {
+            let mut m = vec![0u8; 100];
+            m[12..16].copy_from_slice(&1000u32.to_be_bytes());
+            m[16..20].copy_from_slice(&10_000u32.to_be_bytes());
+            m[96..100].copy_from_slice(&3u32.to_be_bytes());
+            m
+        };
         let tkhd = |id: u32, w: u32, h: u32| {
-            let mut b = vec![0u8; 84];
-            b[12..16].copy_from_slice(&id.to_be_bytes());
-            b[76..80].copy_from_slice(&(w << 16).to_be_bytes());
-            b[80..84].copy_from_slice(&(h << 16).to_be_bytes());
+            let (len, id_at, size_at) = if v1 { (96, 20, 88) } else { (84, 12, 76) };
+            let mut b = vec![0u8; len];
+            b[0] = u8::from(v1);
+            b[id_at..id_at + 4].copy_from_slice(&id.to_be_bytes());
+            b[size_at..size_at + 4].copy_from_slice(&(w << 16).to_be_bytes());
+            b[size_at + 4..size_at + 8].copy_from_slice(&(h << 16).to_be_bytes());
             bx(b"tkhd", &b)
         };
         let track = |handler: &[u8; 4], head: Vec<u8>, offsets: &[u64]| {
@@ -1296,6 +1335,100 @@ mod tests {
         assert!(video_tags_from_json("[1]", Vec::new()).is_none());
         assert_eq!(video_tags_from_json("{}", Vec::new()), Some(Mp4Tags::default()));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn tracks_of(file: &[u8]) -> Vec<BoxAt> {
+        let moov = moov_of(file);
+        children(file, moov.body, moov.end).unwrap().into_iter().filter(|k| &k.typ == b"trak").collect()
+    }
+
+    #[test]
+    fn the_count_of_subtitle_tracks_written_is_returned() {
+        let count = |src: &[u8], t: &Mp4Tags| tag_stream(&mut Cursor::new(src), src.len() as u64, &mut Vec::<u8>::new(), t, false);
+        assert_eq!(count(&movie(true, b""), &video_tags()), Ok(2));
+        // Bytes after the last box: the tags go in, the subtitles can't.
+        assert_eq!(count(&movie(true, b"xyz"), &video_tags()), Ok(0));
+        let one_late = Mp4Tags {
+            subtitles: vec![subs("eng", &[(1000, 2000, "In")]), subs("deu", &[(11_000, 12_000, "Gone")])],
+            ..Default::default()
+        };
+        assert_eq!(count(&movie(false, b""), &one_late), Ok(1));
+        // Through the JSON Kotlin sends: one readable file, one missing.
+        let dir = std::env::temp_dir().join(format!("maglev-embed-count-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let srt = dir.join("sub.en.srt");
+        std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:02,000\nHi\n").unwrap();
+        let json = serde_json::json!({
+            "title": "Trip",
+            "subtitles": [
+                {"path": srt.to_string_lossy(), "language": "eng", "name": "English"},
+                {"path": dir.join("missing.vtt").to_string_lossy(), "language": "deu", "name": "German"},
+            ],
+        });
+        let t = video_tags_from_json(&json.to_string(), Vec::new()).unwrap();
+        assert_eq!(count(&movie(true, b""), &t), Ok(1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mp4_embed_answer_keeps_done_in_the_low_byte() {
+        assert_eq!(embed_answer(0), 0);
+        assert_eq!((embed_answer(2) & 0xFF, embed_answer(2) >> 8), (0, 2));
+        assert_eq!(embed_answer(1000) >> 8, MAX_TEXT_TRACKS as i32);
+    }
+
+    #[test]
+    fn forced_64_bit_subtitle_offsets_point_at_their_samples() {
+        for moov_first in [true, false] {
+            let src = movie(moov_first, b"");
+            let mut out = Vec::new();
+            assert_eq!(tag_stream_at(&mut Cursor::new(&src), src.len() as u64, &mut out, &video_tags(), false, 0), Ok(2));
+            media_intact_video(&out);
+            let tracks = text_tracks_of(&out);
+            assert_eq!(tracks.len(), 2);
+            assert_eq!(tracks[0].2, vec!["", "Hello", "Hello\nthere", "there"]);
+            assert_eq!(tracks[1].2, vec!["Hallo".to_string()]);
+            let traks = tracks_of(&out);
+            for (i, t) in traks.iter().enumerate() {
+                let tables: Vec<[u8; 4]> = chunk_tables(&out, *t).unwrap().iter().map(|b| b.typ).collect();
+                // The old tracks keep their 32-bit table; the new ones are 64-bit.
+                assert_eq!(tables, vec![if i < 2 { *b"stco" } else { *b"co64" }], "track {i}");
+            }
+            // moov's size is what its header says, and the new mdat runs to the end.
+            let last = *top(&out).last().unwrap();
+            assert_eq!((&last.typ, last.end as usize), (b"mdat", out.len()));
+        }
+    }
+
+    #[test]
+    fn version_1_headers_are_read() {
+        for moov_first in [true, false] {
+            let t = Mp4Tags {
+                subtitles: vec![subs("eng", &[(1000, 2000, "Hi")]), subs("deu", &[(11_000, 12_000, "Gone")])],
+                ..video_tags()
+            };
+            let out = tag(&movie_v(moov_first, b"", true), &t, false).unwrap();
+            media_intact_video(&out);
+            // The 10 s length came from the 64-bit field: the cue at 11 s is past it.
+            let tracks = text_tracks_of(&out);
+            assert_eq!(tracks.len(), 1);
+            assert_eq!((tracks[0].0, tracks[0].2.clone()), (3, vec!["".to_string(), "Hi".to_string()]));
+            assert_eq!(next_track_id(&out), 4);
+            // The picture's size came from the version 1 tkhd.
+            let traks = tracks_of(&out);
+            let (_, w, h) = track_header(&out, traks[2]).unwrap();
+            assert_eq!((w, h), (640 << 16, 360 << 16));
+        }
+    }
+
+    #[test]
+    fn a_chunk_offset_pushed_past_32_bits_is_refused() {
+        // moov first, so growing it moves the media; an offset near the 32-bit limit can't move.
+        let mut src = movie(true, b"");
+        let table = chunk_tables(&src, tracks_of(&src)[0]).unwrap()[0];
+        let at = (table.body + 8) as usize;
+        src[at..at + 4].copy_from_slice(&(u32::MAX - 4).to_be_bytes());
+        assert_eq!(tag(&src, &video_tags(), false), Err(Mp4TagError::NotPlain));
     }
 
     fn media_intact_video(file: &[u8]) {

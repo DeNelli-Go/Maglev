@@ -123,12 +123,14 @@ pub fn trak(t: &TextTrack, samples: &[Sample], offset: u64, wide: bool) -> Vec<u
     md.extend_from_slice(&[0u8; 2]);
     let mdhd = full_box(b"mdhd", u8::from(long_media), 0, &md);
 
-    // The handler name is a NUL-ended UTF-8 string; a NUL inside the name would end it early, so none is kept.
+    // The handler name is a NUL-ended UTF-8 string; a NUL inside the name would end it early, so none is kept. It is
+    // cut to 255 bytes at a character boundary, so the name stays valid UTF-8.
     let mut hd = Vec::new();
     hd.extend_from_slice(&[0u8; 4]);
     hd.extend_from_slice(b"sbtl");
     hd.extend_from_slice(&[0u8; 12]);
-    hd.extend(t.name.bytes().filter(|b| *b != 0).take(255));
+    let name: String = t.name.chars().filter(|c| *c != '\0').collect();
+    hd.extend_from_slice(crate::mp4_tags::clip_to(&name, 255).as_bytes());
     hd.push(0);
     let hdlr = full_box(b"hdlr", 0, 0, &hd);
 
@@ -307,6 +309,16 @@ mod tests {
         assert_eq!(packed_language("en"), 0x55C4);
         assert_eq!(packed_language("ENG"), 0x55C4);
         assert_eq!(packed_language("eng"), (5 << 10) | (14 << 5) | 7);
+    }
+
+    #[test]
+    fn a_long_name_is_cut_on_a_whole_character() {
+        let long = "é".repeat(200);
+        let t = trak(&TextTrack { name: &long, ..track() }, &samples(), 0, false);
+        let hdlr = find(&t, &[b"trak", b"mdia", b"hdlr"]);
+        let name = std::str::from_utf8(&hdlr[24..hdlr.len() - 1]).expect("valid UTF-8");
+        assert!(name.len() <= 255 && name.chars().all(|c| c == 'é'));
+        assert_eq!(name.chars().count(), 127);
     }
 
     #[test]
