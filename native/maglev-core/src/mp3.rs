@@ -77,7 +77,7 @@ pub struct Mp3Spec {
     pub kbps: u32,
     pub title: String,
     pub artist: String,
-    /// The song's words, plain or in LRC form, empty for none. Written as a `USLT` frame.
+    /// The song's words as plain text, empty for none. Written as a `USLT` frame.
     pub lyrics: String,
     /// A JPEG (or PNG) picture, empty for none.
     pub cover: Vec<u8>,
@@ -161,8 +161,8 @@ fn push_text_frame(out: &mut Vec<u8>, id: &[u8; 4], text: &str) {
 }
 
 /// The song's words as a `USLT` frame: encoding 1 (UTF-16 with a byte order mark), language `XXX` (unknown, as
-/// ID3v2.3 allows), an empty content descriptor, then the text. Players that show synced lyrics read LRC timestamps
-/// in it; the others show the lines as they are.
+/// ID3v2.3 allows), an empty content descriptor, then the text. `USLT` is unsynced, so the text is plain lines:
+/// Kotlin strips LRC timestamps before it gets here, and synced lyrics live only in the `.lrc` next to the file.
 fn push_lyrics_frame(out: &mut Vec<u8>, lyrics: &str) {
     let mut body = vec![1u8];
     body.extend_from_slice(b"XXX");
@@ -464,7 +464,7 @@ mod tests {
 
     #[test]
     fn lyrics_go_into_a_uslt_frame_before_the_cover_and_too_long_lyrics_are_left_out() {
-        let words = "[00:01.00]Ünï line one\n[00:03.50]二行目";
+        let words = "Ünï line one\n二行目";
         let tag = id3v23("T", "", words, &jpeg(10));
         let (frames, _) = read_tag(&[tag.as_slice(), &[0xFF, 0xFB]].concat());
         let ids: Vec<&str> = frames.iter().map(|f| f.0.as_str()).collect();

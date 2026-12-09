@@ -32,7 +32,7 @@ pub struct Mp4Tags {
     pub artist: String,
     pub album: String,
     pub track: u16,
-    /// The song's words, plain or in LRC form (synced players read the timestamps). Left out when longer than
+    /// The song's words as plain text (`©lyr` is unsynced; Kotlin strips LRC timestamps). Left out when longer than
     /// [`MAX_LYRICS`].
     pub lyrics: String,
     /// JPEG or PNG bytes; anything else is left out.
@@ -760,7 +760,7 @@ mod tests {
 
     #[test]
     fn lyrics_are_a_text_lyr_item_and_too_long_lyrics_are_left_out() {
-        let words = "[00:01.00]Ünï\n[00:02.00]二";
+        let words = "Ünï\n二";
         let out = tag(&song(true, false, &[]), &Mp4Tags { lyrics: words.into(), ..tags() }, true).unwrap();
         assert_eq!(item_of(&out, &LYR), Some((1, words.as_bytes().to_vec())));
         media_intact(&out);

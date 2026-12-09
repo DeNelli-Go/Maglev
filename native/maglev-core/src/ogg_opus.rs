@@ -137,7 +137,7 @@ pub fn packet_samples(packet: &[u8]) -> Result<u64, OpusError> {
 
 /// The vendor, title, artist, lyrics and cover as an OpusTags packet (RFC 7845 section 5.2). Empty fields are left out;
 /// a cover over [`MAX_COVER_BYTES`] or lyrics over [`MAX_LYRICS_BYTES`] are dropped. The lyrics go in a `LYRICS`
-/// comment, the field music players read for an Ogg file; synced lyrics keep their LRC timestamps.
+/// comment, the field music players read for an Ogg file, as plain text (Kotlin strips LRC timestamps).
 pub fn opus_tags(title: &str, artist: &str, lyrics: &str, cover: &[u8], cover_mime: &str) -> Vec<u8> {
     let mut comments: Vec<String> = Vec::new();
     if !title.is_empty() {
@@ -560,7 +560,7 @@ mod tests {
 
     #[test]
     fn lyrics_are_a_lyrics_comment_after_the_artist_and_too_long_lyrics_are_left_out() {
-        let words = "[00:01.00]One\n[00:02.00]Two";
+        let words = "One\nTwo";
         let t = opus_tags("Song", "Band", words, &[], "");
         let want = format!("LYRICS={words}");
         assert!(t.ends_with(&[&(want.len() as u32).to_le_bytes()[..], want.as_bytes()].concat()));
