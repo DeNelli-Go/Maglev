@@ -234,14 +234,16 @@ impl Downloads {
         let resolved = self.resolve_stream(id, &ctx, &url, &st.spec()).await.map_err(|e| probe_fail_of(e, &host))?;
         let base = plan::base_name(requested.as_deref(), &url);
         // An audio save is named for what it ends as: `.mp3` when converted, else `.m4a` (the sound copied out of the
-        // stream without re-encoding). Left as `.ts` it would not play as a sound file in most apps.
-        let (extract, mp3) = self.update(id, |r, _| (r.extract_audio, r.audio_convert.is_some())).unwrap_or((false, false));
+        // stream without re-encoding, with or without tags). Left as `.ts` it would not play as a sound file in most apps.
+        let (extract, convert) = self
+            .update(id, |r, _| (r.extract_audio, r.audio_convert.as_ref().and_then(|c| convert_ext(Some(c.format.as_str())))))
+            .unwrap_or((false, None));
         // A video stream of one MPEG-TS track is rewrapped into an MP4 after the download, so it is named `.mp4` from
         // the start. A `.ts` plays in few gallery and chat apps; the rewrap keeps every byte of picture and sound.
         let rewrap = !extract && resolved.remuxable_ts(st.kind);
-        let ext = match (extract, mp3) {
-            (true, true) => "mp3",
-            (true, false) => "m4a",
+        let ext = match (extract, convert) {
+            (true, Some(e)) => e,
+            (true, None) => "m4a",
             _ if rewrap => "mp4",
             _ => resolved.extension(),
         };

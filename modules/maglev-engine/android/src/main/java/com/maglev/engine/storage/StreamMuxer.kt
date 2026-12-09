@@ -52,7 +52,7 @@ object StreamMuxer {
     private const val WORK_DIR = "join"
 
     /** Room kept free on top of the joined file: the mp4 index and anything else writing at the same time. */
-    private const val SPACE_MARGIN = 32L * 1024 * 1024
+    internal const val SPACE_MARGIN = 32L * 1024 * 1024
 
     /** Media3's muxer reserves 20% more than the data written so far while it works, so the file peaks above its final size. */
     private const val MUX_SLACK_DIVISOR = 5L

@@ -114,14 +114,19 @@ impl MaglevEngine {
             }
         }
         if let Some(hh) = &h {
-            if let Some(err) = self.files_missing(&id, hh) {
+            let gone = self.missing_files_now(&id, hh);
+            if !gone.is_empty() {
                 // Needs your choice: stopped, nothing made again, until the user picks what to do.
                 self.meta.lock().update(&id, |m| {
                     m.health = Some(HEALTH_FILES_MISSING.to_string());
+                    grow_missing(m, &gone);
                     m.queued = false;
                 });
                 self.save_meta();
-                return Err(EngineError::new(err.code, err.message));
+                return Err(EngineError::new(
+                    ErrorCode::FilesMissing,
+                    "Some downloaded files are missing. Recheck to download them again.",
+                ));
             }
         }
         {
@@ -230,11 +235,13 @@ impl MaglevEngine {
         self.tick().await;
     }
 
-    pub fn recheck(&self, id: &str) -> Result<(), EngineError> {
+    /// `nativeRecheck`. `user` is true for the Recheck the user tapped, false for Kotlin's own check after it read
+    /// a folder's files into staging: only the user's answers missing files and lets a held torrent go.
+    pub fn recheck(&self, id: &str, user: bool) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         self.reject_if_moving(&id)?;
         let h = self.find(hash).ok_or_else(EngineError::not_found)?;
-        self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None))??;
+        self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None, user))??;
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
         Ok(())
     }
@@ -242,13 +249,16 @@ impl MaglevEngine {
     /// Forget the torrent and add it back (paused, reusing the files on disk), so librqbit checks every
     /// piece again. `folder` re-points the torrent at another output folder (the "Pick folder" fix);
     /// `None` keeps the current one. The file snapshot is dropped: a new one is taken when
-    /// the torrent finishes again.
+    /// the torrent finishes again. `asked` is true only for a Recheck the user tapped: on a torrent that
+    /// `files_missing` holds, the tag and the pause it left go as it is added back (`start_missing_recheck`), so the
+    /// missing files download as the Recheck row promises. A pause by the user stays.
     pub(super) async fn recheck_async(
         &self,
         id: &str,
         hash: Id20,
         h: &Handle20,
         folder: Option<String>,
+        asked: bool,
     ) -> Result<(), EngineError> {
         let bytes = h
             .with_metadata(|m| m.torrent_bytes.clone())
@@ -292,13 +302,20 @@ impl MaglevEngine {
                 })?;
             let added = self.readd_at(id, bytes, only_files, folder).await;
             // added_at, paused_by, uploaded totals and seeding time are kept; only error state resets.
+            let readded = added.is_ok();
             self.meta.lock().update(id, |m| {
                 m.last_error = None;
                 m.max_progress_bytes = 0;
+                if asked && readded {
+                    start_missing_recheck(m);
+                }
                 m.queued = m.paused_by.is_none();
             });
             added
         };
+        // Saved before the wait for the check below (up to `RECHECK_SETTLE`): Android closing Maglev during it must not
+        // bring the old tag and count back on the next start.
+        self.save_meta();
         self.forget_file_snapshot(id);
         if added.is_ok() {
             self.settle_after_check(id, hash).await;
