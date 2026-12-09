@@ -1325,3 +1325,137 @@ fn a_torrent_with_every_file_removed_stays_empty_and_stopped_after_a_restart() {
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// ---- Stop when done --------------------------------------------------------------------------------------------
+
+/// The three-file torrent with every file already on disk and matching, so it is finished once checked.
+fn finished_torrent(name: &str) -> (Arc<MaglevEngine>, std::path::PathBuf, String, Handle20) {
+    let files: Vec<(&str, Vec<u8>)> = vec![
+        ("a.bin", vec![1u8; 16_384]),
+        ("b.bin", vec![2u8; 16_384]),
+        ("c.bin", vec![3u8; 16_384]),
+    ];
+    let (engine, base, id, _) = add_over_existing(name, &files);
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    let h = engine.find(hash).expect("added");
+    engine.run(Duration::from_secs(20), h.wait_until_initialized()).unwrap().unwrap();
+    // Kotlin lifts the start-up hold once its rules are known; the planner does nothing before that.
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    (engine, base, id, h)
+}
+
+fn stop_when_done_config(on: bool) -> String {
+    format!(r#"{{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false,"stop_when_done":{on}}}"#)
+}
+
+// With the switch on, a finished torrent stops as the seed-limit stop, librqbit is told to refuse upload, and Resume
+// leaves it stopped without waiving anything. The effective config reports the switch.
+#[test]
+fn stop_when_done_stops_a_finished_torrent_and_resume_keeps_it_stopped() {
+    let (engine, base, id, h) = finished_torrent("stop-when-done-resume");
+    engine.apply_config(&stop_when_done_config(true)).unwrap();
+    assert!(engine.effective_config().config.stop_when_done);
+    for _ in 0..3 {
+        let _ = engine.run(OP_TIMEOUT, engine.tick());
+    }
+    assert!(h.maglev_no_seed(), "librqbit refuses upload for it");
+    assert_eq!(engine.meta.lock().get(&id).unwrap().paused_by.as_deref(), Some(PAUSED_BY_SEED_LIMIT));
+    assert!(!is_running(rq_state(&h.stats())));
+
+    let gen_before = engine.meta.lock().get(&id).unwrap().user_gen;
+    engine.resume(&id).unwrap();
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.paused_by.as_deref(), Some(PAUSED_BY_SEED_LIMIT), "Resume keeps the finished stop");
+        assert!(!m.queued);
+        assert!(!m.limits_waived, "nothing is waived");
+        assert_ne!(m.user_gen, gen_before, "a pass planned before the tap is dropped");
+    }
+    let _ = engine.run(OP_TIMEOUT, engine.tick());
+    assert!(!is_running(rq_state(&h.stats())), "it never starts seeding");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A torrent's own choice is saved with its metadata and outlives a restart; an unknown torrent is NOT_FOUND.
+#[test]
+fn a_torrents_own_stop_when_done_is_saved_and_unknown_ids_are_not_found() {
+    let (engine, base, id, h) = finished_torrent("stop-when-done-own");
+    let gen_before = engine.meta.lock().get(&id).unwrap().user_gen;
+    engine.set_torrent_stop_when_done(&id, "true").unwrap();
+    assert_ne!(engine.meta.lock().get(&id).unwrap().user_gen, gen_before);
+    assert!(h.maglev_no_seed(), "Settings say off, the torrent's own choice wins");
+    assert_eq!(
+        engine.set_torrent_stop_when_done(&"0".repeat(40), "true").unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    assert!(engine.set_torrent_stop_when_done(&id, "maybe").is_err());
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    let _ = engine.shutdown();
+    drop(h);
+    drop(engine);
+
+    let sess = base.join("session");
+    let dl = base.join("dl");
+    let engine = MaglevEngine::new(&stop_when_done_config(false), sess.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+    let h = wait_added(&engine, hash).expect("restored after the restart");
+    assert_eq!(engine.meta.lock().get(&id).unwrap().stop_when_done, Some(true));
+    assert!(h.maglev_no_seed(), "set again when the engine starts, before any pass");
+    engine.set_torrent_stop_when_done(&id, "null").unwrap();
+    assert_eq!(engine.meta.lock().get(&id).unwrap().stop_when_done, None);
+    assert!(!h.maglev_no_seed());
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// An engine step that starts librqbit's torrent for a moment stops a seed-limit stop again.
+#[test]
+fn repause_if_held_stops_a_seed_limit_stop_again() {
+    let (engine, base, id, h) = finished_torrent("stop-when-done-repause");
+    engine.meta.lock().update(&id, |m| {
+        m.paused_by = Some(PAUSED_BY_SEED_LIMIT.to_string());
+        m.queued = false;
+    });
+    engine.run(OP_TIMEOUT, engine.ensure_paused(&h)).unwrap();
+    engine.run(OP_TIMEOUT, engine.session.unpause(&h)).unwrap().unwrap();
+    assert!(is_running(rq_state(&h.stats())));
+    engine.run(OP_TIMEOUT, engine.repause_if_held(&id, &h)).unwrap();
+    assert!(!is_running(rq_state(&h.stats())), "held torrents never stay running");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Ticking a file again after a seed-limit stop releases it into the queue: it is not done any more, so it
+// downloads (and stops again once finished). A Resume of it waives nothing.
+#[test]
+fn a_ticked_file_releases_a_seed_limit_stop() {
+    let (engine, base, id, h) = finished_torrent("stop-when-done-unskip");
+    engine.set_included_files(&id, "[0,1]").unwrap();
+    engine.apply_config(&stop_when_done_config(true)).unwrap();
+    for _ in 0..3 {
+        let _ = engine.run(OP_TIMEOUT, engine.tick());
+    }
+    assert_eq!(engine.meta.lock().get(&id).unwrap().paused_by.as_deref(), Some(PAUSED_BY_SEED_LIMIT));
+    // c.bin's data is still on disk, so take it away: the torrent then has something to download.
+    std::fs::remove_file(base.join("dl").join("Show").join("c.bin")).unwrap();
+    engine.set_included_files(&id, "[0,1,2]").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let _ = engine.run(OP_TIMEOUT, engine.tick());
+        let tag = engine.meta.lock().get(&id).and_then(|m| m.paused_by.clone());
+        if tag.as_deref() != Some(PAUSED_BY_SEED_LIMIT) || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let stats = h.stats();
+    if !real_finished(&h, &stats) {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_ne!(m.paused_by.as_deref(), Some(PAUSED_BY_SEED_LIMIT), "an unfinished torrent is never the finished stop");
+        assert!(!m.limits_waived);
+    }
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
