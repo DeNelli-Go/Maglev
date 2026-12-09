@@ -825,7 +825,7 @@ export interface DownloadSnapshot {
   pausedBy: string | null;
   /** "Resume anyway" is active for this download. Absent means false. */
   allowedAnyway?: boolean;
-  /** The page a browser download was found on, or null. Without its query when that looked like a secret. */
+  /** The page a browser download was found on, or null. Saved without the query keys that look like a secret. */
   pageUrl?: string | null;
   /** The mark the batch queue saved with this download (`<batchId>:<entryId>`), or null for any other add. */
   origin?: string | null;

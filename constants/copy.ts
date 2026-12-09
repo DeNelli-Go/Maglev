@@ -2077,6 +2077,8 @@ export const RELINK = {
   heldWifi: 'Waits until Wi-Fi only allows downloads.',
   heldVpn: 'Waits until VPN only allows downloads.',
   updated: 'Link updated.',
+  /** A pasted link the site refused, after the download's own page gave a fresh one. */
+  refusedReadPage: 'That link was refused. Got a fresh link from the page instead.',
   keepOld: 'Keep the old link',
   startOver: 'Start over with this link',
   choiceBody: 'Keep the old link, or start over from 0 with this one. Starting over deletes what this download has so far.',

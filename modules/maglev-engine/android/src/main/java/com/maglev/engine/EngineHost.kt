@@ -3006,6 +3006,9 @@ object EngineHost {
             ownCover = Mp3Converter.adoptCover(c, opts["audio_cover_path"] as? String)
             if (ownCover != null) opts["audio_cover_path"] = ownCover else opts.remove("audio_cover_path")
         }
+        // A link from a video-site read (`fromRead`) gets the cookies yt-dlp's read set for it (TikTok refuses its links
+        // without them). Any other add, even of the same link, gets none.
+        com.maglev.engine.videosites.ReadCookies.addTo(opts, url)
         val res = call { NativeCore.nativeAddDownload(url, Json.toJson(opts)) }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
         pollNow()
@@ -3150,8 +3153,14 @@ object EngineHost {
         return res
     }
 
-    fun refreshDownloadUrl(id: String, url: String, options: Map<String, Any?>) =
-        call { NativeCore.nativeRefreshDownloadUrl(id, url, Json.toJson(Json.snakeify(options))) }.also { pollNow() }
+    fun refreshDownloadUrl(id: String, url: String, options: Map<String, Any?>): Map<String, Any?> {
+        @Suppress("UNCHECKED_CAST")
+        val opts = LinkedHashMap(Json.snakeify(options) as Map<String, Any?>)
+        // A fresh link from reading the page again needs that read's cookies, like the first add (`ReadCookies`). The app
+        // marks such a link `fromRead` here too; Rust ignores the mark on a new link, so it only picks the cookies.
+        com.maglev.engine.videosites.ReadCookies.addTo(opts, url)
+        return call { NativeCore.nativeRefreshDownloadUrl(id, url, Json.toJson(opts)) }.also { pollNow() }
+    }
 
     /** The user allows the typed host of a download that failed with LAN_ADDRESS. The caller retries afterwards. */
     fun allowLanHost(id: String) = call { NativeCore.nativeAllowLanHost(id) }
