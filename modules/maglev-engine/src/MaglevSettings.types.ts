@@ -156,6 +156,8 @@ export interface AppearanceSettings {
   swipeActions: boolean;
   /** Transfers screen: a file-type icon on the left of each card. UI only. On by default. */
   showFileIcons: boolean;
+  /** Short buzzes on taps, adds and finishes (constants/haptics.ts). UI only. On by default. */
+  vibration: boolean;
 }
 
 export type SubtitleHearingPref = 'both' | 'prefer' | 'avoid';
@@ -263,6 +265,7 @@ export const DEFAULT_SETTINGS: MaglevSettings = {
     showSpeedTotals: false,
     swipeActions: true,
     showFileIcons: true,
+    vibration: true,
   },
   storage: {
     storageMode: 'POSIX',

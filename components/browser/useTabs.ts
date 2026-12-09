@@ -2,13 +2,14 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { getHistoryWipeCount } from 'maglev-engine';
 import type { TabsState } from '../../utils/browser/tabs';
 import { tabStore } from '../../utils/browser/tabStore';
-import { deleteSavedTabs, flushTabs, loadTabs, scheduleSaveTabs } from '../../utils/history';
+import { deleteSavedTabs, flushTabs, loadTabs, saveTabsNow, scheduleSaveTabs } from '../../utils/history';
 import { getBrowserPrefs, subscribeBrowserPrefs } from '../../utils/prefs/browser';
 
 // Bind the one store to the history database, the prefs and the native wipe counter, once per process.
 tabStore.bind({
   load: loadTabs,
   scheduleSave: scheduleSaveTabs,
+  saveNow: (rows, activeId, groups) => void saveTabsNow(rows, activeId, groups),
   flush: flushTabs,
   deleteSaved: deleteSavedTabs,
   saveHistory: () => getBrowserPrefs().saveHistory,
@@ -83,7 +84,7 @@ function openSignIn(site: string, url: string): { id: string | null; reused: boo
     tabStore.select(existing[0]);
     return { id: existing[0], reused: true, result: 'ok' };
   }
-  const r = tabStore.open({ url });
+  const r = tabStore.open({ url, private: false });
   if (r.id) {
     signInTabs.set(r.id, { site, child: false });
     tabStore.resave();
@@ -94,8 +95,9 @@ function openSignIn(site: string, url: string): { id: string | null; reused: boo
 
 /** A window a sign-in tab opened on a tap keeps the sign-in bar; any other new tab is an ordinary one. */
 function openFromTab(opener: string, url: string): ReturnType<typeof tabStore.open> {
-  const r = tabStore.open({ url, opener });
   const site = signInForTab(opener);
+  // A sign-in child is a normal tab, like the sign-in tab that opened it.
+  const r = tabStore.open({ url, opener, ...(site ? { private: false } : {}) });
   if (r.id && site) {
     signInTabs.set(r.id, { site, child: true });
     tabStore.resave();
@@ -121,6 +123,16 @@ const actions = {
   close: tabStore.close,
   closeAll: tabStore.closeAll,
   undo: tabStore.undo,
+  createGroup: tabStore.createGroup,
+  openInGroup: tabStore.openInGroup,
+  addToGroup: tabStore.addToGroup,
+  addToNewGroup: tabStore.addToNewGroup,
+  undoMove: tabStore.undoMove,
+  removeFromGroup: tabStore.removeFromGroup,
+  ungroup: tabStore.ungroup,
+  deleteGroup: tabStore.deleteGroup,
+  updateGroup: tabStore.updateGroup,
+  moveInGroup: tabStore.moveInGroup,
 };
 
 /**

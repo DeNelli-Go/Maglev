@@ -321,7 +321,7 @@ object VideoJobs {
     private fun read(c: Context, j: JSONObject, fresh: Boolean): Boolean {
         val id = j.getString("id")
         val url = j.getString("url")
-        if (VideoHosts.isPlaylist(url)) { playlist(c, id); return false }
+        if (VideoHosts.isPlaylist(c, url)) { playlist(c, id); return false }
         val holder = holderOf(id)
         synchronized(readSlots) { readSlots.add(id) }
         // Cancel deletes the job under this lock and then kills the read by its holder. Checking the job and reserving

@@ -184,6 +184,7 @@ export function migrateSettings(raw: unknown, listenPort: number = DEFAULT_LISTE
   if (merged.appearance.showSpeedTotals !== true) merged.appearance.showSpeedTotals = false;
   if (merged.appearance.swipeActions !== false) merged.appearance.swipeActions = true;
   if (merged.appearance.showFileIcons !== false) merged.appearance.showFileIcons = true;
+  if (merged.appearance.vibration !== false) merged.appearance.vibration = true;
   if (merged.bandwidth.autoRetry !== 'off' && merged.bandwidth.autoRetry !== 'after') merged.bandwidth.autoRetry = 'after';
   if (!AUTO_RETRY_DELAYS.includes(merged.bandwidth.autoRetryDelayMin)) merged.bandwidth.autoRetryDelayMin = 5;
   if (!PEER_TIMEOUT_OPTIONS.includes(merged.bandwidth.peerTimeoutMins)) merged.bandwidth.peerTimeoutMins = DEFAULT_PEER_TIMEOUT_MINS;

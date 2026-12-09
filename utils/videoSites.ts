@@ -13,6 +13,7 @@ import { snapchatCopy } from '../constants/copy.ts';
 const RULES = [...VIDEO_HOST_RULES].sort((a, b) => b.host.length - a.host.length);
 export const VIDEO_SITE_HOSTS: readonly string[] = VIDEO_HOST_RULES.map((h) => h.host);
 const PAGE_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.map((h) => [h.host, new RegExp(h.path)]));
+const LIST_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.filter((h) => h.list).map((h) => [h.host, new RegExp(h.list as string)]));
 
 /** Most heights offered. */
 export const MAX_QUALITIES = 8;
@@ -80,6 +81,21 @@ export function isVideoLink(url: string): boolean {
   const host = videoSiteHost(url);
   if (!host) return false;
   return PAGE_PATHS[host]?.test(pathOf(url)) ?? false;
+}
+
+/** True for any link on a music site (JioSaavn, YouTube Music, SoundCloud): it opens on Audio. Mirrors `VideoHosts.isMusic`. */
+export function isMusicLink(url: string): boolean {
+  const host = videoSiteHost(url);
+  return host !== null && RULES.some((h) => h.host === host && h.music === true);
+}
+
+/**
+ * A music site's album or playlist page (a JioSaavn album, a YouTube Music album, a SoundCloud set). yt-dlp reads each
+ * as a list of songs, so it opens Choose videos instead of saving only the first song. Mirrors `VideoHosts.isSongList`.
+ */
+export function isSongListUrl(url: string): boolean {
+  const host = videoSiteHost(url);
+  return host !== null && (LIST_PATHS[host]?.test(pathOf(url)) ?? false);
 }
 
 /** True for the page of one video on a video site, so the browser can offer that page's video even when the site plays it as a stream the page scan can't see. */
@@ -231,7 +247,7 @@ export type VideoSiteErrorCode =
   | 'VIDEO_SITES_OUTDATED' | 'SITE_STREAM_ONLY' | 'SITE_PROTECTED' | 'SITE_UNAVAILABLE' | 'SITE_UPCOMING' | 'STREAM_LIVE'
   | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS' | 'SITE_SNAPCHAT_DOWN' | 'SITE_SNAPCHAT_STORY'
   | 'SITE_SIGN_IN_REFUSED' | 'SITE_BLOCKED_WITH_SIGN_IN' | 'SITE_RATE_LIMITED' | 'SIGN_IN_PRIVATE'
-  | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE';
+  | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE' | 'NETWORK';
 
 /** The codes that mean "your account": the error block, the card and the notification take their rules from this list. */
 export const SIGN_IN_ERROR_CODES: readonly VideoSiteErrorCode[] = [
@@ -287,6 +303,7 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   SIGN_IN_MISSING: 'This site only shows this video to people who are signed in.',
   SIGN_IN_FILE_UNREADABLE: "Maglev can't open the cookies file you imported any more.",
   SIGN_IN_UNAVAILABLE: "Maglev couldn't use your account just now. Try again.",
+  NETWORK: 'Connect to the internet, then try again.',
 };
 
 /** The read failed because video support still runs the copy that came with the app: offer Update now. */

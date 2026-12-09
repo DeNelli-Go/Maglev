@@ -206,6 +206,8 @@ async function main() {
   check('sheet 6B: one bar, Continue first', fpart.title === 'Part already here' && fpart.rows[0].percent === 40 && fpart.rows[0].state === 'bar' && labelsOf(fpart) === 'Continue|Start over|Not now', JSON.stringify(fpart));
   const vparts = ex.downloadSheet(dl({ kind: 'part', own: true, tracks: [{ role: 'video', done: 100, total: 100 }, { role: 'audio', done: 40, total: 100 }] }));
   check('sheet 7A: picture done, sound with a bar', vparts.rows[0].label === 'Picture' && vparts.rows[0].state === 'done' && vparts.rows[1].label === 'Sound' && vparts.rows[1].percent === 40);
+  const sparts = ex.downloadSheet(dl({ kind: 'part', own: true, tracks: [{ role: 'main', done: 212, total: 530, unit: 'parts' }] }));
+  check('a stream track counts its parts: "212 of 530 parts"', sparts.rows[0].state === 'bar' && sparts.rows[0].count === '212 of 530 parts' && fpart.rows[0].count === undefined, JSON.stringify(sparts.rows));
   const vown = ex.downloadSheet(dl({ kind: 'finished', own: true, checked: true, height: 1080, durationSecs: 596, size: 1024 }, 'v.mp4'));
   check('a checked video reads "v.mp4 · 1080p · 1.0 KB"', /^v\.mp4 · 1080p/.test(vown.line.text) && /Same length and picture size/.test(vown.details));
   check('no sheet for a download with nothing there', ex.downloadSheet({ id: 'd', name: 'a', folder: '/x' }) === null);

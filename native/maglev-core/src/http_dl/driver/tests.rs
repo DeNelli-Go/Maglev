@@ -504,12 +504,16 @@ fn a_secret_looking_page_query_is_cut_off_before_saving() {
         let p = persisted(&rec);
         let text = serde_json::to_string(&p).unwrap();
         assert_eq!(p.page_url.as_deref().map(|s| s.starts_with("https://site.test/watch")), Some(true), "{u}");
-        assert!(!text.contains("abc") && !text.contains("pw@") && !text.contains("v=42"), "{u}: {text}");
+        assert!(!text.contains("abc") && !text.contains("pw@"), "{u}: {text}");
         // The copy in memory keeps the whole page address.
         assert_eq!(rec.page_url.as_deref(), Some(u));
     }
     assert_eq!(persisted_page_url(""), None);
     assert_eq!(persisted_page_url("   "), None);
+    // Only the secret keys go: the key that names the video stays, so the saved page still tells videos apart.
+    assert_eq!(persisted_page_url("https://site.test/watch?v=42&token=abc").as_deref(), Some("https://site.test/watch?v=42"));
+    assert_eq!(persisted_page_url("https://user:pw@site.test/watch?v=42").as_deref(), Some("https://site.test/watch?v=42"));
+    assert_eq!(persisted_page_url("https://site.test/watch?session=abc#x").as_deref(), Some("https://site.test/watch"));
 }
 
 #[test]
@@ -642,28 +646,40 @@ async fn the_download_json_carries_the_page_url() {
 
 #[test]
 fn a_lost_login_asks_to_sign_in_again() {
-    let e = needs_link_info(None, true, false);
+    let e = needs_link_info(None, true, false, false);
     assert_eq!(e.code, "AUTH_REQUIRED");
     assert_eq!(e.message, "Sign in again: paste the link again.");
-    assert_eq!(needs_link_info(Some(401), false, false).code, "AUTH_REQUIRED");
-    let gone = needs_link_info(Some(410), true, false);
+    assert_eq!(needs_link_info(Some(401), false, false, false).code, "AUTH_REQUIRED");
+    let gone = needs_link_info(Some(410), true, false, false);
     assert_eq!(gone.code, "LINK_EXPIRED");
     assert_eq!(gone.http_status, Some(410));
-    assert_eq!(needs_link_info(None, false, false).code, "LINK_EXPIRED");
+    assert_eq!(needs_link_info(None, false, false, false).code, "LINK_EXPIRED");
+}
+
+#[test]
+fn a_video_site_link_lost_on_restart_has_expired_not_asked_for_a_sign_in() {
+    // Its signed query and the read's cookies were in memory only: the app reads the page again for a fresh link.
+    let e = needs_link_info(None, true, false, true);
+    assert_eq!(e.code, "LINK_EXPIRED");
+    assert_eq!(e.message, "This link expired. It needs a fresh one to continue.");
+    assert_eq!(needs_link_info(Some(410), true, false, true).message, "This link expired. It needs a fresh one to continue.");
+    // A refusal stays a refusal, and a 401 still asks for a sign in.
+    assert_eq!(needs_link_info(Some(403), true, false, true).code, "LINK_REFUSED");
+    assert_eq!(needs_link_info(Some(401), true, false, true).code, "AUTH_REQUIRED");
 }
 
 #[test]
 fn a_403_is_a_refused_link_unless_the_link_carried_a_login() {
     // No sign-in details: the site refused the link.
-    let e = needs_link_info(Some(403), false, false);
+    let e = needs_link_info(Some(403), false, false, false);
     assert_eq!(e.code, "LINK_REFUSED");
     assert_eq!(e.message, "The site refused this link. Open its page again, then retry.");
     assert_eq!(e.http_status, Some(403));
     // Browser cookies set `needs_login` but never `link_login`: still a refused link.
-    assert_eq!(needs_link_info(Some(403), true, false).code, "LINK_REFUSED");
+    assert_eq!(needs_link_info(Some(403), true, false, false).code, "LINK_REFUSED");
     // A user name and password in the link: a sign in.
-    assert_eq!(needs_link_info(Some(403), true, true).code, "AUTH_REQUIRED");
-    assert_eq!(needs_link_info(Some(401), false, false).code, "AUTH_REQUIRED");
+    assert_eq!(needs_link_info(Some(403), true, true, false).code, "AUTH_REQUIRED");
+    assert_eq!(needs_link_info(Some(401), false, false, false).code, "AUTH_REQUIRED");
 }
 
 #[test]
@@ -1068,6 +1084,41 @@ fn restore_sends_a_download_that_needs_a_login_to_needs_link() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn restore_sends_a_video_site_download_to_needs_link_as_an_expired_link() {
+    // A TikTok link: signed, and fetched with the read's cookies, which a restart loses. Also a record an older build
+    // saved as "Needs sign-in" while it waited: it loads as an expired link the app refreshes from its page.
+    let (rt, dir) = (rt(), tmp("read-login"));
+    // A joined pair (video and sound, `mux_needed`) still downloading lost the same secrets and waits the same way; one
+    // whose parts are all on disk only waits for the join, which fetches nothing.
+    let rec = |id: &str, state, mux_needed| DlRecord {
+        id: id.into(),
+        state,
+        needs_login: true,
+        from_read: true,
+        mux_needed,
+        page_url: Some("https://www.tiktok.com/@a/video/1".into()),
+        ..DlRecord::default()
+    };
+    let downloads = vec![
+        rec("dl_a", State::Downloading, false),
+        rec("dl_b", State::NeedsLink, false),
+        rec("dl_c", State::Downloading, true),
+        rec("dl_d", State::Verifying, true),
+    ];
+    std::fs::write(dir.join(STORE_FILE), serde_json::to_vec(&StoreFile { version: 1, downloads }).unwrap()).unwrap();
+    let d = manager(&rt, &dir, &[]);
+    for id in ["dl_a", "dl_b", "dl_c"] {
+        assert_eq!(d.state_of(id), Some(State::NeedsLink), "{id}");
+        let snap = d.snapshots();
+        let s = snap.iter().find(|s| s["id"] == id).unwrap();
+        assert_eq!(s["error"]["code"], "LINK_EXPIRED", "{id}");
+        assert_eq!(s["error"]["message"], "This link expired. It needs a fresh one to continue.", "{id}");
+    }
+    assert_eq!(d.state_of("dl_d"), Some(State::Verifying));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn a_late_flush_cannot_bring_back_a_removed_sidecar() {
     let dir = tmp("flush");
@@ -1179,4 +1230,71 @@ async fn allowing_a_lan_host_pins_its_addresses_and_needs_the_lan_error() {
     let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap();
     assert!(saved.contains("\"allow_lan\":true"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+
+// ---- one video, however its page is spelled --------------------------------------------------------------------
+
+fn same(a: &str, b: &str) -> bool {
+    PageKey::of(a).unwrap().same_page(&PageKey::of(b).unwrap())
+}
+
+#[test]
+fn one_page_spelled_another_way_is_the_same_page() {
+    // YouTube's short and share forms are its watch page.
+    assert!(same("https://www.youtube.com/watch?v=abc&list=x", "https://youtu.be/abc?si=share"));
+    assert!(same("https://m.youtube.com/shorts/abc", "https://www.youtube.com/watch?v=abc&feature=share&pp=1"));
+    // A share or tracking query, a host with www. or m., a trailing slash.
+    assert!(same("https://www.tiktok.com/@a/video/1", "https://tiktok.com/@a/video/1/?_r=1&is_from_webapp=1&utm_source=x"));
+    assert!(same("https://m.facebook.com/watch?v=7", "https://www.facebook.com/watch/?v=7&mibextid=z"));
+    // The saved page lost its query to the secret rule: the pasted one with its query is still that page.
+    assert!(same("https://cdn.page.test/watch", "https://cdn.page.test/watch?id=2&token=t"));
+}
+
+#[test]
+fn another_video_is_another_page() {
+    assert!(!same("https://www.youtube.com/watch?v=abc", "https://youtu.be/def"));
+    assert!(!same("https://www.tiktok.com/@a/video/1", "https://www.tiktok.com/@a/video/2"));
+    assert!(!same("https://www.facebook.com/watch?v=7", "https://www.facebook.com/watch?v=8"));
+    assert!(!same("https://page.test/video/1", "https://other.test/video/1"));
+}
+
+#[test]
+fn the_read_ids_settle_which_video_a_link_is() {
+    use crate::http_dl::existing::VideoMark;
+    let mark = |o: &str| Some(VideoMark { origin: o.into(), ..VideoMark::default() });
+    let rec = DlRecord { page_url: Some("https://www.tiktok.com/@a/video/1".into()), video: mark("TikTok:1"), ..DlRecord::default() };
+    // The TikTok app's short link names no video in its spelling; the read's id does.
+    let short = DownloadOptions { page_url: Some("https://vm.tiktok.com/ZMabc/".into()), video: mark("TikTok:1"), ..DownloadOptions::default() };
+    assert!(!another_video(&rec, &short));
+    let other = DownloadOptions { page_url: Some("https://www.tiktok.com/@a/video/1".into()), video: mark("TikTok:2"), ..DownloadOptions::default() };
+    assert!(another_video(&rec, &other));
+    // Without an id on one side the pages decide, and an unknown page is not another video.
+    let page_only = DownloadOptions { page_url: Some("https://www.tiktok.com/@a/video/2".into()), ..DownloadOptions::default() };
+    assert!(another_video(&rec, &page_only));
+    assert!(!another_video(&rec, &DownloadOptions::default()));
+    // A taken link's id becomes the download's.
+    let mut r = rec.clone();
+    take_video(&mut r, &other);
+    assert_eq!(r.video.as_ref().map(|v| v.origin.as_str()), Some("TikTok:2"));
+}
+
+#[test]
+fn a_record_with_no_id_takes_a_short_link_of_its_own_site_and_learns_the_id() {
+    use crate::http_dl::existing::VideoMark;
+    // A record from an older build names no video, and the TikTok app shares a vm. link whose path names none either.
+    let mut rec = DlRecord { page_url: Some("https://www.tiktok.com/@a/video/1".into()), ..DlRecord::default() };
+    let short = DownloadOptions {
+        page_url: Some("https://vm.tiktok.com/x".into()),
+        video: Some(VideoMark { origin: "TikTok:1".into(), ..VideoMark::default() }),
+        ..DownloadOptions::default()
+    };
+    assert!(!another_video(&rec, &short));
+    take_video(&mut rec, &short);
+    assert_eq!(rec.video.as_ref().map(|v| v.origin.as_str()), Some("TikTok:1"));
+    // Another site is still another video.
+    let elsewhere = DownloadOptions { page_url: Some("https://vimeo.com/1".into()), ..DownloadOptions::default() };
+    assert!(another_video(&DlRecord { video: None, ..rec.clone() }, &elsewhere));
+    assert_eq!(site_of("vm.tiktok.com"), "tiktok.com");
+    assert_eq!(site_of("www.bbc.co.uk"), "bbc.co.uk");
 }
