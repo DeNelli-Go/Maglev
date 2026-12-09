@@ -126,12 +126,7 @@ object QuickShareAdd {
      * True for a link on a cloud share host (Google Drive and Docs, MediaFire, OneDrive, SharePoint). The engine reads these
      * to the file behind them, so they are never sent to the read for video, whatever the server answered.
      */
-    fun isCloudShareLink(url: String): Boolean {
-        val host = Regex("^https?://(?:[^/?#@]*@)?([^/?#:]+)", RegexOption.IGNORE_CASE).find(url.trim())?.groupValues?.get(1)
-            ?.lowercase()?.removeSuffix(".")?.removePrefix("www.") ?: return false
-        return host == "drive.google.com" || host == "drive.usercontent.google.com" || host == "docs.google.com" ||
-            host == "mediafire.com" || host == "1drv.ms" || host == "onedrive.live.com" || host.endsWith(".sharepoint.com")
-    }
+    fun isCloudShareLink(url: String): Boolean = ShareHosts.isShareLink(url)
 
     /**
      * What the server says a link is, with the request Add a link makes. A file gives its name and size where the
@@ -178,11 +173,16 @@ object QuickShareAdd {
         }
     }
 
-    /** `scheme://host/path`: how the downloads list shows a link (no user, query or fragment). */
+    /**
+     * `scheme://host/path`: how the downloads list shows a link (no user, query or fragment). A share link whose file is
+     * named in its query keeps that part (`drive.google.com/uc?id=…`), as the engine's list does, so two files there are
+     * never "Already in Maglev" for each other.
+     */
     fun displayUrl(url: String): String {
         val m = Regex("^(https?)://([^\\s/?#]+)([^\\s?#]*)", RegexOption.IGNORE_CASE).find(url.trim()) ?: return ""
         val host = m.groupValues[2].substringAfterLast('@')
-        return "${m.groupValues[1].lowercase()}://$host${m.groupValues[3].ifEmpty { "/" }}"
+        val id = ShareHosts.fileIdQuery(url)?.let { "?$it" } ?: ""
+        return "${m.groupValues[1].lowercase()}://$host${m.groupValues[3].ifEmpty { "/" }}$id"
     }
 
     /** The torrent or download already in Maglev for this source, with how far it is. Null when it is new. */

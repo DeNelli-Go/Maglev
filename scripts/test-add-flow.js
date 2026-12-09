@@ -145,7 +145,12 @@ async function finder() {
 
 // Link recognised: the line under the Add a link field, from the link alone.
 async function recognised() {
-  const { recognisedLink } = await import('../utils/linkRecognised.ts');
+  const { recognisedLink, shareLinkKind, isCloudShareLink } = await import('../utils/linkRecognised.ts');
+  // The engine decides which links are share links (share_link.rs); the field's copy follows the same list it is tested on.
+  const rows = fs.readFileSync('native/maglev-core/src/http_dl/fixtures/share/recognise.txt', 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\s+/));
+  const wrong = rows.filter(([kind, u]) => (shareLinkKind(u) ?? 'none') !== kind || isCloudShareLink(u) !== (kind !== 'none'));
+  check(`recognised: share links are the engine's, row for row (${wrong.map((r) => r[1]).join(', ') || 'all match'})`, rows.length > 40 && wrong.length === 0);
+  check('recognised: share links name their site', recognisedLink('https://drive.google.com/file/d/1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb/view') === 'Google Drive file' && recognisedLink('https://www.mediafire.com/folder/abc123def4567/Fonts') === 'MediaFire folder' && recognisedLink('https://docs.google.com/spreadsheets/d/1h6wQX7ATSJDOSWFEjHPmv_nukJzZD_zZ30Jvy6XNiTE/edit') === 'Google Sheets file' && recognisedLink('https://m.mediafire.com/file/k4makp2pk726bmb/a.zip/file') === 'Link to mediafire.com');
   check('recognised: a YouTube watch link', recognisedLink('https://www.youtube.com/watch?v=abc123') === 'YouTube video');
   check('recognised: an Instagram post', recognisedLink('https://www.instagram.com/p/C1a2b3c4d5/') === 'Instagram post');
   check('recognised: a JioSaavn song', recognisedLink('https://www.jiosaavn.com/song/kesariya/ABC123') === 'JioSaavn song');
