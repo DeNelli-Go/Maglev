@@ -1012,3 +1012,24 @@ async fn a_stream_takes_its_own_page_spelled_another_way() {
     assert!(!matches!(&res, Err(e) if e.code == ErrorCode::FileChanged), "{res:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_record_with_no_id_takes_the_short_link_of_its_own_video() {
+    // An older record names no video; the TikTok app's vm. link is its own video, which the read's id says.
+    let (dir, port) = (tmp("nl-short-link"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::NeedsLink);
+    {
+        let mut inner = d.inner.lock();
+        let r = inner.records.get_mut("dl_a").unwrap();
+        r.size = None;
+        r.validator = None;
+        r.page_url = Some("https://www.tiktok.com/@a/video/1".into());
+    }
+    let opts = r#"{"page_url":"https://vm.tiktok.com/x","from_read":true,"video":{"origin":"TikTok:1"}}"#;
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/lm-other.bin"), opts).await.unwrap();
+    let r = rec(&d);
+    assert!(r.url.ends_with("/lm-other.bin"));
+    assert_eq!(r.video.as_ref().map(|v| v.origin.as_str()), Some("TikTok:1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

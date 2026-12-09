@@ -561,8 +561,9 @@ fn clean_page_url(raw: Option<&str>) -> Option<String> {
 /// Is a link from a read of another video than the one this download is? When both the download and the new link
 /// name their video (the `video` option: site and id, from the read), that settles it. Otherwise their pages are
 /// compared by `PageKey`, so the same page spelled another way (`www.` or `m.`, a trailing slash, a share or
-/// tracking query, `youtu.be`, or a secret query cut off when the record was saved) is the same video. Unknown on
-/// either side is not another video: the file checks still apply.
+/// tracking query, `youtu.be`, or a secret query cut off when the record was saved) is the same video. Two hosts of
+/// one site (TikTok's `vm.` share link against its `www.` page) can't be compared by path, so they are unknown.
+/// Unknown on either side is not another video: the file checks still apply.
 fn another_video(rec: &DlRecord, opts: &DownloadOptions) -> bool {
     let named = |v: Option<&crate::http_dl::existing::VideoMark>| v.map(|v| v.origin.trim().to_string()).filter(|o| !o.is_empty());
     if let (Some(a), Some(b)) = (named(rec.video.as_ref()), named(opts.video.as_ref())) {
@@ -570,14 +571,31 @@ fn another_video(rec: &DlRecord, opts: &DownloadOptions) -> bool {
     }
     let old = rec.page_url.as_deref().and_then(PageKey::of);
     let new = clean_page_url(opts.page_url.as_deref()).as_deref().and_then(PageKey::of);
-    matches!((old, new), (Some(a), Some(b)) if !a.same_page(&b))
+    match (old, new) {
+        (Some(a), Some(b)) if a.host != b.host && site_of(&a.host) == site_of(&b.host) => false,
+        (Some(a), Some(b)) => !a.same_page(&b),
+        _ => false,
+    }
 }
 
-/// A taken link from a read names the video the download now is, so a later link is compared with that one.
+/// The site a host belongs to: its last two labels, or three under a two-letter country code with a short second
+/// level (`bbc.co.uk`). Close enough to tell one site's share hosts from another site.
+fn site_of(host: &str) -> String {
+    let labels: Vec<&str> = host.split('.').collect();
+    let n = labels.len();
+    let take = if n >= 3 && labels[n - 1].len() == 2 && labels[n - 2].len() <= 3 { 3 } else { 2 };
+    labels[n.saturating_sub(take)..].join(".")
+}
+
+/// A taken link from a read names the video the download now is, so a later link is compared with that one. A
+/// record with no video (from an older build, or a read with no id) takes it from the link.
 fn take_video(rec: &mut DlRecord, opts: &DownloadOptions) {
-    let new = opts.video.as_ref().map(|v| v.origin.trim()).filter(|o| !o.is_empty());
-    if let (Some(v), Some(o)) = (rec.video.as_mut(), new) {
-        v.origin = o.to_string();
+    let Some(o) = opts.video.as_ref().map(|v| v.origin.trim()).filter(|o| !o.is_empty()) else {
+        return;
+    };
+    match rec.video.as_mut() {
+        Some(v) => v.origin = o.to_string(),
+        None => rec.video = Some(crate::http_dl::existing::VideoMark { origin: o.to_string(), ..Default::default() }),
     }
 }
 

@@ -1274,3 +1274,23 @@ fn the_read_ids_settle_which_video_a_link_is() {
     take_video(&mut r, &other);
     assert_eq!(r.video.as_ref().map(|v| v.origin.as_str()), Some("TikTok:2"));
 }
+
+#[test]
+fn a_record_with_no_id_takes_a_short_link_of_its_own_site_and_learns_the_id() {
+    use crate::http_dl::existing::VideoMark;
+    // A record from an older build names no video, and the TikTok app shares a vm. link whose path names none either.
+    let mut rec = DlRecord { page_url: Some("https://www.tiktok.com/@a/video/1".into()), ..DlRecord::default() };
+    let short = DownloadOptions {
+        page_url: Some("https://vm.tiktok.com/x".into()),
+        video: Some(VideoMark { origin: "TikTok:1".into(), ..VideoMark::default() }),
+        ..DownloadOptions::default()
+    };
+    assert!(!another_video(&rec, &short));
+    take_video(&mut rec, &short);
+    assert_eq!(rec.video.as_ref().map(|v| v.origin.as_str()), Some("TikTok:1"));
+    // Another site is still another video.
+    let elsewhere = DownloadOptions { page_url: Some("https://vimeo.com/1".into()), ..DownloadOptions::default() };
+    assert!(another_video(&DlRecord { video: None, ..rec.clone() }, &elsewhere));
+    assert_eq!(site_of("vm.tiktok.com"), "tiktok.com");
+    assert_eq!(site_of("www.bbc.co.uk"), "bbc.co.uk");
+}
