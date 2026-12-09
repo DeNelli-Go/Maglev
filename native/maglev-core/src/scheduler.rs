@@ -290,6 +290,13 @@ pub struct SchedulerConfig {
     pub seed_ratio_limit: f64,
     /// 0 = none.
     pub seed_time_limit_mins: u32,
+    /// "Stop when done" in Settings: a finished torrent stops instead of seeding. A torrent's own choice wins.
+    pub stop_when_done: bool,
+}
+
+/// Does "Stop when done" apply to a torrent? Its own choice when it made one, else the one in Settings.
+pub fn stops_when_done(own: Option<bool>, global: bool) -> bool {
+    own.unwrap_or(global)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -314,6 +321,8 @@ pub struct TorrentFacts {
     pub health: Option<String>,
     /// "Resume anyway": the exemptable rule tags do not pause this torrent.
     pub exempt: bool,
+    /// This torrent's own "Stop when done" choice; `None` follows Settings.
+    pub stop_when_done: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,7 +349,15 @@ impl Action {
 }
 
 fn seed_limit_hit(f: &TorrentFacts, cfg: &SchedulerConfig) -> bool {
-    if !f.finished || f.limits_waived {
+    if !f.finished {
+        return false;
+    }
+    // Checked before the waiver: resuming past a ratio or time limit lets a torrent share on, but someone who
+    // turned "Stop when done" on wants nothing uploaded once it is finished, whatever happened before.
+    if stops_when_done(f.stop_when_done, cfg.stop_when_done) {
+        return true;
+    }
+    if f.limits_waived {
         return false;
     }
     let by_ratio = cfg.seed_ratio_limit > 0.0 && f.ratio >= cfg.seed_ratio_limit;
@@ -357,6 +374,15 @@ pub fn plan(facts: &[TorrentFacts], cfg: &SchedulerConfig, blocked: &[String]) -
     // a governance reason that no longer blocks. User pauses and seed-limit pauses are never touched.
     let mut candidates: Vec<&TorrentFacts> = Vec::new();
     for f in facts.iter().filter(|f| !f.errored) {
+        // A seed-limit stop is never started again by the planner, so one that librqbit is running (an engine step
+        // restarted it and nothing stopped it after) would upload for as long as the app runs. Stop it again.
+        if f.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) && f.running {
+            actions.push(Action::Pause {
+                id: f.id.clone(),
+                reason: PAUSED_BY_SEED_LIMIT.to_string(),
+            });
+            continue;
+        }
         // Health first: a torrent with a health tag is never started, and is stopped with that tag
         // unless the user (or a seed limit) already paused it. The user's pause wins and is kept.
         if let Some(tag) = f.health.as_deref() {
@@ -470,6 +496,7 @@ mod tests {
             max_active_seeds: 1,
             seed_ratio_limit: 0.0,
             seed_time_limit_mins: 0,
+            stop_when_done: false,
         }
     }
 
@@ -487,6 +514,7 @@ mod tests {
             limits_waived: false,
             health: None,
             exempt: false,
+            stop_when_done: None,
         }
     }
 
@@ -638,6 +666,65 @@ mod tests {
         waived.ratio = 5.0;
         waived.limits_waived = true;
         assert!(plan(&[downloading, waived], &c, &[]).is_empty());
+    }
+
+    #[test]
+    fn stop_when_done_stops_a_finished_torrent_at_once() {
+        let mut c = cfg();
+        c.stop_when_done = true;
+        // No ratio or time limit, a free seed slot: without the switch it would seed.
+        let done = seed(f("a", 1));
+        let downloading = f("d", 2);
+        assert_eq!(plan(&[done, downloading], &c, &[]), vec![pause("a", "seed_limit")]);
+    }
+
+    #[test]
+    fn stop_when_done_wins_over_a_waived_limit() {
+        let mut c = cfg();
+        c.stop_when_done = true;
+        let mut a = seed(f("a", 1));
+        a.limits_waived = true;
+        assert_eq!(plan(&[a], &c, &[]), vec![pause("a", "seed_limit")]);
+    }
+
+    #[test]
+    fn a_torrents_own_choice_wins_over_settings() {
+        assert!(stops_when_done(None, true));
+        assert!(!stops_when_done(None, false));
+        assert!(stops_when_done(Some(true), false));
+        assert!(!stops_when_done(Some(false), true));
+
+        let mut c = cfg();
+        c.max_active_seeds = 0;
+        let mut own_on = seed(f("on", 1));
+        own_on.stop_when_done = Some(true);
+        let plain = seed(f("plain", 2));
+        assert_eq!(plan(&[own_on.clone(), plain.clone()], &c, &[]), vec![pause("on", "seed_limit")]);
+
+        c.stop_when_done = true;
+        let mut own_off = seed(f("off", 3));
+        own_off.stop_when_done = Some(false);
+        assert_eq!(plan(&[own_off, plain], &c, &[]), vec![pause("plain", "seed_limit")]);
+    }
+
+    #[test]
+    fn stop_when_done_leaves_unfinished_torrents_downloading() {
+        let mut c = cfg();
+        c.stop_when_done = true;
+        let mut d = f("d", 1);
+        d.ratio = 3.0;
+        assert!(plan(&[d], &c, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_seed_limit_stop_that_runs_again_is_stopped() {
+        let mut a = seed(f("a", 1));
+        a.paused_by = Some("seed_limit".into());
+        a.running = true;
+        assert_eq!(plan(&[a.clone()], &cfg(), &[]), vec![pause("a", "seed_limit")]);
+        // Stopped already: nothing to do.
+        a.running = false;
+        assert!(plan(&[a], &cfg(), &[]).is_empty());
     }
 
     #[test]

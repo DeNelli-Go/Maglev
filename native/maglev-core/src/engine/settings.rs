@@ -62,6 +62,30 @@ impl MaglevEngine {
         }
         Ok(())
     }
+
+    /// `nativeSetTorrentStopWhenDone`: `true`, `false` or `null` (follow Settings). Saved with the torrent's
+    /// metadata, so it outlives a restart. The pass that follows stops the torrent at once when it is finished and
+    /// the switch now applies; turning it off never starts a stopped torrent (Resume does).
+    pub fn set_torrent_stop_when_done(&self, id: &str, json: &str) -> Result<(), EngineError> {
+        let (id, hash) = Self::parse_id(id)?;
+        let value: Option<bool> = serde_json::from_str(json.trim())
+            .map_err(|_| EngineError::new(ErrorCode::InvalidSource, "The choice couldn't be read"))?;
+        let handle = self.find(hash);
+        {
+            let mut meta = self.meta.lock();
+            if let Some(h) = &handle {
+                if !meta.contains(&id) {
+                    meta.insert(&id, default_meta(h, now_secs()));
+                }
+            }
+            if meta.update(&id, |m| m.stop_when_done = value).is_none() {
+                return Err(EngineError::not_found());
+            }
+        }
+        self.save_meta();
+        let _ = self.run(OP_TIMEOUT, self.tick_soon());
+        Ok(())
+    }
 }
 
 impl MaglevEngine {

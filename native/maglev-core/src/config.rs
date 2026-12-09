@@ -82,6 +82,8 @@ pub struct NativeConfig {
     /// 0 = none.
     #[serde(deserialize_with = "lenient_u32")]
     pub seed_time_limit_mins: u32,
+    /// "Stop when done": a finished torrent stops instead of seeding. Off by default. Live: the next pass applies it.
+    pub stop_when_done: bool,
     /// "Stop waiting for peers after", seconds. 0 = never.
     #[serde(deserialize_with = "lenient_u32")]
     pub peer_timeout_secs: u32,
@@ -299,6 +301,7 @@ impl Default for NativeConfig {
             upload_limit_bps: 0,
             seed_ratio_limit: 0.0,
             seed_time_limit_mins: 0,
+            stop_when_done: false,
             peer_timeout_secs: DEFAULT_PEER_TIMEOUT_SECS,
             proxy_url: None,
             ip_filter_path: None,
@@ -362,6 +365,7 @@ impl NativeConfig {
             max_active_seeds: self.max_active_seeds,
             seed_ratio_limit: self.seed_ratio_limit,
             seed_time_limit_mins: self.seed_time_limit_mins,
+            stop_when_done: self.stop_when_done,
         }
     }
 
@@ -538,6 +542,15 @@ mod tests {
         assert_eq!(v["encryption"], "prefer");
         assert!(v["proxy_url"].is_string());
         assert!(NativeConfig::default().proxy_url.is_none());
+    }
+
+    #[test]
+    fn stop_when_done_is_off_by_default_and_reaches_the_planner_live() {
+        assert!(!NativeConfig::from_json("{}").unwrap().stop_when_done);
+        let cfg = NativeConfig::from_json(r#"{"stop_when_done":true}"#).unwrap();
+        assert!(cfg.stop_when_done);
+        assert!(cfg.scheduler().stop_when_done);
+        assert!(!NativeConfig::default().restart_required(&cfg));
     }
 
     #[test]

@@ -67,6 +67,10 @@ pub struct TorrentMeta {
     /// Highest verified byte count seen; used to tell "never started" from "files were deleted".
     pub max_progress_bytes: u64,
     pub limits_waived: bool,
+    /// "Stop when done" for this torrent alone: `Some(true)` stops it once finished, `Some(false)` lets it share
+    /// whatever Settings say, `None` follows Settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_when_done: Option<bool>,
     /// "Resume anyway": the exemptable rule tags do not pause this torrent.
     pub allowed_anyway: bool,
     /// The exemption was granted while the torrent was already complete (seeding), so finishing does not clear it.

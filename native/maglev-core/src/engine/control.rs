@@ -132,8 +132,19 @@ impl MaglevEngine {
                 }
             }
             let finished_now = h.as_ref().map(|hh| real_finished(hh, &hh.stats())).unwrap_or(false);
+            let stop_globally = self.config.lock().stop_when_done;
             let found = meta
                 .update(&id, |m| {
+                    m.last_error = None;
+                    m.user_gen = m.user_gen.wrapping_add(1);
+                    // "Stop when done" on a finished torrent: Resume has nothing left to download, and sharing is
+                    // what the user turned off. It stays the finished stop (COMPLETED), and nothing is waived, so
+                    // turning the switch off later still lets a Resume share.
+                    if finished_now && stops_when_done(m.stop_when_done, stop_globally) {
+                        m.paused_by = Some(PAUSED_BY_SEED_LIMIT.to_string());
+                        m.queued = false;
+                        return;
+                    }
                     if allow {
                         m.allowed_anyway = true;
                         m.allowed_anyway_seeding = finished_now;
@@ -142,10 +153,8 @@ impl MaglevEngine {
                         m.limits_waived = true;
                     }
                     m.paused_by = None;
-                    m.last_error = None;
                     // Released into the queue; the planner decides whether it starts now.
                     m.queued = true;
-                    m.user_gen = m.user_gen.wrapping_add(1);
                 })
                 .is_some();
             if !found {
@@ -162,7 +171,7 @@ impl MaglevEngine {
                         let (code, message) = classify_runtime_error(&format!("{e:#}"));
                         return Err(EngineError::new(code, message));
                     }
-                    self.repause_if_user_paused(&id, &h).await;
+                    self.repause_if_held(&id, &h).await;
                 }
                 Ok(())
             })??;
@@ -571,7 +580,7 @@ impl MaglevEngine {
                         }
                     });
                 } else {
-                    self.repause_if_user_paused(&id, &h).await;
+                    self.repause_if_held(&id, &h).await;
                 }
             }
             removed.map_err(|e| {

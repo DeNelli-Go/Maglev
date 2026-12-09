@@ -61,6 +61,8 @@ pub struct Snapshot {
     /// Per-torrent limits in bytes per second. 0 = none.
     pub down_limit_bps: u64,
     pub up_limit_bps: u64,
+    /// This torrent's own "Stop when done" choice, or null when it follows Settings.
+    pub stop_when_done: Option<bool>,
     /// 0 to 1 by bytes while the state is `MOVING`, otherwise null.
     pub move_progress: Option<f64>,
     /// Health tag, or null.

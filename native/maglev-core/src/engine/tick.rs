@@ -115,14 +115,16 @@ impl MaglevEngine {
     /// nothing to a torrent that isn't running, so a pause tapped while the torrent was briefly
     /// paused (or in error) by the engine left librqbit alone; the unpause has started it since.
     /// Stop it again. A pause tapped after this read sees it running and pauses it itself.
-    pub(super) async fn repause_if_user_paused(&self, id: &str, h: &Handle20) {
-        let user_paused = self
+    /// A seed-limit stop (also "Stop when done") is held the same way: a finished torrent the user wants
+    /// stopped must not upload while the engine had it running for a moment.
+    pub(super) async fn repause_if_held(&self, id: &str, h: &Handle20) {
+        let held = self
             .meta
             .lock()
             .get(id)
-            .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER))
+            .map(|m| matches!(m.paused_by.as_deref(), Some(PAUSED_BY_USER) | Some(PAUSED_BY_SEED_LIMIT)))
             .unwrap_or(false);
-        if user_paused {
+        if held {
             self.ensure_paused(h).await;
         }
     }
@@ -207,7 +209,7 @@ impl MaglevEngine {
                         return;
                     }
                     self.ensure_running(&id, h).await;
-                    self.repause_if_user_paused(&id, h).await;
+                    self.repause_if_held(&id, h).await;
                 }
             }
         }
@@ -409,6 +411,7 @@ impl MaglevEngine {
                     limits_waived: m.limits_waived,
                     health: m.health.clone(),
                     exempt: m.allowed_anyway,
+                    stop_when_done: m.stop_when_done,
                 });
                 snap_gen.insert(id.clone(), m.user_gen);
                 if *m != before {

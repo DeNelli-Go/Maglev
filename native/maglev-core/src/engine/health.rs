@@ -448,23 +448,25 @@ impl MaglevEngine {
     }
 
     /// A torrent that librqbit stopped with a write error needs a restart once the space is back.
-    /// A user-paused one stays as it is until the user resumes it.
+    /// A user-paused or seed-limit stopped one stays as it is until the user resumes it.
     fn restart_after_disk_full(&self, id: &str, h: &Handle20) -> Result<(), EngineError> {
-        let user_paused = self
+        // A torrent the user paused, or a finished one stopped by a seed limit or "Stop when done", stays as it is:
+        // restarting it would download or share against the user's choice.
+        let held = self
             .meta
             .lock()
             .get(id)
-            .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER))
+            .map(|m| matches!(m.paused_by.as_deref(), Some(PAUSED_BY_USER) | Some(PAUSED_BY_SEED_LIMIT)))
             .unwrap_or(false);
         // A move owns the torrent until it ends; the move's re-add starts it again.
         let moving = self.moves.lock().contains_key(id);
-        if rq_state(&h.stats()) != RqState::Error || user_paused || moving {
+        if rq_state(&h.stats()) != RqState::Error || held || moving {
             return Ok(());
         }
         let restarted = self.run(OP_TIMEOUT, async {
             let r = self.session.unpause(h).await;
             if r.is_ok() {
-                self.repause_if_user_paused(id, h).await;
+                self.repause_if_held(id, h).await;
             }
             r
         })?;
