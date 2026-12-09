@@ -277,6 +277,26 @@ mod tests {
     }
 
     #[test]
+    fn a_read_cookie_for_one_host_stays_on_it_and_a_site_cookie_follows_a_hop_to_a_sibling() {
+        // What Kotlin's `ReadCookies` sends for a link from a video-site read: an entry for the link's host, and one for the
+        // site only when a cookie was set for the whole site (a Domain with a leading dot).
+        let link = "https://v16.cdn.site.test/v.mp4";
+        let host_only = CookiePicker::for_link(link, None, &[("v16.cdn.site.test".to_string(), "tok=1".to_string())]);
+        let first = Request::new(Method::GET, Url::parse(link).unwrap());
+        let sibling = next_request(StatusCode::FOUND, Some("https://v19.cdn.site.test/v.mp4"), &first, 0, &host_only).unwrap().unwrap();
+        assert_eq!(cookie(&sibling), None, "a one-host cookie went to a sibling host");
+        let site_wide = CookiePicker::for_link(
+            link,
+            None,
+            &[("v16.cdn.site.test".to_string(), "tok=1; site=1".to_string()), ("site.test".to_string(), "site=1".to_string())],
+        );
+        let sibling = next_request(StatusCode::FOUND, Some("https://v19.cdn.site.test/v.mp4"), &first, 0, &site_wide).unwrap().unwrap();
+        assert_eq!(cookie(&sibling).as_deref(), Some("site=1"));
+        let away = next_request(StatusCode::FOUND, Some("https://other.test/v.mp4"), &first, 0, &site_wide).unwrap().unwrap();
+        assert_eq!(cookie(&away), None);
+    }
+
+    #[test]
     fn a_lookalike_host_gets_no_cookie() {
         let first = get("https://page.test/v/1");
         let next = step(&first, 302, "https://evilcdn.test/f", 0).unwrap().unwrap();

@@ -27,6 +27,17 @@ pub enum Kind {
     Part,
 }
 
+/// What a track's `done` and `total` count.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackUnit {
+    /// Bytes of a part file (a plain link, or a video file fetched by ranges).
+    #[default]
+    Bytes,
+    /// Whole segments of a stream track, so the sheet can say "212 of 530 parts".
+    Parts,
+}
+
 /// One track of a part: `role` is `main`, `video` or `audio`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackFact {
@@ -34,6 +45,9 @@ pub struct TrackFact {
     // u64, not usize: for a part file these are byte counts, which pass 4 GiB and would wrap on 32-bit phones.
     pub done: u64,
     pub total: u64,
+    /// A record saved before this field counted bytes.
+    #[serde(default)]
+    pub unit: TrackUnit,
 }
 
 /// What the download waits on: the app asks the user (Keep file / Download again, or Continue / Start over).
@@ -210,6 +224,15 @@ pub fn video_matches(f: &Mp4Facts, want_secs: Option<f64>, want_height: Option<u
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    // A stream track's counts are parts for the sheet; a fact saved before `unit` existed counted bytes.
+    #[test]
+    fn track_units_read_and_default() {
+        let old: TrackFact = serde_json::from_str(r#"{"role":"main","done":40,"total":100}"#).unwrap();
+        assert_eq!(old.unit, TrackUnit::Bytes);
+        let s = TrackFact { role: "video".into(), done: 212, total: 530, unit: TrackUnit::Parts };
+        assert!(serde_json::to_string(&s).unwrap().contains(r#""unit":"parts""#));
+    }
 
     fn bx(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
         let mut v = ((body.len() + 8) as u32).to_be_bytes().to_vec();

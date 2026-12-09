@@ -860,6 +860,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public videoQueueRetryWithAccount(id: string): Promise<EngineResult<{}>> {
     return this.signInCall('videoQueueRetryWithAccount', id);
   }
+  public videoQueueRetryFailed(id: string, entryId?: string | null): Promise<EngineResult<{}>> {
+    return this.signInCall('videoQueueRetryFailed', id, entryId ?? null);
+  }
   public videoQueueStopAccount(id: string): Promise<EngineResult<{}>> {
     return this.signInCall('videoQueueStopAccount', id);
   }

@@ -99,6 +99,8 @@ export interface VideoWork {
   stop: (id: string) => Promise<void>;
   undo: (id: string) => Promise<void>;
   tryWithAccount: (id: string) => Promise<void>;
+  /** A finished playlist runs its failed videos again in the same list; what went in stays. */
+  retryFailed: (id: string) => Promise<void>;
   stopAccount: (id: string) => Promise<void>;
 }
 
@@ -293,5 +295,15 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
     [load, withBusy],
   );
 
-  return { queues, jobs, busy, retryRefused, dismiss, cancel, stop, undo, tryWithAccount, stopAccount };
+  const retryFailed = useCallback(
+    (id: string) =>
+      withBusy(id, async () => {
+        const res = await maglevEngine.videoQueueRetryFailed(id, null);
+        setRetryRefused((r) => ({ ...r, [id]: !res.ok }));
+        await load();
+      }),
+    [load, withBusy],
+  );
+
+  return { queues, jobs, busy, retryRefused, dismiss, cancel, stop, undo, tryWithAccount, stopAccount, retryFailed };
 }

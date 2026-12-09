@@ -1213,6 +1213,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public videoQueueRetryWithAccount(_id: string): Promise<EngineResult<{}>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
+  public videoQueueRetryFailed(_id: string, _entryId?: string | null): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
   public videoQueueStopAccount(_id: string): Promise<EngineResult<{}>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }

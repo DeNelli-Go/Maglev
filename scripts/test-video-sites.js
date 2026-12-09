@@ -485,7 +485,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin: an Instagram read ignores "no video" so a photo post answers, and a post with neither ends on no video', /keepsPhotos\(read\.url\)\) it\.addOption\("--ignore-no-formats-error"\)/.test(vs) && /!trimmed\.has\("images"\) && keepsPhotos\(read\.url\)[\s\S]{0,200}NO_VIDEO/.test(vs));
     check('kotlin: trim keeps the photos of Instagram posts only, and counts a carousel\'s videos without its photos', /fun imagesOf[\s\S]{0,300}startsWith\("Instagram"/.test(vs) && /if \(images != null\) videos else entries\.length\(\)/.test(vs));
     check('kotlin: a video with a length is never a photo, even when its formats did not come', /fun imagesOf[\s\S]{0,900}optDouble\("duration", 0\.0\) > 0\) return/.test(vs));
-    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,200}trim\(raw, position\)/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null\)/.test(vs));
+    check('kotlin: a mixed post says where its videos are, and an img_index read gives the video at that place, and fails when that video is gone instead of giving the first one', /out\.put\("video_items", videos\)/.test(vs) && /val position = if \(VideoHosts\.isInstagram\(read\.url\)\) VideoHosts\.photoPosition\(read\.url\) else null[\s\S]{0,400}requestedVideoMissing\(raw, position\)\) throw[\s\S]{0,300}trim\(raw, position[,)]/.test(vs) && /fun requestedVideoMissing/.test(vs) && /fun trim\(raw: JSONObject, position: Int\? = null[,)]/.test(vs));
     const pq = read(`${KT}videosites/PlaylistQueue.kt`);
     check('kotlin queue: photo entries read the post without the place, then add the photo at the entry\'s place as a plain file', pq.includes('"photo")') && /isPhoto\(q, e\)\) VideoHosts\.postLink\(url\)/.test(pq) && /fun isPhoto\(q: JSONObject, e: JSONObject\): Boolean = q\.optString\("quality"\) == "photo" \|\| e\.optString\("kind"\) == "photo"/.test(pq) && /\(e\["kind"\] as\? String\)\?\.takeIf \{ it == "photo" \|\| it == "video" \}\?\.let \{ entry\.put\("kind", it\) \}/.test(pq) && /fun addPhoto[\s\S]{0,600}photoPosition\(url\) \?: 1[\s\S]{0,300}it\.position == position/.test(pq) && /synchronized\(VideoWork\.lock\)[\s\S]{0,200}"running"\) return[\s\S]{0,200}EngineHost\.addDownload\(photo\.url/.test(pq));
     check('kotlin queue: a restored queue is saved paused, its adds read the flag under the lock, and Start all clears it then resumes the added downloads', /spec\["paused"\] == true\) q\.put\("paused", true\)/.test(pq) && /private fun holdOf\(q: JSONObject\)[^\n]*optBoolean\("paused", false\)/.test(pq) && /holdOf\(fresh\)/.test(pq) && /fun startAll[\s\S]{0,500}q\.remove\("paused"\)[\s\S]{0,400}EngineHost\.resumeDownload\(d\)/.test(pq) && /videoQueueStartAll[\s\S]{0,200}PlaylistQueue\.startAll/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt')));
@@ -513,12 +513,36 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const PLs = await import('../utils/videoPlaylist.ts');
     const lists = ['https://www.jiosaavn.com/album/96/buIOjYZDrNA_', 'https://www.jiosaavn.com/s/playlist/2279fbe391defa793ad7076929a2f5c9/mood-english/LlJ8ZWT1ibN5084vKHRj2Q__', 'https://www.jiosaavn.com/featured/taaza-tunes/Me5RridRfDk_', 'https://www.jiosaavn.com/artist/krsna-songs/rYLBEve2z3U_'];
     check('jiosaavn: albums, playlists, featured lists and artists are playlists', lists.every((u) => PLs.isPlaylistUrl(u) && V.isVideoLink(u)), lists.filter((u) => !PLs.isPlaylistUrl(u)));
+    // The music links: each row is [link, isVideoLink, isMusicLink, isSongListUrl, isPlaylistUrl]. VideoSitesTest.kt runs the same table.
+    {
+      const table = [
+        ['https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy', true, true, false, false],
+        ['https://soundcloud.com/ethmusic/sets/summer-mix', true, true, true, true],
+        ['https://soundcloud.com/ethmusic/sets/summer-mix/s-AbC123', true, true, true, true],
+        ['https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy/s-AbC123', true, true, false, false],
+        ['https://on.soundcloud.com/AbCd123', true, true, false, false],
+        ['https://soundcloud.com/ethmusic/likes', false, true, false, false],
+        ['https://soundcloud.com/ethmusic/likes/s-AbC123', false, true, false, false],
+        ['https://soundcloud.com/ethmusic/tracks', false, true, false, false],
+        ['https://soundcloud.com/ethmusic/info', false, true, false, false],
+        ['https://soundcloud.com/ethmusic', false, true, false, false],
+        ['https://music.youtube.com/watch?v=MgNrAu2pzNs&si=x', true, true, false, false],
+        ['https://music.youtube.com/browse/MPREb_gTAcphH99wE', true, true, true, true],
+        ['https://music.youtube.com/playlist?list=OLAK5uy_kAbC123', true, true, false, true],
+        ['https://music.youtube.com/playlist?list=RDCLAK5uy_kAbC123', true, true, false, true],
+        ['https://music.youtube.com/playlist?list=RDabc123', true, true, false, false],
+      ];
+      const wrong = table.filter(([u, video, music, songs, playlist]) =>
+        V.isVideoLink(u) !== video || V.isMusicLink(u) !== music || V.isSongListUrl(u) !== songs || PLs.isPlaylistUrl(u) !== playlist);
+      check('music links: SoundCloud tracks, sets and private links, YouTube Music songs, albums and curated lists read as they should; a profile tab is not a track', wrong.length === 0, wrong.map((r) => r[0]));
+      check('a curated YouTube Music list is a playlist, an automatic mix is not', PLs.extractYouTubePlaylistUrl('https://music.youtube.com/watch?v=x&list=RDCLAK5uy_kAbC123') === 'https://www.youtube.com/playlist?list=RDCLAK5uy_kAbC123' && PLs.extractYouTubePlaylistUrl('https://www.youtube.com/watch?v=x&list=RDabc') === null);
+    }
     check('jiosaavn: a song, another host and a YouTube watch link are not', !PLs.isPlaylistUrl('https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk') && !PLs.isPlaylistUrl('https://evil.test/album/a/b') && !PLs.isPlaylistUrl('https://www.youtube.com/watch?v=abc&list=PL1') && PLs.isPlaylistUrl('https://www.youtube.com/playlist?list=PL1'));
     check('jiosaavn: a list starts on Audio whatever the Video setting', PLs.defaultPlaylistQuality('1080', 'video', lists[0]) === 'audio' && PLs.defaultPlaylistQuality('1080', 'video', 'https://www.youtube.com/playlist?list=PL1') === 'best');
     const song = V.buildVideoSiteInfo({ title: 'Leja Re', id: 'OQsEfQFVUXk', extractor_key: 'JioSaavnSong', duration: 224, formats: [128, 320].map((k) => ({ format_id: String(k), url: `https://aac.saavncdn.com/${k}.mp4`, ext: 'm4a', abr: k, vcodec: 'none', protocol: 'https' })) });
     check('jiosaavn: a song is Audio only, from the 320 kbps file', song.options.length > 0 && song.options.every((o) => o.audioOnly) && song.audioSources.some((x) => x.kbps === 320 && x.codec === 'aac'), song.options.map((o) => o.id));
     const ktHosts = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
-    check('jiosaavn: the card, its background job and both screens ask the same playlist question', /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(url\)/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt`)) && read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt`).includes('VideoHosts.isPlaylist(url)') && ktHosts.includes('fun isJioSaavnList') && read('app/add-download.tsx').includes('isPlaylistUrl(input)') && read('app/download-options.tsx').includes('isPlaylistUrl(url)'));
+    check('jiosaavn: the card, its background job and both screens ask the same playlist question', /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt`)) && read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJobs.kt`).includes('VideoHosts.isPlaylist(c, url)') && ktHosts.includes('fun isSongList') && read('app/add-download.tsx').includes('isPlaylistUrl(input)') && read('app/download-options.tsx').includes('isPlaylistUrl(url)'));
     check('jiosaavn: a queue entry with only sound saves as Audio, and list links lose yt-dlp\'s own fragment', /soundOnly[\s\S]{0,120}if \(soundOnly\) "audio"/.test(read(`modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt`)) && kt.includes('#__youtubedl_smuggle=') && kt.includes('plainEntryUrl(rawUrl)'));
     // Snapchat: Spotlight and short links are read; stories and profiles end on their own message; a broken reader says so.
     check('snapchat: Spotlight, short links, stories and profiles are on the list; the home page is not', ['https://www.snapchat.com/spotlight/W7_abc', 'https://www.snapchat.com/@someone/spotlight/W7_abc', 'https://snapchat.com/t/AbCd1234', 'https://story.snapchat.com/p/x', 'https://www.snapchat.com/add/someone', 'https://www.snapchat.com/@someone'].every((u) => V.isVideoLink(u) && V.videoSiteName(u) === 'Snapchat') && !V.isVideoLink('https://www.snapchat.com/'));
@@ -591,7 +615,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('refresh: not for sign-in, other states, other sites or no page', !R.shouldRefresh(dl({ error: { code: 'AUTH_REQUIRED' } }), undefined, t0)
     && !R.shouldRefresh(dl({ state: 'error' }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: 'https://example.com/a' }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: null }), undefined, t0));
   // A download started from a read refreshes on any site; one the browser found refreshes only on a listed host.
-  const off = 'https://soundcloud.com/a/b';
+  const off = 'https://www.mixcloud.com/a/b/';
   check('refresh: a marked download on an unlisted site refreshes', R.shouldRefresh(dl({ pageUrl: off, fromRead: true }), undefined, t0));
   check('refresh: an unmarked download on an unlisted site does not (a browser-found one, or one from before the mark)', !R.shouldRefresh(dl({ pageUrl: off }), undefined, t0) && !R.shouldRefresh(dl({ pageUrl: off, fromRead: false }), undefined, t0));
   check('refresh: a listed host refreshes marked or not', R.shouldRefresh(dl({ fromRead: true }), undefined, t0) && R.shouldRefresh(dl({ fromRead: false }), undefined, t0) && R.shouldRefresh(dl({}), undefined, t0));
@@ -608,11 +632,52 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('mark: Kotlin addOptions (job, queue, streams) and both screens set fromRead; the browser adds do not', read(ENGINE_KT2 + 'videosites/VideoSiteInfo.kt').includes('opts["fromRead"] = true')
     && read('app/add-download.tsx').includes('fromRead: true') && read('app/download-options.tsx').includes('fromRead: true')
     && !read('components/browser/startFound.ts').includes('fromRead') && !read('components/browser/StreamSheet.tsx').includes('fromRead'));
-  check('mark: refreshDownloadUrl never sends it', !hookSrc.includes('fromRead'));
+  // A refresh marks its link fromRead only so Kotlin adds that read's cookies; the engine never changes the mark after the add.
+  const actionsRs = read('native/maglev-core/src/http_dl/driver/actions.rs');
+  const refreshRs = actionsRs.slice(actionsRs.indexOf('pub async fn refresh_url('), actionsRs.indexOf('pub(super) fn start_over('));
+  const driverRs = read('native/maglev-core/src/http_dl/driver.rs');
+  const bindRs = driverRs.slice(driverRs.indexOf('impl NewLinkBind'), driverRs.indexOf('fn paused_link_fit('));
+  check('mark: a refresh sends it for the read\'s cookies only; the engine never changes the mark on a new link', /fromRead: true/.test(hookSrc)
+    && refreshRs.length > 0 && bindRs.length > 0 && !/from_read/.test(refreshRs) && !/from_read/.test(bindRs));
   const DC = await import('../utils/downloadCopy.ts');
   check('card: says Video sites need an update for a refused video-site download', DC.downloadStatus(dl({})).lead === 'Video sites need an update');
   check('card: the button is Update, then Paste new link', DC.downloadActions(dl({})).map((a) => a.label).join() === 'Update,Paste new link');
   check('card: other sites keep Paste new link', DC.downloadActions(dl({ pageUrl: 'https://example.com/a' })).map((a) => a.label).join() === 'Paste new link');
+
+  // ---- TikTok (issue 689): links signed for the read's cookies, a restart, and a pasted page
+  // TikTok signs each video link for the `tt_chain_token` cookie its page set; fetched without it, the link gets 403.
+  // yt-dlp lists those cookies per format; Kotlin keeps them in memory and hands them to Rust, never to the app.
+  const tiktok = V.buildVideoSiteInfo(fixture('tiktok'));
+  check('tiktok: the read lists its qualities with the page as Referer and never a cookie', tiktok.options.length >= 3
+    && tiktok.options.every((o) => V.engineHeaders(o.video).Referer === 'https://www.tiktok.com/@tiktok/video/7366196093748546821' && !V.engineHeaders(o.video).Cookie)
+    && !JSON.stringify(fixture('tiktok')).includes('"cookies"'));
+  const readCookies = read(ENGINE_KT2 + 'videosites/ReadCookies.kt');
+  const engineHostSrc = read(ENGINE_KT2 + 'EngineHost.kt');
+  const addBody = engineHostSrc.slice(engineHostSrc.indexOf('fun addDownload('), engineHostSrc.indexOf('fun pauseDownload('));
+  const refreshBody = engineHostSrc.slice(engineHostSrc.indexOf('fun refreshDownloadUrl('), engineHostSrc.indexOf('fun refreshDownloadUrl(') + 700);
+  check('tiktok: every add and every new link gets the cookies the read set for that link, before Rust sees the options',
+    /ReadCookies\.addTo\(opts, url\)\s*\n\s*val res = call \{ NativeCore\.nativeAddDownload\(url, Json\.toJson\(opts\)\)/.test(addBody)
+    && /ReadCookies\.addTo\(opts, url\)\s*\n\s*return call \{ NativeCore\.nativeRefreshDownloadUrl\(id, url, Json\.toJson\(opts\)\)/.test(refreshBody));
+  check('tiktok: the read notes each kept format\'s cookies by its link; the answer never carries them', /trim\(raw, position, cookies\)/.test(kt) && /val keepsCookies = ReadCookies\.noteRead\(cookies\)/.test(kt) && /!keepsCookies\) store\(context, read\.url, text\)/.test(kt)
+    && !/"cookies"/.test(kt.slice(kt.indexOf('private val FORMAT_KEYS'), kt.indexOf('fun requestedVideoMissing'))));
+  check('tiktok: the cookies stay in memory (no file, no preferences) and go to Rust as per-host Cookies',
+    !/File\(|openFileOutput|SharedPreferences|getSharedPreferences/.test(readCookies) && readCookies.includes('headers["Cookies"] = merged'));
+  // A restart loses the signed link and the cookies: the download waits as an expired link the app refreshes, never "Needs sign-in".
+  const lost = dl({ pageUrl: 'https://www.tiktok.com/@tiktok/video/7366196093748546821', fromRead: true, error: { code: 'LINK_EXPIRED', message: 'This link expired. It needs a fresh one to continue.' } });
+  check('tiktok: a link lost on restart refreshes by itself and the card says Link expired · Update', R.shouldRefresh(lost, undefined, t0)
+    && DC.downloadStatus(lost).lead === 'Link expired · Update' && DC.linkProblem(lost).body === 'This link expired. It needs a fresh one to continue.');
+  // Paste new link: what the TikTok app shares is the video's page. It is read like the first add, never probed as a file.
+  const ttDl = { pageUrl: 'https://www.tiktok.com/@tiktok/video/7366196093748546821', fromRead: true };
+  check('paste: a video-site page link on a read download is read as a page', R.pastedLinkUse(ttDl, 'https://www.tiktok.com/@tiktok/video/7366196093748546821?_r=1') === 'read');
+  check('paste: a file link goes to the engine as it is, and so does any link on a download no read made', R.pastedLinkUse(ttDl, 'https://cdn.example/v.mp4') === 'file'
+    && R.pastedLinkUse({ pageUrl: 'https://example.com/a', fromRead: false }, 'https://www.tiktok.com/@a/video/1') === 'file');
+  check('paste: a pasted link the engine calls a page is read as one; a refused media link reads the download\'s own page; a read download only', R.pasteNeedsRead(ttDl, 'NOT_A_FILE') && R.pasteNeedsRead(ttDl, 'LINK_REFUSED')
+    && !R.pasteNeedsRead(ttDl, 'FILE_CHANGED') && !R.pasteNeedsRead({ pageUrl: 'https://example.com/a', fromRead: false }, 'NOT_A_FILE')
+    && R.pageToRead(ttDl, 'NOT_A_FILE', 'https://example.com/p') === 'https://example.com/p' && R.pageToRead(ttDl, 'LINK_REFUSED', 'https://cdn.example/v.mp4') === ttDl.pageUrl);
+  const detail = read('app/download/[id].tsx');
+  check('paste: the download page reads a pasted page with that link and shows the engine\'s answer to the read\'s link', detail.includes('refreshVideoSiteDownload(d, actions.newLink, false, text)') && detail.includes('pageToRead(d, res.code, text)')
+    && detail.includes('url: res.link?.url ?? text, options: res.link?.options') && detail.includes('{ ...choice.options, restart: true }')
+    && /const pageUrl = page \?\? d\.pageUrl/.test(read('components/transfers/useVideoSiteRefresh.ts')));
 
   // ---- yt-dlp stays current
   // The library's updater trusted a saved tag, deleted the copy in use before the new one was in place and never
@@ -631,7 +696,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('bridge and mock expose videoSitesUpdate', /public async videoSitesUpdate/.test(bridge) && /videoSitesUpdate\(\)[\s\S]{0,200}status: 'current'/.test(mock) && read('modules/maglev-engine/src/MaglevEngine.types.ts').includes('videoSitesUpdate()'));
   check('refreshDownloadUrl passes options through', /refreshDownloadUrl = useCallback\(\(id: string, url: string, options: DownloadOptions = \{\}\) => maglevEngine\.refreshDownloadUrl\(id, url, options\)/.test(read('context/EngineContext.tsx')));
   const hook = read('components/transfers/useVideoSiteRefresh.ts');
-  check('hook: read the page, same quality, new links with parts; update only when asked', hook.includes('if (updateFirst) await maglevEngine.videoSitesUpdate()') && hook.includes('pickSameOption') && hook.includes('partsOption(option)') && hook.includes('refreshDownloadUrl(d.id'));
+  check('hook: read the page, same quality, new links with parts; update only when asked', hook.includes('if (updateFirst) await maglevEngine.videoSitesUpdate()') && hook.includes('pickSameOption') && hook.includes('partsOption(option)') && hook.includes('offer(refreshDownloadUrl, d.id'));
   check('hook is mounted once, in the root layout', read('app/_layout.tsx').includes('useVideoSiteRefresh()') && !read('app/(tabs)/_layout.tsx').includes('useVideoSiteRefresh'));
   const dset = read('app/settings/downloads.tsx');
   const uset = read('app/settings/updates.tsx');
@@ -761,7 +826,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const engineSrc = read(`${ktDir}EngineHost.kt`);
   check('leftover temp files: Kotlin sweeps its own day-old .tmp files at start, and Rust does the same in its session folder', engineSrc.includes('SignInStore.sweepTmp(c)') && engineSrc.includes('VideoWork.sweepTmp(c)') && read(`${ktDir}util/StaleTmp.kt`).includes('DAY_MS') && readRustModule('native/maglev-core/src/engine.rs').includes('sweep_stale_tmp(&session_dir'));
   const refreshSrc = read('components/transfers/useVideoSiteRefresh.ts');
-  check('refresh: a playlist row refreshes a stream download with the new playlist, never a file one', refreshSrc.includes('Boolean(option.stream) !== Boolean(d.stream)') && /if \(option\.stream\) \{[^}]*refreshDownloadUrl\(d\.id, option\.video\.url/.test(refreshSrc));
+  check('refresh: a playlist row refreshes a stream download with the new playlist, never a file one', refreshSrc.includes('Boolean(option.stream) !== Boolean(d.stream)') && /if \(option\.stream\) \{[^}]*offer\(refreshDownloadUrl, d\.id, option\.video\.url/.test(refreshSrc));
   const SC = V.buildVideoSiteInfo(fixture('soundcloud'));
   check('refresh: a stream-only audio download picks the Audio only playlist row again, whether saved as m4a or mp3', R.pickSameOption(SC, 'Song.m4a')?.stream !== undefined && R.pickSameOption(SC, 'Song.mp3')?.id === R.pickSameOption(SC, 'Song.m4a')?.id);
 

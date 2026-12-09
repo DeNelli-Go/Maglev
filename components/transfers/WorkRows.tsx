@@ -69,6 +69,7 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
       const name = q.title || (q.batch ? workRowCopy.links : C.title);
       let line: string;
       const extra: string[] = [];
+      let failedCount = 0;
       if (q.batch) {
         const c = q.counts;
         const failed = (c?.failed ?? 0) + (c?.timeout ?? 0);
@@ -87,10 +88,15 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
         const stopped = listStoppedLine(q);
         if (stopped) extra.push(stopped);
         if (retryRefused[q.id]) extra.push(signInCopy.queueRetryFailed);
+        // Only the videos that failed or took too long: the ones the list never reached are not counted as failed.
+        failedCount = q.entries.filter((e) => e.result === 'failed' || e.result === 'timeout').length;
       }
-      const buttons: RowButton[] = canTryWithAccount(q)
-        ? [{ label: signInCopy.queueTryWithAccount, variant: 'secondary', onPress: () => void work.tryWithAccount(q.id) }]
-        : [{ label: C.showDetails, variant: 'secondary', onPress: () => openQueue(q.id) }];
+      // Only a finished list runs its failed videos again where it is; a stopped or full one is started over from its screen.
+      const canRetryFailed = !q.batch && q.state === 'done' && failedCount > 0;
+      const buttons: RowButton[] = [];
+      if (canRetryFailed) buttons.push({ label: C.tryAgainFailed(failedCount), variant: 'secondary', onPress: () => void work.retryFailed(q.id) });
+      if (canTryWithAccount(q)) buttons.push({ label: signInCopy.queueTryWithAccount, variant: 'secondary', onPress: () => void work.tryWithAccount(q.id) });
+      if (buttons.length === 0) buttons.push({ label: C.showDetails, variant: 'secondary', onPress: () => openQueue(q.id) });
       // Remove would forget the saved batch that Undo needs, so it waits for the window to end.
       if (!canUndo) buttons.push({ label: workRowCopy.remove, variant: 'ghost', onPress: () => void work.dismiss(q.id) });
       rows.push({

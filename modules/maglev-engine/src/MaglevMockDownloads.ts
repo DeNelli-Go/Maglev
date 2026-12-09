@@ -60,16 +60,17 @@ interface Item extends Omit<DownloadSnapshot, 'downLimitBps'> {
   activeMs: number;
 }
 
-/** What the engine saves of a page URL: no query when a key looks like a secret, and nothing when it ends up empty. */
+/** What the engine saves of a page URL: the secret-looking query keys (and the fragment) cut off, the other keys kept, and nothing when it ends up empty. */
 export function cleanPageUrl(raw: string | undefined | null): string | null {
   const t = (raw ?? '').trim();
   if (!t) return null;
   const q = t.indexOf('?');
   if (q < 0) return t;
   const secret = /(^|[^a-z0-9])(token|secret|password|passwd|pwd|signature|sig|session|sessionid|apikey|key|auth|jwt|sign)([^a-z0-9]|$)/i;
-  const query = t.slice(q + 1).split('#')[0];
-  const hit = query.split('&').some((kv) => secret.test(kv.split('=')[0] ?? ''));
-  return hit ? t.slice(0, q) || null : t;
+  const pairs = t.slice(q + 1).split('#')[0].split('&');
+  const kept = pairs.filter((kv) => !secret.test(kv.split('=')[0] ?? ''));
+  if (kept.length === pairs.length) return t;
+  return (t.slice(0, q) + (kept.length ? `?${kept.join('&')}` : '')) || null;
 }
 
 function hash(s: string): number {

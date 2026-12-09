@@ -82,7 +82,7 @@ class QuickVideoFlow(
     /** "host" (a known video host and path), or "page" (a server check said page or 403): the quiet read. */
     private var via = "host"
     private val quality = QuickSharePrefs.videoQuality(app)
-    /** The Quick card's switch: starts on the Save as setting and changes this download only. */
+    /** The Quick card's switch: starts on the Save as setting (on Audio for a music site, see [share]) and changes this download only. */
     private var audio = QuickSharePrefs.videoType(app) == "audio"
     /** Photo on the switch: the post's photos, saved full size through the playlist queue. Only offered when the read has photos. */
     private var photo = false
@@ -134,7 +134,7 @@ class QuickVideoFlow(
 
     /** A link to a post site: its errors say "post", not "video". */
     private val post get() = VideoHosts.isPostLink(url)
-    private val isPlaylistLink get() = VideoHosts.isPlaylist(url)
+    private val isPlaylistLink get() = VideoHosts.isPlaylist(app, url)
 
     // region the model's actions
 
@@ -144,6 +144,8 @@ class QuickVideoFlow(
         openInBrowserLine = viaAlias
         sharedTitle = title?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("http", ignoreCase = true) }
         via = if (viaPage) "page" else "host"
+        // A music site's link is a song: the card opens on Audio, also where the song has a picture (YouTube Music).
+        if (VideoHosts.isMusic(app, link)) audio = true
         if (fromPage) {
             phase = Phase.PAGE_LINK
             host.render()
@@ -698,6 +700,8 @@ class QuickVideoFlow(
                     preparing -> QuickShareText.GETTING_READY
                     still -> QuickShareText.STILL_READING
                     sharedTitle != null -> waiting
+                    // Only once Download was tapped: the job then waits for the read. Before that nothing is queued.
+                    leaving && !list && via != "page" -> QuickShareText.DOWNLOAD_AFTER_READ
                     else -> null
                 }
                 val slow = phase == Phase.SLOW
