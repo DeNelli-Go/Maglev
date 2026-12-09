@@ -96,6 +96,10 @@ export interface BrowserPrefs {
   audioFormat: AudioFormatPref;
   /** The MP3 rate when the format is MP3: Variable adapts to the sound, the others are fixed. */
   mp3Bitrate: Mp3BitratePref;
+  /** A whole playlist or album is saved in a folder named after it (inside Videos or Music when Sort by type is on). On by default. */
+  playlistFolders: boolean;
+  /** The files of a playlist or album start with their place in the list ("01 - Title"). On by default. */
+  playlistNumbering: boolean;
   /**
    * What sharing one video link does: open the Quick card, or start the download at once with the defaults above.
    * Kotlin reads it in the share activity with no JS running. A missing or unknown value reads as the card.
@@ -185,6 +189,8 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     audioQuality: 'best',
     audioFormat: 'best',
     mp3Bitrate: 'variable',
+    playlistFolders: true,
+    playlistNumbering: true,
     shareAction: 'card',
     blockThirdPartyCookies: true,
     httpsFirst: true,
@@ -276,6 +282,8 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     audioQuality: (AUDIO_QUALITIES as readonly unknown[]).includes(o.audioQuality) ? (o.audioQuality as AudioQualityPref) : d.audioQuality,
     audioFormat: (AUDIO_FORMATS as readonly unknown[]).includes(o.audioFormat) ? (o.audioFormat as AudioFormatPref) : d.audioFormat,
     mp3Bitrate: (MP3_BITRATES as readonly unknown[]).includes(o.mp3Bitrate) ? (o.mp3Bitrate as Mp3BitratePref) : d.mp3Bitrate,
+    playlistFolders: o.playlistFolders !== false,
+    playlistNumbering: o.playlistNumbering !== false,
     shareAction: (SHARE_ACTIONS as readonly unknown[]).includes(o.shareAction) ? (o.shareAction as ShareAction) : d.shareAction,
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,

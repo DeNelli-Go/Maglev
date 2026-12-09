@@ -53,7 +53,7 @@ export function ExistingFilesSheet({ sheet, onClose, onButton, error, busy }: Pr
           key={`${i}:${row.label}`}
           style={styles.row}
           accessible={row.percent != null}
-          accessibilityLabel={row.percent != null ? `${row.label}, ${C.percent(Math.floor(row.percent))}` : undefined}
+          accessibilityLabel={row.percent != null ? `${row.label}, ${row.count ?? C.percent(Math.floor(row.percent))}` : undefined}
         >
           <PixelIcon
             name={row.state === 'different' ? 'close' : row.state === 'done' ? 'check' : 'clock'}
@@ -68,7 +68,7 @@ export function ExistingFilesSheet({ sheet, onClose, onButton, error, busy }: Pr
               <View style={styles.track}>
                 <View style={[styles.fill, { width: `${Math.floor(row.percent)}%` }]} />
               </View>
-              <Text style={styles.rowPct}>{C.percent(Math.floor(row.percent))}</Text>
+              <Text style={styles.rowPct}>{row.count ?? C.percent(Math.floor(row.percent))}</Text>
             </>
           ) : null}
         </View>

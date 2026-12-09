@@ -7,7 +7,8 @@ import { useSettings } from '../../context/SettingsContext';
 import { ListRow, RadioCard, Toggle } from '../../components/ui';
 import { Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
-import { notificationsCopy as copy } from '../../constants/copy';
+import { NotificationPreview } from '../../components/settings/NotificationPreview';
+import { notificationsCopy as copy, notificationPreviewCopy as previewCopy } from '../../constants/copy';
 import { spacing } from '../../constants/theme';
 
 /** Live Updates (promoted notifications) exist from Android 16 (API 36). */
@@ -29,8 +30,24 @@ export default function NotificationSettings() {
         <Section title={copy.downloadsTitle}>
           <FocusAnchor anchorKey={rowKey(copy.downloadsTitle)}>
             <View accessibilityRole="radiogroup" accessibilityLabel={copy.downloadsTitle} style={{ gap: spacing.sm }}>
-              <RadioCard icon="bell" title={copy.summaryTitle} description={copy.summaryBody} selected={notices.downloads !== 'each'} onPress={mode('summary')} />
-              <RadioCard icon="copy" title={copy.eachTitle} description={copy.eachBody} selected={notices.downloads === 'each'} onPress={mode('each')} />
+              <RadioCard
+                icon="bell"
+                title={copy.summaryTitle}
+                description={copy.summaryBody}
+                selected={notices.downloads !== 'each'}
+                onPress={mode('summary')}
+                accessibilityLabel={`${copy.summaryTitle}. ${copy.summaryBody} ${notices.bigOwn ? previewCopy.spokenSummaryBig : previewCopy.spokenSummary}`}
+                preview={<NotificationPreview kind="summary" bigOwn={notices.bigOwn} />}
+              />
+              <RadioCard
+                icon="copy"
+                title={copy.eachTitle}
+                description={copy.eachBody}
+                selected={notices.downloads === 'each'}
+                onPress={mode('each')}
+                accessibilityLabel={`${copy.eachTitle}. ${copy.eachBody} ${previewCopy.spokenEach}`}
+                preview={<NotificationPreview kind="each" />}
+              />
             </View>
           </FocusAnchor>
           {notices.downloads !== 'each' ? (

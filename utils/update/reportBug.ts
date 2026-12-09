@@ -10,7 +10,7 @@ function phoneDetails() {
 }
 
 /** Opens the bug form with version and phone filled in. Settings > About > Report a bug and the video link caption share it. */
-export function openBugReport(): void {
+export function openBugReport(): Promise<void> {
   const { android, device } = phoneDetails();
-  void Linking.openURL(buildIssueUrl({ version: Constants.expoConfig?.version ?? '', android, device }));
+  return Linking.openURL(buildIssueUrl({ version: Constants.expoConfig?.version ?? '', android, device }));
 }
