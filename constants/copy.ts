@@ -2181,6 +2181,7 @@ export const refreshCopy = {
   pull: 'Pull to refresh',
   release: 'Let go to refresh',
   checking: 'Checking',
+  accessibilityAction: 'Refresh',
 };
 
 /** Said to screen readers when a copy button turns into a check (nothing is shown as a toast). */

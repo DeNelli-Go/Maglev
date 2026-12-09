@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, Text, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollViewProps } from 'react-native';
 import { GestureDetector, ScrollView as GestureScrollView, usePanGesture, type PanGesture } from 'react-native-gesture-handler';
-import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
+import Animated, { Easing, cancelAnimation, useAnimatedStyle, useDerivedValue, useSharedValue, withRepeat, withTiming, type SharedValue } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 import Svg, { Line, Path } from 'react-native-svg';
 import { useTheme } from '../../context/ThemeContext';
@@ -99,6 +99,25 @@ function RefreshScroll(props: React.ComponentProps<typeof GestureScrollView>) {
   const pull = useContext(PullContext);
   const { onScroll } = props;
   const atTop = pull?.atTop;
+  // A fresh scroll view starts at the top; without this a flag left false by an earlier one would block the pull.
+  useEffect(() => {
+    if (atTop) atTop.value = true;
+  }, [atTop]);
+  const { onLayout, onContentSizeChange } = props;
+  const handleLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      if (atTop) atTop.value = true;
+      onLayout?.(e);
+    },
+    [atTop, onLayout],
+  );
+  const handleContentSize = useCallback(
+    (w: number, h: number) => {
+      if (atTop) atTop.value = true;
+      onContentSizeChange?.(w, h);
+    },
+    [atTop, onContentSizeChange],
+  );
   const handleScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       if (atTop) atTop.value = e.nativeEvent.contentOffset.y <= 0.5;
@@ -107,7 +126,7 @@ function RefreshScroll(props: React.ComponentProps<typeof GestureScrollView>) {
     [atTop, onScroll],
   );
   // The strip is the only pull feedback: no stretch or glow at the top edge.
-  return <GestureScrollView {...props} onScroll={handleScroll} requireToFail={pull?.pan} overScrollMode="never" />;
+  return <GestureScrollView {...props} onScroll={handleScroll} onLayout={handleLayout} onContentSizeChange={handleContentSize} requireToFail={pull?.pan} overScrollMode="never" />;
 }
 export const renderRefreshScroll = (props: ScrollViewProps) => <RefreshScroll {...props} />;
 
@@ -140,9 +159,12 @@ export function RefreshTrain({ onRefresh, children }: { onRefresh: () => Promise
   const tracking = useSharedValue(false);
   const startOff = useSharedValue(0);
   const width = useSharedValue(0);
-  const still = useSharedValue(false);
+  const still = useSharedValue(reduce);
   const live = useSharedValue(false);
   const atTop = useSharedValue(true);
+  // The pull listens only at the top and only while the strip is idle or being pulled; during the hold, sprint,
+  // collapse and roll back a drag goes to the list. Switching it off mid-pull would cancel the pull, so PULL stays on.
+  const canPull = useDerivedValue(() => atTop.value && (phase.value === IDLE || phase.value === PULL));
 
   const liveRef = useRef(false);
   const settledRef = useRef(false);
@@ -225,7 +247,7 @@ export function RefreshTrain({ onRefresh, children }: { onRefresh: () => Promise
   const pan = usePanGesture(
     useMemo(
       () => ({
-        enabled: atTop,
+        enabled: canPull,
         // Down only, and only at the top of the list: a drag up or sideways fails it at once and the list or row takes it.
         activeOffsetY: 8,
         failOffsetY: -8,
@@ -318,7 +340,8 @@ export function RefreshTrain({ onRefresh, children }: { onRefresh: () => Promise
   );
   const pull = useMemo(() => ({ pan, atTop }), [pan, atTop]);
 
-  const listStyle = useAnimatedStyle(() => ({ transform: [{ translateY: off.value }] }));
+  // The list slides down by `off` inside a clipping frame; the same padding at the bottom keeps its last row in view.
+  const listStyle = useAnimatedStyle(() => ({ transform: [{ translateY: off.value }], paddingBottom: off.value }));
   const boxStyle = useAnimatedStyle(() => ({ transform: [{ translateY: off.value - BOX_H }] }));
 
   /** The train's x for the current phase, or null when it is not drawn. */
@@ -371,7 +394,13 @@ export function RefreshTrain({ onRefresh, children }: { onRefresh: () => Promise
   const line1 = useSpeedLine(1, phase, k, width);
   const line2 = useSpeedLine(2, phase, k, width);
 
+  // RefreshControl is gone, so screen readers get the refresh as an action on the list.
+  const onAccessibilityAction = () => {
+    if (!liveRef.current) start();
+  };
+
   const onLayout = (e: LayoutChangeEvent) => {
+    atTop.value = true;
     const lw = e.nativeEvent.layout.width;
     width.value = lw;
     setW(lw);
@@ -380,7 +409,12 @@ export function RefreshTrain({ onRefresh, children }: { onRefresh: () => Promise
   return (
     <PullContext.Provider value={pull}>
       <GestureDetector gesture={pan}>
-        <Animated.View style={styles.frame} onLayout={onLayout}>
+        <Animated.View
+          style={styles.frame}
+          onLayout={onLayout}
+          accessibilityActions={[{ name: 'activate', label: refreshCopy.accessibilityAction }]}
+          onAccessibilityAction={onAccessibilityAction}
+        >
           <Animated.View style={[styles.list, listStyle]}>{children}</Animated.View>
           <Animated.View
             style={[styles.box, boxStyle]}
