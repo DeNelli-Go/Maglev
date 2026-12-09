@@ -2156,6 +2156,34 @@ export const notificationsCopy = {
   stopRetry: 'Try again',
 } as const;
 
+/**
+ * Sample words for the drawn notification previews in Settings → Notifications. They copy the real lines built in
+ * modules/maglev-engine/android/src/main/java/com/maglev/engine/service/DownloadNoticeText.kt (severalTitle,
+ * everyOwnTitle, oneText, EACH_HAS_OWN, and the PAUSE, CANCEL, PAUSE_ALL and OPEN_MAGLEV labels). Names and numbers
+ * are made up, never live data. With several downloads the real summary has no text line: its expanded view lists
+ * one "name · percent" row per file, so the preview does the same.
+ */
+export const notificationPreviewCopy = {
+  summaryTitle: '3 on the way · 12.4 MB/s · about 4 min left',
+  eachSummaryTitle: '3 on the way',
+  eachSummaryText: 'Each has its own notification',
+  bigSummaryTitle: '2 on the way · 9.1 MB/s · about 3 min left',
+  files: [
+    { file: 'Holiday video.mp4', pct: 72, text: '72% · 5.2 MB/s · 2 min left' },
+    { file: 'Album.zip', pct: 41, text: '41% · 3.9 MB/s · 4 min left' },
+    { file: 'Linux.iso', pct: 18, text: '18% · 3.3 MB/s · 21 min left' },
+  ],
+  pauseAll: 'Pause all',
+  openMaglev: 'Open Maglev',
+  example: 'Example',
+  pause: 'Pause',
+  cancel: 'Cancel',
+  appName: 'Maglev',
+  spokenSummary: 'One notification shows everything that is downloading.',
+  spokenSummaryBig: 'One notification shows everything that is downloading, and big downloads get their own.',
+  spokenEach: 'Each download gets its own notification with its own progress bar.',
+} as const;
+
 /** The header menu on the Transfers tab. */
 export const transfersMenuCopy = {
   title: 'More',
@@ -2179,6 +2207,16 @@ export const transfersMenuCopy = {
 /** The still version of the refresh train: nothing moves, so one word says it is working. */
 export const refreshCopy = {
   checking: 'Checking',
+};
+
+/** A torrent whose downloaded files were deleted outside Maglev: the card says how many are gone, never "Done". */
+export const filesMissingCopy = {
+  /** The card's status line. A count of 0 means the engine hasn't counted yet. */
+  lead: (n: number): string => (n === 1 ? '1 file missing' : n > 1 ? `${n} files missing` : 'Files missing'),
+  /** The card's button: it opens the torrent's page, where the choice (download them again, or pick a folder) is. */
+  action: 'Fix files',
+  /** Under Fix problems → Recheck files, while files are missing: a recheck downloads them again. */
+  recheckHint: 'Missing files are downloaded again',
 };
 
 /** Said to screen readers when a copy button turns into a check (nothing is shown as a toast). */

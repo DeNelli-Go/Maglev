@@ -126,7 +126,7 @@ interface Notice {
 export default function TorrentDetailScreen() {
   const { colors } = useTheme();
   const { settings } = useSettings();
-  // Compact or Detailed, from Settings > Appearance > Download page.
+  // Compact or Detailed, from Settings > Appearance > Download page look.
   const compact = settings.appearance.telemetryDensity === 'COMPACT';
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
@@ -1513,6 +1513,7 @@ export default function TorrentDetailScreen() {
         state={snap.state}
         retryInSecs={retryInSecs}
         storageGone={storageGone}
+        filesMissing={snap.health === 'files_missing'}
         onRecheck={handleRecheck}
         onReannounce={handleReannounce}
       />
