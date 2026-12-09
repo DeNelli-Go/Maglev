@@ -504,12 +504,16 @@ fn a_secret_looking_page_query_is_cut_off_before_saving() {
         let p = persisted(&rec);
         let text = serde_json::to_string(&p).unwrap();
         assert_eq!(p.page_url.as_deref().map(|s| s.starts_with("https://site.test/watch")), Some(true), "{u}");
-        assert!(!text.contains("abc") && !text.contains("pw@") && !text.contains("v=42"), "{u}: {text}");
+        assert!(!text.contains("abc") && !text.contains("pw@"), "{u}: {text}");
         // The copy in memory keeps the whole page address.
         assert_eq!(rec.page_url.as_deref(), Some(u));
     }
     assert_eq!(persisted_page_url(""), None);
     assert_eq!(persisted_page_url("   "), None);
+    // Only the secret keys go: the key that names the video stays, so the saved page still tells videos apart.
+    assert_eq!(persisted_page_url("https://site.test/watch?v=42&token=abc").as_deref(), Some("https://site.test/watch?v=42"));
+    assert_eq!(persisted_page_url("https://user:pw@site.test/watch?v=42").as_deref(), Some("https://site.test/watch?v=42"));
+    assert_eq!(persisted_page_url("https://site.test/watch?session=abc#x").as_deref(), Some("https://site.test/watch"));
 }
 
 #[test]

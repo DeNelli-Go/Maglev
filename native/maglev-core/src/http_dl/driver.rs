@@ -37,7 +37,7 @@ use tracing::warn;
 use super::content_disposition::{choose_name, has_extension, sanitize_filename, sniff_extension, unique_name, with_type_extension};
 use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, MAX_ATTEMPTS, MAX_STALL_ATTEMPTS};
 use super::rules::{
-    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, judge_get, overruns, Pacer,
+    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
     StallClock, SPEED_QUIET,
 };
@@ -663,13 +663,26 @@ fn share_key(k: &str) -> bool {
         )
 }
 
-/// What is written to disk of a page URL (the same rule as for the link): a query with a secret-looking
-/// key is cut off, so are a user name and password, and a URL that is then empty is not saved.
+/// What is written to disk of a page URL: the secret-looking query keys are cut off (the rest stay, so a saved page
+/// still names its video, as `watch?v=` does), and with them the fragment, a user name and a password. A URL that is
+/// then empty is not saved. Records saved before kept no query at all; `PageKey::same_page` reads that as unknown.
 fn persisted_page_url(url: &str) -> Option<String> {
-    let login = reqwest::Url::parse(url)
-        .map(|u| !u.username().is_empty() || u.password().is_some())
-        .unwrap_or(false);
-    let kept = if has_secret_query(url) || login { safe_url(url) } else { url.to_string() };
+    let kept = match reqwest::Url::parse(url) {
+        Ok(mut u) if has_secret_query(url) || !u.username().is_empty() || u.password().is_some() => {
+            let pairs: Vec<(String, String)> =
+                u.query_pairs().filter(|(k, _)| !is_secret_key(k)).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+            let _ = u.set_username("");
+            let _ = u.set_password(None);
+            u.set_fragment(None);
+            if pairs.is_empty() {
+                u.set_query(None);
+            } else {
+                u.query_pairs_mut().clear().extend_pairs(pairs);
+            }
+            u.to_string()
+        }
+        _ => url.to_string(),
+    };
     (!kept.trim().is_empty()).then_some(kept)
 }
 
