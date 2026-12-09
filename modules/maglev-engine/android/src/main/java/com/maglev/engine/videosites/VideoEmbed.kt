@@ -49,7 +49,7 @@ object VideoEmbed {
     private val coverFetches = ConcurrentHashMap<String, CountDownLatch>()
 
     /** A folder whose download isn't in the list is kept this long first: a fresh add may not be listed yet. */
-    private const val SWEEP_AFTER_MS = 10 * 60 * 1000L
+    internal const val SWEEP_AFTER_MS = 10 * 60 * 1000L
 
     /** Room kept free besides the copy, so other downloads writing at the same time never run out. */
     private const val SPACE_MARGIN = 64L * 1024 * 1024
@@ -197,15 +197,20 @@ object VideoEmbed {
     }
 
     /** Called on every poll: drops the folders of finished downloads, and of downloads gone from the list a while. */
-    fun sweep(c: Context, downloads: List<Map<String, Any?>>) {
-        val ids = root(c).list() ?: return
+    fun sweep(c: Context, downloads: List<Map<String, Any?>>) = sweepIn(root(c), downloads, System.currentTimeMillis())
+
+    /**
+     * [sweep] over the staging folder [root] at time [now]: a finished download's folder goes, a listed download that
+     * isn't finished keeps its folder (it is joined later), and an unlisted one goes once it is [SWEEP_AFTER_MS] old.
+     */
+    internal fun sweepIn(root: File, downloads: List<Map<String, Any?>>, now: Long) {
+        val ids = root.list() ?: return
         if (ids.isEmpty()) return
         val byId = HashMap<String, Map<String, Any?>>()
         for (d in downloads) (d["id"] as? String)?.let { byId[it] = d }
-        val now = System.currentTimeMillis()
         for (id in ids) {
             val d = byId[id]
-            val folder = dir(c, id)
+            val folder = File(root, id)
             if (d?.get("state") == "finished" || (d == null && now - folder.lastModified() > SWEEP_AFTER_MS)) folder.deleteRecursively()
         }
     }

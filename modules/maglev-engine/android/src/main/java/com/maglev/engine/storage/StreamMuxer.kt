@@ -388,7 +388,7 @@ object StreamMuxer {
         return JoinReport("save folder", reason, SystemClock.elapsedRealtime() - t0, 0L, bytes)
     }
 
-    private fun viaWork(
+    internal fun viaWork(
         output: File,
         work: File,
         bytes: Long,
@@ -453,7 +453,7 @@ object StreamMuxer {
         writeExtractAudio(source, dest, durable)
     }
 
-    private fun writeDirect(
+    internal fun writeDirect(
         output: File,
         extractAudio: Boolean = false,
         finish: Finisher? = null,
