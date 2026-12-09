@@ -2086,7 +2086,9 @@ export const RELINK = {
   notALink: "That isn't a link.",
   clipboardEmpty: 'Your clipboard is empty.',
   waitingBanner: (name: string) => `Tap the file you want. Maglev will use its link for ${name}.`,
-  useForThis: 'Use this link for this download',
+  /** Short enough to sit beside Cancel; screen readers hear the whole sentence (useForThisLabel). */
+  useForThis: 'Use this link',
+  useForThisLabel: 'Use this link for this download',
   heldWifi: 'Waits until Wi-Fi only allows downloads.',
   heldVpn: 'Waits until VPN only allows downloads.',
   updated: 'Link updated.',

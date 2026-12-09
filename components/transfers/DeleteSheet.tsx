@@ -63,8 +63,10 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, note = 
   return (
     <Sheet visible={visible} onClose={onClose} title={`Remove ${noun}?`} subtitle={note ? `Downloaded files can stay on your device or be deleted too. ${note}` : 'Downloaded files can stay on your device or be deleted too.'}>
       <View style={styles.stack}>
-        <Button label="Remove (keep files)" variant="secondary" fullWidth onPress={() => onConfirm(false)} />
-        <Button label="Remove and delete files" variant="danger" icon="trash" fullWidth onPress={() => setConfirming(true)} />
+        <ButtonPair>
+          <Button label="Remove and delete files" variant="danger" icon="trash" fullWidth onPress={() => setConfirming(true)} />
+          <Button label="Remove (keep files)" variant="secondary" fullWidth onPress={() => onConfirm(false)} />
+        </ButtonPair>
         <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
       </View>
     </Sheet>
