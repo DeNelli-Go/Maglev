@@ -21,6 +21,7 @@ import { useSubtitleStateVersion } from '../../components/subtitles/useSubtitleS
 import { cardIconModel, type SubtitleTarget } from '../../components/subtitles/flow';
 import { recallTarget, stateFor } from '../../components/subtitles/stateStore';
 import { RefreshTrain } from '../../components/transfers/RefreshTrain';
+import { HIDDEN_SPINNER_OFFSET } from '../../constants/touches';
 import { ClipboardChip } from '../../components/transfers/ClipboardChip';
 import { AddMenuSheet } from '../../components/add/AddMenuSheet';
 import { ClearFinishedSheet } from '../../components/transfers/ClearFinishedSheet';
@@ -47,6 +48,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing } from '../../constants/theme';
 import { pickMainFile } from '../../utils/mainFile';
+import { openWithHelp } from '../../utils/openFile';
 import { takeNextShared } from '../../utils/shareQueue';
 import type { DownloadAction } from '../../utils/downloadCopy';
 import { BulkVerb, bulkSummary, selectionKey, splitSelection } from '../../utils/bulkSummary';
@@ -367,9 +369,7 @@ export default function TransfersScreen() {
         .then((res) => {
           const main = res.ok ? pickMainFile(res.files).main : null;
           if (!main) return toDetail();
-          return maglevEngine.openFile(id, main.index).then((opened) => {
-            if (!opened.ok) showNotice({ message: opened.debugMessage || 'No app can open this file.' });
-          });
+          return openWithHelp(() => maglevEngine.openFile(id, main.index), { showNotice, showFolder: () => maglevEngine.openFolder(id) }).then(() => undefined);
         })
         .catch(toDetail);
     },
@@ -446,6 +446,15 @@ export default function TransfersScreen() {
       debridRows.reduce((sum, r) => (selectedIds.has(selectionKey('b', r.job.id)) ? sum + r.children.reduce((n, d) => n + d.downloaded, 0) : sum), 0),
     [all, plainDownloads, debridRows, selectedIds],
   );
+  // Only downloads that failed before their first byte are known to have no file. Zero bytes on anything else may still be a preallocated or partial file.
+  const selectedNoFiles = useMemo(() => {
+    const { torrents, downloads, debrid } = splitSelection(selectedIds);
+    if (torrents.length || debrid.length || !downloads.length) return false;
+    return downloads.every((id) => {
+      const d = plainDownloads.find((x) => x.id === id);
+      return d != null && (d.state === 'error' || d.state === 'needs_link') && d.downloaded <= 0;
+    });
+  }, [selectedIds, plainDownloads]);
   // With exactly one card selected, the bar above Pause, Resume and Delete shows its whole name.
   const selectedName = useMemo(() => {
     if (selectedIds.size !== 1) return null;
@@ -739,7 +748,7 @@ export default function TransfersScreen() {
               onScrollBeginDrag={closeOpenSwipe}
               refreshControl={
                 // The platform spinner is invisible: the Maglev train above the list is the indicator.
-                <RefreshControl refreshing={refreshing} onRefresh={pullRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" />
+                <RefreshControl refreshing={refreshing} onRefresh={pullRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" progressViewOffset={HIDDEN_SPINNER_OFFSET} />
               }
               ItemSeparatorComponent={Separator}
               contentContainerStyle={listContentStyle}
@@ -822,7 +831,7 @@ export default function TransfersScreen() {
           setClearOpen(true);
         }}
       />
-      <DeleteSheet visible={deleteOpen} count={selectedIds.size} bytes={selectedBytes} onClose={() => setDeleteOpen(false)} onConfirm={confirmDelete} />
+      <DeleteSheet visible={deleteOpen} count={selectedIds.size} bytes={selectedBytes} noFiles={selectedNoFiles} onClose={() => setDeleteOpen(false)} onConfirm={confirmDelete} />
       <DeleteSheet
         visible={!!removeRow}
         count={1}

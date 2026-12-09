@@ -13,6 +13,7 @@ import { snapchatCopy } from '../constants/copy.ts';
 const RULES = [...VIDEO_HOST_RULES].sort((a, b) => b.host.length - a.host.length);
 export const VIDEO_SITE_HOSTS: readonly string[] = VIDEO_HOST_RULES.map((h) => h.host);
 const PAGE_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.map((h) => [h.host, new RegExp(h.path)]));
+const LIST_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.filter((h) => h.list).map((h) => [h.host, new RegExp(h.list as string)]));
 
 /** Most heights offered. */
 export const MAX_QUALITIES = 8;
@@ -80,6 +81,21 @@ export function isVideoLink(url: string): boolean {
   const host = videoSiteHost(url);
   if (!host) return false;
   return PAGE_PATHS[host]?.test(pathOf(url)) ?? false;
+}
+
+/** True for any link on a music site (JioSaavn, YouTube Music, SoundCloud): it opens on Audio. Mirrors `VideoHosts.isMusic`. */
+export function isMusicLink(url: string): boolean {
+  const host = videoSiteHost(url);
+  return host !== null && RULES.some((h) => h.host === host && h.music === true);
+}
+
+/**
+ * A music site's album or playlist page (a JioSaavn album, a YouTube Music album, a SoundCloud set). yt-dlp reads each
+ * as a list of songs, so it opens Choose videos instead of saving only the first song. Mirrors `VideoHosts.isSongList`.
+ */
+export function isSongListUrl(url: string): boolean {
+  const host = videoSiteHost(url);
+  return host !== null && (LIST_PATHS[host]?.test(pathOf(url)) ?? false);
 }
 
 /** True for the page of one video on a video site, so the browser can offer that page's video even when the site plays it as a stream the page scan can't see. */
@@ -177,6 +193,12 @@ export interface VideoSiteInfo {
   thumbnail: string | null;
   /** The channel or uploader, written into an MP3 as its artist. Null when the site gave none. */
   uploader: string | null;
+  /** The song's performers as the site names them (yt-dlp's `artists`, else `artist`), joined with ", ". Null when it gave none. */
+  artist: string | null;
+  /** The album a song is from, written into an M4A. Null when the site gave none. */
+  album: string | null;
+  /** The song's place on its album, written into an M4A. Null when unknown. */
+  trackNumber: number | null;
   durationSec: number | null;
   site: string;
   options: VideoSiteOption[];
@@ -225,7 +247,7 @@ export type VideoSiteErrorCode =
   | 'VIDEO_SITES_OUTDATED' | 'SITE_STREAM_ONLY' | 'SITE_PROTECTED' | 'SITE_UNAVAILABLE' | 'SITE_UPCOMING' | 'STREAM_LIVE'
   | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS' | 'SITE_SNAPCHAT_DOWN' | 'SITE_SNAPCHAT_STORY'
   | 'SITE_SIGN_IN_REFUSED' | 'SITE_BLOCKED_WITH_SIGN_IN' | 'SITE_RATE_LIMITED' | 'SIGN_IN_PRIVATE'
-  | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE';
+  | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE' | 'NETWORK';
 
 /** The codes that mean "your account": the error block, the card and the notification take their rules from this list. */
 export const SIGN_IN_ERROR_CODES: readonly VideoSiteErrorCode[] = [
@@ -281,6 +303,7 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   SIGN_IN_MISSING: 'This site only shows this video to people who are signed in.',
   SIGN_IN_FILE_UNREADABLE: "Maglev can't open the cookies file you imported any more.",
   SIGN_IN_UNAVAILABLE: "Maglev couldn't use your account just now. Try again.",
+  NETWORK: 'Connect to the internet, then try again.',
 };
 
 /** The read failed because video support still runs the copy that came with the app: offer Update now. */
@@ -810,6 +833,15 @@ function pickSmallestSingle(list: ExtractableSingle[]): ExtractableSingle | null
   return picked;
 }
 
+/** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in VideoSiteInfo.kt. */
+export function artistOf(r: Record<string, unknown>): string | null {
+  if (Array.isArray(r.artists)) {
+    const names = [...new Set(r.artists.filter((a): a is string => typeof a === 'string').map((a) => a.trim()).filter(Boolean))];
+    if (names.length > 0) return names.join(', ');
+  }
+  return typeof r.artist === 'string' && r.artist.trim() ? r.artist.trim() : null;
+}
+
 /**
  * The quality list for a page, from the trimmed format list. Never invents a size. [pick] chooses the sound: a
  * language track (by key) and a quality for every row. Without it the original language is used, Normal sound, and
@@ -1093,6 +1125,9 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     id: typeof r.id === 'string' || typeof r.id === 'number' ? String(r.id).trim() : '',
     thumbnail: typeof r.thumbnail === 'string' && r.thumbnail ? r.thumbnail : null,
     uploader: typeof r.uploader === 'string' && r.uploader.trim() ? r.uploader.trim() : null,
+    artist: artistOf(r),
+    album: typeof r.album === 'string' && r.album.trim() ? r.album.trim() : null,
+    trackNumber: typeof r.track_number === 'number' && Number.isInteger(r.track_number) && r.track_number >= 1 && r.track_number <= 65535 ? r.track_number : null,
     durationSec: duration,
     site: typeof r.extractor_key === 'string' ? r.extractor_key : '',
     options,

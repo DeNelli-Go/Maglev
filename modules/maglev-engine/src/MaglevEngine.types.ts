@@ -106,6 +106,8 @@ export interface TorrentTelemetry {
   webSeeds?: number;
   /** Files that were there before the add and read as right after the check, out of the files it downloads. Null when none were there. */
   readyFiles?: { ready: number; of: number } | null;
+  /** While `files_missing` holds the torrent: how many files are gone from disk. 0 when not counted yet or not held. */
+  missingFiles?: number;
   /** True while another app's files are being taken over: the card's button is Cancel. */
   takingOver?: boolean;
   /** Seconds a magnet has been looking for its metadata, null once it has it. */
@@ -497,6 +499,8 @@ export interface Snapshot {
   existing?: ExistingFiles | null;
   /** Files that were already there and read as right once the check ended, out of the files it downloads. Null or absent when none were there. */
   readyFiles?: { ready: number; of: number } | null;
+  /** While `files_missing` holds the torrent: how many files are gone from disk. 0 when not counted yet or not held. */
+  missingFiles?: number;
   /** While `files_mismatch` holds the torrent: indices of the files that were there and match nothing. */
   mismatchFiles?: number[];
   /** While the check of files that were already there hasn't ended: their indices. Empty otherwise. */
@@ -798,8 +802,8 @@ export interface ExistingFile {
   size: number | null;
   height: number | null;
   durationSecs: number | null;
-  /** For a part: how far each track got (`role` is main, video or audio). */
-  tracks: { role: 'main' | 'video' | 'audio'; done: number; total: number }[];
+  /** For a part: how far each track got (`role` is main, video or audio). `unit` says what `done` and `total` count: bytes of a part file, or whole segments of a stream track; absent means bytes. */
+  tracks: { role: 'main' | 'video' | 'audio'; done: number; total: number; unit?: 'bytes' | 'parts' }[];
 }
 
 /** `keep` and `again` for a finished file; `continue` and `start_over` for a part. */
@@ -821,7 +825,7 @@ export interface DownloadSnapshot {
   pausedBy: string | null;
   /** "Resume anyway" is active for this download. Absent means false. */
   allowedAnyway?: boolean;
-  /** The page a browser download was found on, or null. Without its query when that looked like a secret. */
+  /** The page a browser download was found on, or null. Saved without the query keys that look like a secret. */
   pageUrl?: string | null;
   /** The mark the batch queue saved with this download (`<batchId>:<entryId>`), or null for any other add. */
   origin?: string | null;
@@ -859,7 +863,7 @@ export interface DownloadSnapshot {
   /** A stream of one MPEG-TS track that the engine rewraps into the MP4 `<name>` once it is in. If that can't be done it finishes as a `.ts` instead, with no error. */
   remuxToMp4?: boolean;
   /** Set when the download's sound is converted after downloading: `mp3` (made again, `kbps` 0 is variable bit rate) or `opus` (the Opus sound rewrapped as it is, `kbps` 0). */
-  audioConvert?: { format: 'mp3' | 'opus'; kbps: number; title: string; artist: string; coverPath: string } | null;
+  audioConvert?: { format: 'mp3' | 'opus' | 'm4a'; kbps: number; title: string; artist: string; coverPath: string; album?: string; track?: number; asIs?: boolean } | null;
   /** While `muxNeeded` and a sound conversion runs: how far it is, 0 to 1000 thousandths. `null` is unknown (show "Making MP3…" with no number); 1000 means the file is in place and the engine is taking it (show "Finishing"). */
   muxProgress?: number | null;
   /**
@@ -1122,14 +1126,19 @@ export interface DownloadOptions {
    * `'mp3'` converts the downloaded sound to MP3 into `name` (give it a `.mp3` name) after the download: Android has no MP3
    * encoder, so the core decodes the sound and encodes it with LAME. `'opus'` rewraps the site's Opus sound into an Ogg
    * Opus file (give it a `.opus` name) with no re-encoding. Both imply `extractAudio`, so they are not allowed
-   * with `parts` (a `stream` is fine for MP3). `'m4a'` or absent keeps the site's sound as it is. MP3 takes longer and loses a little quality.
+   * with `parts` (a `stream` is fine for MP3). `'m4a'` keeps the site's AAC sound and writes the title, artist, album,
+   * track number and cover into the `.m4a` as tags afterwards (also implies `extractAudio`; without tags it is saved as
+   * before). Absent keeps the site's sound exactly as it is. MP3 takes longer and loses a little quality.
    */
   audioFormat?: 'm4a' | 'mp3' | 'opus';
   /** For MP3: `0` / absent is Variable (about 190 kbps at most); 96, 128, 192, 256 and 320 are constant bitrates. Any other value is refused. */
   mp3Bitrate?: number;
-  /** Written into the MP3 or Opus file as its title and artist (the uploader), when not empty. */
+  /** Written into the MP3, Opus or M4A file as its title and artist (the song's artists, else the uploader), when not empty. */
   audioTitle?: string;
   audioArtist?: string;
+  /** Written into an M4A as its album and track number (1 to 65535), when given. */
+  audioAlbum?: string;
+  audioTrack?: number;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
   /** Override sort-by-type for this add. Absent follows settings unless folder is set. */
@@ -1541,6 +1550,12 @@ export interface MaglevEngineApi {
    * account (and any the list stopped after `SIGN_IN_MISSING`) run again. `INVALID_STATE` for any refusal.
    */
   videoQueueRetryWithAccount(id: string): Promise<EngineResult<{}>>;
+  /**
+   * Try again on a playlist queue that is done: the entries that failed or took too long (only `entryId` when given) run
+   * again in the same queue, and what was added stays. Without `entryId`, entries the list stopped itself before reaching
+   * run again too. `INVALID_STATE` for a batch, a queue that isn't done, or an entry that didn't fail.
+   */
+  videoQueueRetryFailed(id: string, entryId?: string | null): Promise<EngineResult<{}>>;
   /** "Stop using my account" on a running queue's card: its grant goes, the list is untouched. `INVALID_STATE` when it has none. */
   videoQueueStopAccount(id: string): Promise<EngineResult<{}>>;
   /** Stop adding: the entry being read is killed and every entry left ends as `stopped`. */
@@ -1598,7 +1613,7 @@ export interface MaglevEngineApi {
   removeDownload(id: string, deleteFiles: boolean): Promise<EngineResult>;
   /** Allows the download's host and pins its addresses. Does not retry: call `retryDownload` next. NOT_FOUND, INVALID_STATE (not LAN_ADDRESS), NETWORK (host does not resolve). */
   allowLanHost(id: string): Promise<EngineResult>;
-  /** Opens a finished download in another app. NO_APP when none can open it. */
+  /** Opens a finished download in another app. NO_APP when none can open it; PERMISSION when Maglev can't read the folder it is in. An APK goes to the system installer, which asks about "Install unknown apps" itself. */
   openDownload(id: string): Promise<EngineResult>;
   /** Opens the share sheet for a finished download. NOT_FOUND, INVALID_STATE (not finished). */
   shareDownload(id: string): Promise<EngineResult>;
@@ -1777,6 +1792,11 @@ export interface VideoQueueRequest {
     mp3Bitrate: 'variable' | '320' | '256' | '192' | '128' | '96';
   };
   folder?: string;
+  /**
+   * A playlist or album saved into a folder named after it: inside the type folder when Sort by type is on, else inside
+   * the download folder. Kept with the queue, so a Try again saves into the same folder. The engine cleans the name.
+   */
+  subfolder?: string;
   /** Every download the queue adds waits paused until `videoQueueStartAll`. Kept on disk with the queue. Restore sets it. */
   paused?: boolean;
   /** How the queue's reads use your account. A saved queue only ever holds `auto` or `off`. */
@@ -1792,7 +1812,14 @@ export interface VideoQueueRequest {
    * whatever `quality` says, and `'video'` is saved under its `title` (the name you typed and its place in the post).
    * Without `kind` an entry follows `quality` and the site's own title.
    */
-  entries: { id: string; title: string; url: string; kind?: 'photo' | 'video' }[];
+  entries: {
+    id: string;
+    title: string;
+    url: string;
+    kind?: 'photo' | 'video';
+    /** The entry's place in the playlist as digits ("01"): its file is named "01 - Title". */
+    number?: string;
+  }[];
 }
 
 export type LinkEntryKind = 'video' | 'torrent' | 'file' | 'stream' | 'link';
@@ -1838,6 +1865,8 @@ export interface VideoQueueEntry {
   url: string;
   /** In a queue of a post's photos and videos (All): what the entry is; in a link batch, the entry's kind. Absent in any other queue. */
   kind?: 'photo' | 'video' | null | LinkEntryKind;
+  /** The playlist position ("01") the file name starts with, when the queue numbers its files. */
+  number?: string | null;
   result: VideoQueueEntryResult;
   /** The read's error code, set with `failed`. */
   code?: string | null;
@@ -1881,6 +1910,8 @@ export interface VideoQueue {
   audio?: VideoQueueRequest['audio'];
   signIn?: 'auto' | 'off';
   folder?: string | null;
+  /** The playlist's own folder, so a plain Try again keeps saving into it. */
+  subfolder?: string | null;
 }
 
 export interface VideoJob {

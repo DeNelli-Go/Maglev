@@ -477,16 +477,17 @@ const ALL_SETTINGS: SettingEntry[] = [
     "font size",
   ],
   ),
-  // The row is named "Download page"; the ListRow title matches, so opening it scrolls to the row and does not open the sheet.
+  // The row is named "Download page look"; the ListRow title matches, so opening it scrolls to the row and does not open the sheet.
   e(
     "appearance-transfer-details",
-    "Download page",
+    "Download page look",
     "interface",
     "Appearance",
     [
       "compact",
       "detailed",
       "download page",
+      "download page look",
       "transfer page",
       "details",
       "stats",
@@ -2494,6 +2495,20 @@ const ALL_SETTINGS: SettingEntry[] = [
   ],
   ),
   e(
+    "about-website",
+    "Website",
+    "about",
+    "About",
+    ["website", "homepage", "site", "web", "link"],
+  ),
+  e(
+    "about-privacy",
+    "Privacy policy",
+    "about",
+    "About",
+    ["privacy", "data", "policy", "tracking"],
+  ),
+  e(
     "about-open-source-licence",
     "Open-source licence",
     "about",
@@ -2546,11 +2561,26 @@ const ALL_SETTINGS: SettingEntry[] = [
     ["swipe", "gesture", "slide", "pause", "resume", "remove", "delete", "transfers", "downloads", "list"],
   ),
   e(
+    "appearance-vibration",
+    "Vibration",
+    "interface",
+    "Appearance",
+    ["vibration", "haptic", "haptics", "buzz", "vibrate", "feedback"],
+  ),
+  e(
     "appearance-file-icons",
     "Show file type icons in Transfers",
     "interface",
     "Appearance",
     ["file icon", "file type", "icon", "icons", "media", "video", "audio", "kind of file", "transfers", "downloads"],
+  ),
+  e(
+    "browser-links-in-group",
+    "Open links in this group",
+    "browser-general",
+    "Browser · General",
+    ["tab groups", "group", "groups", "links", "new tab", "tabs", "browser"],
+    "Tabs",
   ),
   e(
     "browser-dark-pages",
@@ -2781,6 +2811,22 @@ const ALL_SETTINGS: SettingEntry[] = [
     undefined,
   ),
   e(
+    "video-sites-playlist-folders",
+    "Playlists get their own folder",
+    "video-sites",
+    "Video sites",
+    ["playlist", "album", "folder", "subfolder", "own folder", "youtube playlist", "jiosaavn", "music album", "organize", "group"],
+    undefined,
+  ),
+  e(
+    "video-sites-playlist-numbering",
+    "Number files in playlist order",
+    "video-sites",
+    "Video sites",
+    ["playlist", "album", "number", "numbered", "order", "track number", "01", "file names", "sort by position"],
+    undefined,
+  ),
+  e(
     "video-sites-sign-in",
     "Sites that use your account",
     "video-sites",
@@ -2923,7 +2969,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "General",
     "browser",
     "Browser",
-    ["search engine", "text size", "zoom", "dark pages", "desktop site", "settings"],
+    ["search engine", "text size", "zoom", "dark pages", "desktop site", "tab groups", "settings"],
     "Browsing",
   ),
   e(

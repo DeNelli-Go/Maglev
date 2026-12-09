@@ -36,6 +36,24 @@ object SafStorageManager {
             }
         }
 
+    /**
+     * Opens the folder at [path] below [root], making each level that is missing. The levels are split on `/`, so a playlist's
+     * folder inside a type folder (`Videos/Mix`) works like a single level. Gives the folder and its path as the provider
+     * names the levels (a provider may rename a level it creates), or null when a level can't be used.
+     */
+    private fun findOrCreatePath(treeUri: Uri, root: DocumentFile, path: String): Pair<DocumentFile, String>? {
+        var dir = root
+        val names = ArrayList<String>()
+        for (part in path.split('/')) {
+            val level = part.trim()
+            if (level.isEmpty()) continue
+            val next = findOrCreateSubdir(treeUri, dir, level) ?: return null
+            names.add(next.name ?: level)
+            dir = next
+        }
+        return if (names.isEmpty()) null else dir to names.joinToString("/")
+    }
+
     fun takePersistablePermission(context: Context, treeUri: Uri): Boolean {
         return try {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -200,8 +218,8 @@ object SafStorageManager {
         if (clean.isEmpty()) return "" to false
         val root = DocumentFile.fromTreeUri(context, treeUri) ?: return "" to false
         if (!root.exists() || !root.isDirectory || !root.canWrite()) return "" to false
-        val dir = findOrCreateSubdir(treeUri, root, clean)
-        return if (dir != null) ((dir.name ?: clean) to false) else ("" to true)
+        val made = findOrCreatePath(treeUri, root, clean)
+        return if (made != null) (made.second to false) else ("" to true)
     }
 
     /**
@@ -224,10 +242,10 @@ object SafStorageManager {
         var actualSub: String? = null
         var dir: DocumentFile = root
         if (cleanSub.isNotEmpty()) {
-            val resolvedSub = findOrCreateSubdir(treeUri, root, cleanSub)
+            val resolvedSub = findOrCreatePath(treeUri, root, cleanSub)
             if (resolvedSub != null) {
-                dir = resolvedSub
-                actualSub = resolvedSub.name ?: cleanSub
+                dir = resolvedSub.first
+                actualSub = resolvedSub.second
             } else {
                 fellBack = true
             }
@@ -498,8 +516,38 @@ object SafStorageManager {
         return true
     }
 
+    /** The type a file is created with in the user's folder: Android's own table only, as the provider may rename to match it. */
     fun mimeFor(name: String): String {
         val ext = name.substringAfterLast('.', "").lowercase()
         return android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
+
+    /**
+     * The type Open and Share hand to the system, so it can pick a fitting app. Android's own table is tried first;
+     * older versions (Android 7 to 9) miss several common extensions, so a short fallback covers them. Never used to
+     * create a file: a provider may rename a new file to the extension of the type it was given (song.opus.ogg).
+     */
+    fun intentMimeFor(name: String): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: FALLBACK_MIME[ext]
+            ?: "application/octet-stream"
+    }
+
+    private val FALLBACK_MIME = mapOf(
+        "apk" to "application/vnd.android.package-archive",
+        "epub" to "application/epub+zip",
+        "opus" to "audio/ogg",
+        "flac" to "audio/flac",
+        "m4a" to "audio/mp4",
+        "mka" to "audio/x-matroska",
+        "mkv" to "video/x-matroska",
+        "webp" to "image/webp",
+        "heic" to "image/heic",
+        "avif" to "image/avif",
+        "7z" to "application/x-7z-compressed",
+        "rar" to "application/vnd.rar",
+        "cbz" to "application/vnd.comicbook+zip",
+        "cbr" to "application/vnd.comicbook-rar",
+    )
 }

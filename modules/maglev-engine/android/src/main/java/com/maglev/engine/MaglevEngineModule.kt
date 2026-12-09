@@ -431,7 +431,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.resumeAnyway(id) }
         }
         AsyncFunction("recheck") { id: String, promise: Promise ->
-            io(promise) { EngineHost.call { NativeCore.nativeRecheck(id) } }
+            io(promise) { EngineHost.call { NativeCore.nativeRecheck(id, true) } }
         }
         AsyncFunction("pauseAll") { promise: Promise ->
             engine(promise) { EngineHost.pauseAll() }
@@ -834,10 +834,11 @@ class MaglevEngineModule : Module() {
         View(MaglevBrowserView::class) {
             Events("onPage", "onFound", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
-                "onReloadState", "onBlockedPage")
+                "onReloadState", "onBlockedPage", "onLoadError")
 
             Prop("url") { view: MaglevBrowserView, url: String -> view.setUrl(url) }
             Prop("urlSource") { view: MaglevBrowserView, source: String -> view.setUrlSource(source) }
+            Prop("referrer") { view: MaglevBrowserView, value: String? -> view.setReferrer(value) }
             Prop("tabId") { view: MaglevBrowserView, id: String -> view.setTabId(id) }
             Prop("adBlock") { view: MaglevBrowserView, enabled: Boolean -> view.setAdBlock(enabled) }
             Prop("allowAdsHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setAllowAdsHosts(hosts) }
@@ -1130,6 +1131,11 @@ class MaglevEngineModule : Module() {
         // "Try these with my account" on a queue that is done: one grant per site the entries need, then the queue runs again.
         AsyncFunction("videoQueueRetryWithAccount") { id: String, promise: Promise ->
             videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryWithAccount(it, id) }
+        }
+
+        // Try again on a playlist queue that is done: the entries that failed (or one of them) run again in the same queue.
+        AsyncFunction("videoQueueRetryFailed") { id: String, entryId: String?, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryFailed(it, id, entryId) }
         }
 
         // "Stop using my account" on a running queue's card: that queue's grant goes, the list is untouched.
