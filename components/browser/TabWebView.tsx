@@ -58,6 +58,8 @@ export interface TabWebViewProps {
   url: string;
   /** 'link' when the address came from a deep link or card (never typed); 'typed' otherwise. Read at mount. */
   urlSource: 'typed' | 'link';
+  /** The Referer for the first load of a tab opened from a page (utils/browser/referrer.ts). Read at mount. */
+  referrer?: string;
   active: boolean;
   adBlock: boolean;
   allowAdsHosts: string[];
@@ -154,7 +156,7 @@ export function PageSlot({ slot, offset, pageWidth, pointerEvents, children }: P
  * ignores touches but stays mounted, so switching back is instant. A neighbour of the active tab is shown beside it
  * during a swipe, still paused (native `active` false) and without touches.
  */
-export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
+export function TabWebView({ id, url, urlSource, referrer, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
   const ref = useRef<MaglevBrowserRef>(null);
   useEffect(() => {
     register(id, ref);
@@ -166,6 +168,7 @@ export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth
       ref={ref}
       url={url}
       urlSource={urlSource}
+      referrer={referrer}
       tabId={id}
       active={active}
       adBlock={adBlock}

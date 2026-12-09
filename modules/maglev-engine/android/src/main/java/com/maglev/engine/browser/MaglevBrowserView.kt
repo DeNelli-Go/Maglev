@@ -168,6 +168,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
     private var pendingUrl: String? = null
     private var requestedUrl: String? = null
+    private var firstReferrer: String? = null
+    /** The first load has gone out with the referrer: the next load of any kind, and the end of this one, drop it. */
+    private var referrerSent = false
 
     // 24.10. Main thread only.
     private var active = true
@@ -382,6 +385,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         urlFromLink = source == "link"
     }
 
+    /**
+     * The Referer of the first load, for a tab opened from a page. It goes out only with that address ([requestedUrl],
+     * fragment aside), so a reload that starts over or the https try carries it too, and any other address never does.
+     */
+    fun setReferrer(value: String?) {
+        firstReferrer = value?.takeIf { it.isNotEmpty() }
+        referrerSent = false
+    }
+
     /** The tab id, read before the first load to find a saved page state (TabStates). */
     fun setTabId(value: String) {
         tabId = value
@@ -485,7 +497,29 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     private fun loadMain(url: String) {
         navigationUrl = url
-        if (globalPrivacyControl) webView.loadUrl(url, mapOf("Sec-GPC" to "1")) else webView.loadUrl(url)
+        val headers = linkedMapOf<String, String>()
+        if (globalPrivacyControl) headers += "Sec-GPC" to "1"
+        referrerFor(url)?.let { headers += "Referer" to it }
+        if (headers.isEmpty()) webView.loadUrl(url) else webView.loadUrl(url, headers)
+    }
+
+    /**
+     * The first-load Referer when [url] is the address it was meant for. Once the tab loads any other address the
+     * referrer is dropped for good. It is never sent from https to http (the https try can fall back to http).
+     */
+    private fun referrerFor(url: String): String? {
+        val ref = firstReferrer ?: return null
+        // Host and path only: the address may have lost tracking parameters on the way (withoutTracking), and the
+        // scheme may be the https try of an http address.
+        fun bare(u: String) = u.substringBefore('#').substringBefore('?').removePrefix("http://").removePrefix("https://")
+        val wanted = requestedUrl?.let(::bare)
+        if (referrerSent || wanted == null || wanted != bare(url)) {
+            firstReferrer = null
+            return null
+        }
+        if (ref.startsWith("https://", ignoreCase = true) && url.startsWith("http://", ignoreCase = true)) return null
+        referrerSent = true
+        return ref
     }
 
     /** "Try https first". Read at each load, so it takes effect on the next load. */
@@ -2251,6 +2285,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             loading = false
             progress = 100
             loadedOnce = true
+            if (referrerSent) firstReferrer = null
             endTryIfCommitted(url)
             if (!firstLoadDone) {
                 firstLoadDone = true

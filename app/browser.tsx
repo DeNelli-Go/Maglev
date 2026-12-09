@@ -76,11 +76,13 @@ import * as popupsApi from '../utils/browser/popups';
 import { redirectSiteKey, setRedirectBlock } from '../utils/browser/siteRules';
 import { appendBlockedRedirect, type BlockedRedirect } from '../utils/browser/blockedRedirects';
 import { redirectPair } from '../utils/browser/redirects';
+import { referrerFor } from '../utils/browser/referrer';
 import {
   getPopups,
   getTabData,
   getViewOwner,
   initialUrls,
+  initialReferrers,
   notifyTabData,
   releaseViewOwner,
   setPopupsState,
@@ -413,6 +415,9 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     const live = new Set(liveTabs(tabsState).map((t) => t.id));
     for (const id of [...tabData.keys()]) if (id && !live.has(id)) tabData.delete(id);
     for (const id of [...initialUrls.keys()]) if (!live.has(id)) initialUrls.delete(id);
+    // A background tab that has not mounted yet still needs its Referer, so this one goes only when the tab is gone.
+    const all = new Set(tabsState.tabs.map((t) => t.id));
+    for (const id of [...initialReferrers.keys()]) if (!all.has(id)) initialReferrers.delete(id);
     const ids = new Set([...Object.keys(getPopups().prompts), ...Object.keys(getPopups().blocked)]);
     for (const id of ids) if (!live.has(id)) setPopups((p) => popupsApi.drop(p, id, 'closed').state);
   }, [tabsState, setPopups]);
@@ -455,13 +460,25 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     });
   }, []);
 
+  // A tab opened from a page sends that page as its Referer on the first load. An opener's address is read when the tab
+  // opens, because the opener moves on afterwards.
+  const rememberReferrer = useCallback(
+    (id: string | null, opener: string | null | undefined, url: string | undefined) => {
+      const cur = tabs.ref.current;
+      const ref = id && opener && cur ? referrerFor(getTab(cur, opener)?.url, url) : null;
+      if (id && ref) initialReferrers.set(id, ref);
+    },
+    [tabs],
+  );
+
   const openTabChecked = useCallback(
     (opts: { url?: string; opener?: string | null; background?: boolean; group?: string | null }) => {
       const r = tabs.open(opts);
       if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
+      else rememberReferrer(r.id, opts.opener, opts.url);
       return r;
     },
-    [tabs, showNotice],
+    [tabs, showNotice, rememberReferrer],
   );
 
   // Loads an address in the active tab. A blank tab has no view yet, so it gets the address and mounts one.
@@ -989,6 +1006,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // ordinary tab, as before.
       if (e.gesture && signInForTab(id)) {
         const r = tabs.openFromTab(id, e.url);
+        rememberReferrer(r.id, id, e.url);
         if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
         return;
       }
@@ -998,6 +1016,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // A tapped pop-up from a sign-in tab opens as a child tab with the bar, with no prompt, whatever the pop-up policy.
       if (e.kind === 'window' && e.gesture && signInForTab(id)) {
         const r = tabs.openFromTab(id, e.url);
+        rememberReferrer(r.id, id, e.url);
         if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
         return;
       }
@@ -1548,6 +1567,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     id={t.id}
                     url={initialUrls.get(t.id) ?? t.url}
                     urlSource={linkTabs.current.has(t.id) ? 'link' : 'typed'}
+                    referrer={initialReferrers.get(t.id)}
                     active={focused && appForeground && t.id === activeId}
                     slot={slotOf(t.id)}
                     offset={swipeX}

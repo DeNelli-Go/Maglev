@@ -35,6 +35,8 @@ const newTabData = (): TabData => ({ page: null, found: [], dismissed: new Set()
 export const tabData = new Map<string, TabData>();
 /** The address each view loaded when it mounted. It never follows the page. */
 export const initialUrls = new Map<string, string>();
+/** The Referer a tab opened from a page sends on its first load (see referrer.ts). Only tabs opened from a page have one. */
+export const initialReferrers = new Map<string, string>();
 
 let popups: PopupsState = emptyPopups();
 let owner: string | null = null;
