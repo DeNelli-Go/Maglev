@@ -4,7 +4,7 @@ import { maglevEngine, type VideoJob, type VideoQueue } from 'maglev-engine';
 import { linkBatchCopy, messageBarCopy, signInCopy } from '../../constants/copy';
 import { useEngineActions } from '../../context/EngineContext';
 import { addedCount, retryableEntries } from '../../utils/videoPlaylist';
-import { batchUndoWindowMs } from '../../utils/undoWindow';
+import { UNDO_BASE_MS, batchUndoWindowMs } from '../../utils/undoWindow';
 import { refreshBatchUndoTimeout } from '../../utils/batchUndoNative';
 import { markSeenQueues, seenQueues } from '../../utils/prefs/seenQueues';
 
@@ -111,9 +111,9 @@ export interface VideoWork {
  * [onAllAdded] runs once per queue that ended with everything in, with whether this screen saw it adding: that is
  * the toast and, when it was seen, the train. [endedInView] is true for one that started and ended between two reads
  * while Transfers stayed focused: Kotlin may have skipped its "Added …" notice for the screen, so the toast says it.
- * Such a queue never becomes a row.
+ * Such a queue never becomes a row. [othersAdding] is true while another batch or playlist is still on the bar.
  */
-export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, endedInView: boolean) => void): VideoWork {
+export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, endedInView: boolean, othersAdding: boolean) => void): VideoWork {
   const [queues, setQueues] = useState<VideoQueue[]>([]);
   const [jobs, setJobs] = useState<VideoJob[]>([]);
   const [retryRefused, setRetryRefused] = useState<Record<string, boolean>>({});
@@ -144,11 +144,9 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
     // An older read that comes back after a newer one would put back what the newer one already moved past.
     if (seq < appliedSeq.current) return;
     appliedSeq.current = seq;
-    if (!res.ok) {
-      setQueues([]);
-      setJobs([]);
-      return;
-    }
+    // A failed read keeps what the last good one showed: emptying the lists for one read would make every adding item
+    // leave and come back as new, which brings back a message bar the person swiped away.
+    if (!res.ok) return;
     const wasLive = live.current;
     const prev = lastRead.current;
     const at = { ...focus.current };
@@ -169,7 +167,10 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
       if (told.has(q.id) || !queueAllAdded(q)) continue;
       told.add(q.id);
       // An Undo says "Removed …" itself; only a real "everything went in" is told.
-      if (q.state !== 'undone') onAllAddedRef.current(q, wasLive.has(q.id), watched && !wasLive.has(q.id) && !(prev?.ids.has(q.id) ?? false));
+      if (q.state !== 'undone') {
+        const othersAdding = res.queues.some((o) => o.id !== q.id && (queueLive(o) || o.state === 'undoing'));
+        onAllAddedRef.current(q, wasLive.has(q.id), watched && !wasLive.has(q.id) && !(prev?.ids.has(q.id) ?? false), othersAdding);
+      }
     }
     setQueues(res.queues);
     setJobs(res.jobs);
@@ -264,15 +265,27 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
       }), [load, withBusy]);
   // Undo always ends on something the person can see. An accepted request only starts the removal on the native side
   // (the bar shows "Removing…"), so "Removed …" is told by load() when the batch is seen done; a refused request says
-  // why, with Try again, since the batch's downloads keep running after a failed Undo.
+  // why, with Try again, since the batch's downloads keep running after a failed Undo. Once the batch's window has
+  // ended the request is not sent: the saved batch may already be forgotten, so the engine would accept and do nothing,
+  // and Try again could never work. That says the links stay, with no Try again.
   const undoRef = useRef<(id: string) => Promise<void>>(async () => {});
+  const queuesRef = useRef(queues);
+  queuesRef.current = queues;
   const undo = useCallback(
     (id: string) =>
       withBusy(id, async () => {
-        const res = await maglevEngine.linkQueueUndo(id).catch(() => ({ ok: false as const }));
+        const q = queuesRef.current.find((o) => o.id === id);
+        if (q && q.state !== 'undoing' && q.state !== 'undone' && !batchCanUndo(q, Date.now())) {
+          showNotice({ message: messageBarCopy.notices.undoEnded, error: true });
+          return;
+        }
+        const res = await maglevEngine.linkQueueUndo(id).catch(() => ({ ok: false as const, code: undefined }));
         if (res.ok) removing.current.add(id);
         await load();
-        if (!res.ok) showNotice({ message: messageBarCopy.notices.undoFailed, actionLabel: messageBarCopy.tryAgain, onAction: () => void undoRef.current(id) });
+        if (res.ok) return;
+        // INVALID_STATE: this list can't be undone at all, so Try again would be refused the same way.
+        if (res.code === 'INVALID_STATE') showNotice({ message: messageBarCopy.notices.undoEnded, error: true });
+        else showNotice({ message: messageBarCopy.notices.undoFailed, actionLabel: messageBarCopy.tryAgain, onAction: () => void undoRef.current(id), error: true }, UNDO_BASE_MS);
       }),
     [load, withBusy, showNotice],
   );

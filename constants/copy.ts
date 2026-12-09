@@ -2383,6 +2383,8 @@ export const messageBarCopy = {
     /** Once, for someone who had blocked the old Problems channel: where those notices went. */
     needsYou: "Videos and links that couldn't be added now send a notification.",
     undoFailed: "Couldn't remove the links you added. Try again.",
+    /** Undo was tapped after the batch's window ended (or on a list that can't be undone): nothing to try again. */
+    undoEnded: 'Undo has ended. The links you added stay.',
     /** A batch or playlist where everything went in: the one toast it gets. */
     added: (n: number, batch: boolean) => {
       const noun = batch ? 'link' : 'video';

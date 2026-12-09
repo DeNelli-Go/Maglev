@@ -79,8 +79,10 @@ const FREE_SPACE_EVERY_MS = 30_000;
 /** The arrival's line, rail and train last as long as the train's run (glide, dock, sparks), then the bar folds. */
 const ARRIVAL_HOLD_MS = TRAIN_MS;
 
-/** The shortest a "went in" toast stays; one with Undo stays for what is left of the batch's Undo window. */
+/** How long a "went in" toast without Undo stays; one with Undo stays for exactly what is left of the batch's window. */
 const ADDED_TOAST_MS = 4000;
+/** Less than this left of the batch's Undo window and the toast offers no Undo. */
+const UNDO_TOAST_MIN_MS = 1000;
 
 /** How far down the list may be scrolled and still count as at its top: the rows for links being added sit there. */
 const AT_TOP_DP = 48;
@@ -276,21 +278,30 @@ export default function TransfersScreen() {
   // The toast's Undo goes through the same path as the bar's and the row's, so it says how it went.
   const undoRef = useRef<(id: string) => Promise<void>>(async () => {});
   const onAllAdded = useCallback(
-    (q: VideoQueue, sawItAdding: boolean, endedInView: boolean) => {
-      const canUndo = batchCanUndo(q, Date.now());
+    (q: VideoQueue, sawItAdding: boolean, endedInView: boolean, othersAdding: boolean) => {
+      const now = Date.now();
+      // The toast offers Undo for exactly what is left of the batch's window, and not at all when less than a second
+      // is left: an Undo that ends before it can be tapped, or outlives the window, only ends in a refusal.
+      const undoLeft = batchCanUndo(q, now) ? (q.createdAt as number) + batchUndoWindowMs() - now : 0;
+      const canUndo = undoLeft >= UNDO_TOAST_MIN_MS;
       // One that ended out of sight with nothing left to undo was told by its notification (or by nobody asking):
       // a late toast for it would be news twice. One that ended between two reads while Transfers stayed in front
       // may have had its notice skipped for the screen, so the toast says it even though no read saw it adding.
       if (!sawItAdding && !canUndo && !endedInView) return;
-      const undoLeft = canUndo ? (q.createdAt as number) + batchUndoWindowMs() - Date.now() : 0;
       showNotice(
         canUndo
-          ? { message: messageBarCopy.notices.added(q.total, !!q.batch), actionLabel: messageBarCopy.undo, onAction: () => void undoRef.current(q.id) }
+          ? {
+              message: messageBarCopy.notices.added(q.total, !!q.batch),
+              actionLabel: messageBarCopy.undo,
+              onAction: () => void undoRef.current(q.id),
+              expiresAt: now + undoLeft,
+            }
           : { message: messageBarCopy.notices.added(q.total, !!q.batch) },
-        Math.max(ADDED_TOAST_MS, undoLeft),
+        canUndo ? undoLeft : ADDED_TOAST_MS,
       );
       // With Remove animations on the arrival still shows: the line with its check and the full rail, with no train.
-      if (sawItAdding && addingVisibleRef.current) setArrival({ id: Date.now(), label: messageBarCopy.arrived(q.total, !!q.batch) });
+      // Not while another batch is still adding: "All 8 links added" and a full rail would stand over its count.
+      if (sawItAdding && !othersAdding && addingVisibleRef.current) setArrival({ id: Date.now(), label: messageBarCopy.arrived(q.total, !!q.batch) });
     },
     [showNotice],
   );
