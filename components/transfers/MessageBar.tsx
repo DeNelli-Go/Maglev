@@ -8,7 +8,7 @@ import { ThemeColors, motion, radius, spacing, touch, type } from '../../constan
 import { messageBarCopy as copy } from '../../constants/copy';
 import { useReduceMotion } from '../motion/useReduceMotion';
 import { PixelIcon } from '../PixelIcon';
-import { BarTrain } from '../brand/BarTrain';
+import { BarTrain, TRAIN_W } from '../brand/BarTrain';
 import { Button } from '../ui';
 import { summaryLine, type MessageItem, type MessageTone } from './messageBarModel';
 
@@ -61,6 +61,8 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
   const [open, setOpen] = useState(false);
   const [width, setWidth] = useState(0);
   const [contentH, setContentH] = useState(0);
+  // The free stretch of the head between the line's text and the chevron: the train's lane, in the card's coordinates.
+  const [lane, setLane] = useState({ x: 0, w: 0 });
 
   // What the bar last showed, kept while it folds away, so it never empties before its height reaches 0.
   const last = useRef({ items, arrival, rail });
@@ -111,6 +113,10 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
   }, [fill, width, reduce, railW]);
 
   const onLayout = useCallback((e: LayoutChangeEvent) => setContentH(e.nativeEvent.layout.height), []);
+  const onLaneLayout = useCallback((e: LayoutChangeEvent) => {
+    const { x, width: w } = e.nativeEvent.layout;
+    setLane((l) => (l.x === x && l.w === w ? l : { x, w }));
+  }, []);
   const onCardLayout = useCallback(
     (e: LayoutChangeEvent) => {
       setWidth(e.nativeEvent.layout.width);
@@ -177,9 +183,20 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
       <View style={styles.pad}>
         <GestureDetector gesture={pan}>
           <Animated.View style={[styles.card, cardStyle]} onLayout={onCardLayout}>
-            {/* The train rides in the head's padding, on the rail, and stops short of the chevron and the gap before it. */}
-            {arriving ? <BarTrain key={(view.arrival as Arrival).id} left={spacing.md} right={spacing.md + CHEVRON + spacing.sm} bottom={RAIL} /> : null}
-            <View onLayout={onLayout}>
+            {/*
+              The train rides only in the lane right of the text, on the rail: it comes in at the lane's straight left
+              edge and docks before the chevron, so it never covers the check or the words. A lane too short for it
+              shows no train; the check and the full rail say it.
+            */}
+            {arriving && lane.w >= TRAIN_W + spacing.md && width > 0 ? (
+              <BarTrain key={(view.arrival as Arrival).id} left={lane.x} right={Math.max(0, width - BORDER * 2 - lane.x - lane.w)} bottom={RAIL} />
+            ) : null}
+            {/*
+              Laid out on its own, not by the card: the card's height follows the animated height, and content measured
+              inside it would be capped by it, so the bar could settle short (a rail over the buttons) or at nothing
+              (with Remove animations on, no line at all). Absolutely placed, it always measures its full height.
+            */}
+            <View onLayout={onLayout} style={styles.content}>
               <Pressable
                 onPress={() => setOpen((o) => !o)}
                 disabled={count === 0}
@@ -197,6 +214,7 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
                 <Text style={[styles.line, { color: lineColor }]} numberOfLines={1}>
                   {line}
                 </Text>
+                <View style={styles.lane} onLayout={onLaneLayout} />
                 {count > 0 ? (
                   <Animated.View style={chevronStyle}>
                     <PixelIcon name="chevron-down" size={CHEVRON} color={colors.textMuted} />
@@ -258,7 +276,11 @@ const makeStyles = (c: ThemeColors) =>
       gap: spacing.sm,
       paddingHorizontal: spacing.md,
     },
-    line: { ...type.body, fontSize: type.size.md, flex: 1 },
+    // The line takes its text's width (ellipsized when long); the lane after it takes the rest.
+    line: { ...type.body, fontSize: type.size.md, flexShrink: 1 },
+    lane: { flex: 1, alignSelf: 'stretch' },
+    // Its bottom padding keeps the rail below the last buttons, never across them.
+    content: { position: 'absolute', top: 0, left: 0, right: 0, paddingBottom: RAIL },
     item: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: c.border },
     title: { ...type.bodyStrong, fontSize: type.size.md },
     body: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },

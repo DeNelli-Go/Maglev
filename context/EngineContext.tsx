@@ -73,6 +73,12 @@ export interface EngineNotice {
   message: string;
   actionLabel?: string;
   onAction?: () => void;
+  /**
+   * Stays its whole time: a notice raised meanwhile waits until it ends instead of replacing it. For an Undo raised by
+   * the person's own swipe, which another notice arriving a moment later (a batch ending) would otherwise swap away
+   * before it can be tapped.
+   */
+  keep?: boolean;
 }
 
 type TapKind = Extract<PendingKind, 'pause' | 'resume'>;
@@ -435,20 +441,54 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const lastSave = useRef(0);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showNotice = useCallback((next: Omit<EngineNotice, 'id'>, autoDismissMs: number | null = ERROR_NOTICE_MS) => {
+  // The kept notice on screen (its id), and the one notice that waits for it to end.
+  const noticeHold = useRef<number | null>(null);
+  const noticeWaiting = useRef<{ next: Omit<EngineNotice, 'id'>; ms: number; at: number } | null>(null);
+  const showWaiting = useRef<() => void>(() => {});
+  const putNotice = useCallback((next: Omit<EngineNotice, 'id'>, autoDismissMs: number | null) => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     noticeTimer.current = null;
     const id = ++noticeSeq.current;
     setNotice({ ...next, id });
+    noticeHold.current = next.keep && autoDismissMs != null ? id : null;
     if (autoDismissMs != null) {
-      noticeTimer.current = setTimeout(() => setNotice((n) => (n && n.id === id ? null : n)), autoDismissMs);
+      noticeTimer.current = setTimeout(() => {
+        setNotice((n) => (n && n.id === id ? null : n));
+        if (noticeHold.current === id) {
+          noticeHold.current = null;
+          showWaiting.current();
+        }
+      }, autoDismissMs);
     }
   }, []);
+  showWaiting.current = () => {
+    const w = noticeWaiting.current;
+    noticeWaiting.current = null;
+    if (!w) return;
+    // An action has a deadline (a batch's Undo window), so it keeps only what is left of its time; a plain one gets all.
+    const left = w.next.onAction ? w.ms - (Date.now() - w.at) : w.ms;
+    if (left > 0) putNotice(w.next, left);
+  };
+
+  const showNotice = useCallback((next: Omit<EngineNotice, 'id'>, autoDismissMs: number | null = ERROR_NOTICE_MS) => {
+    // A kept notice is not replaced while it runs: the newest other notice waits for it. A removal's Undo (no timeout,
+    // it clears itself by id) and another kept notice still go at once.
+    if (noticeHold.current != null && !next.keep && autoDismissMs != null) {
+      noticeWaiting.current = { next, ms: autoDismissMs, at: Date.now() };
+      return;
+    }
+    noticeWaiting.current = null;
+    putNotice(next, autoDismissMs);
+  }, [putNotice]);
 
   const dismissNotice = useCallback(() => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     noticeTimer.current = null;
     setNotice(null);
+    if (noticeHold.current != null) {
+      noticeHold.current = null;
+      showWaiting.current();
+    }
   }, []);
 
   /** Every change to the pending map goes through here, so the ref and React state never disagree. */

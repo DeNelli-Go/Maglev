@@ -12,6 +12,7 @@ import { boostStripModel } from '../../utils/boost';
 import type { LowSpaceWarning } from './lowSpace';
 import { addingKey, barShown, dismissAll, hideable, getDismissed, nextDismissed, setDismissed, stepCounts, subscribeDismissed, undoDismiss, type MessageAction, type MessageItem } from './messageBarModel';
 import { useBoostStatus } from './useBoostStatus';
+import { UNDO_BASE_MS } from '../../utils/undoWindow';
 import { batchCanUndo, batchDone, queueLive, type VideoWork } from './useVideoWork';
 
 /** How often a counting-up adding line moves to its next number. */
@@ -76,7 +77,7 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
   const { stop, stopAccount, undo } = p.work;
   const router = useRouter();
   const { settings } = useSettings();
-  const { showNotice } = useEngineActions();
+  const { showNotice, dismissNotice } = useEngineActions();
   const [boost, readBoost] = useBoostStatus(settings.network.boost.enabled);
   const shownBlocks = useMemo(
     () => (hasTransfers ? visibleBlocks(blocks, { hasUnfinished, hasSeedEligible }) : []),
@@ -212,15 +213,20 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
     // Nothing new to hide: no toast, so there is never an Undo that does nothing.
     if (hidden.length === 0) return;
     setDismissed(dismissAll(before, itemsRef.current));
+    // Kept for the whole Undo window: a batch ending right after the swipe must not swap this toast for its own.
     showNotice(
       {
         message: copy.notices.hidden,
         actionLabel: copy.undo,
-        onAction: () => setDismissed(undoDismiss(getDismissed(), hidden)),
+        onAction: () => {
+          setDismissed(undoDismiss(getDismissed(), hidden));
+          dismissNotice();
+        },
+        keep: true,
       },
-      4000,
+      UNDO_BASE_MS,
     );
-  }, [showNotice]);
+  }, [showNotice, dismissNotice]);
 
   // What the bar draws: every item, except what a swipe hid while a danger item keeps the bar up on its own.
   const drawn = useMemo(() => items.filter((i) => !dismissed.has(i.key)), [items, dismissed]);
