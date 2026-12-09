@@ -2183,6 +2183,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // The page WebView draws for a failed load is raw ("net::ERR_..."), so the screen puts its own over it.
             // A missing host is not a security problem; the page just says so in plain words.
             if (failed == null || error.errorCode == WebViewClient.ERROR_UNSUPPORTED_SCHEME) return
+            // A certificate failure has its own refusal (onReceivedSslError, the security banner), and Safe Browsing
+            // has its own warning: this page is for network trouble only. Deliberate list blocks never get here,
+            // since the blocked page is answered with a blank 200 page, not an error.
+            if (error.errorCode == WebViewClient.ERROR_FAILED_SSL_HANDSHAKE || error.errorCode == WebViewClient.ERROR_UNSAFE_RESOURCE) return
             val kind = when {
                 lookup && isOffline() -> "offline"
                 lookup -> HttpsFirst.notFoundReason(viaRedirect)

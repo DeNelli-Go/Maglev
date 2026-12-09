@@ -98,13 +98,11 @@ const Pressable = withDebugPress(GesturePressable);
 /** The site's pop-up choice in the ⋮ menu: Ask (neither list), Allow (allow list), Block (block list). */
 type PopupSiteMode = 'ask' | 'allow' | 'block';
 
-/** A quiet notice for these, at most one every 5 seconds (the two missing-site notices are exempt). */
+/** A quiet notice for these, at most one every 5 seconds. A missing site is explained by the load-error page. */
 const QUIET_NOTICE: Partial<Record<BrowserRefusalReason, string>> = {
   popup: notices.browser.popup,
   scheme: notices.browser.scheme,
   permission: notices.browser.permission,
-  notFound: notices.browser.notFound,
-  redirectNotFound: notices.browser.redirectNotFound,
 };
 
 /** The words for a note the page view raised. An unknown note falls back to the player note. */
@@ -830,15 +828,6 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     view()?.resetFound().catch(() => {});
   }, [patch, view]);
 
-  // A missing-site notice that arrived while this tab was in the background shows now.
-  useEffect(() => {
-    const d = activeId ? getData(activeId) : null;
-    if (!d?.missing) return;
-    const message = d.missing;
-    patch(activeId, (x) => void (x.missing = undefined));
-    showNotice({ message }, 3000);
-  }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // ---- events from each tab's view (the id is the tab that raised it) ----
   const impl: TabHandlers = {
     onPage: (id, e) => {
@@ -862,15 +851,13 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // The blocked page stays over the empty page it replaced, and goes once the tab is somewhere else.
         if (d.blockedPage && e.url && e.url !== d.blockedPage.url) d.blockedPage = null;
         // A blocked page is the empty page Maglev put in its place: what you were kept from doesn't belong in History.
-        skipRecord = d.crashed || d.refused != null || d.blockedPage != null || d.loadError != null;
+        skipRecord = d.crashed || d.refused != null || d.blockedPage != null || d.loadError != null || e.loadFailed === true;
         if (e.url !== d.lastUrl) {
           const movedDocument = isNewDocument(d.lastUrl, e.url);
           if (d.lastUrl && e.url.split('#', 1)[0] !== d.lastUrl.split('#', 1)[0]) {
             d.blockedRedirects = undefined;
           }
           newDocument = true;
-          // The page went somewhere else, so a notice kept for the failed one no longer applies.
-          d.missing = undefined;
           d.lastUrl = e.url;
           d.notes.clear();
           d.hint = 'idle';
@@ -957,15 +944,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       }
       const message = QUIET_NOTICE[e.reason];
       const now = Date.now();
-      // A missing site is the page's only explanation, so it is never dropped by the limit that quiets pop-up notices.
-      const explainsFailure = e.reason === 'notFound' || e.reason === 'redirectNotFound';
-      // A background tab keeps its explanation until you open it, since nothing else on the page says why it is empty.
-      if (explainsFailure && message && id !== activeIdRef.current) {
-        patch(id, (d) => void (d.missing = message));
-        return;
-      }
-      if (id !== activeIdRef.current || !message || (!explainsFailure && !noticeAllowed(lastNoticeAt.current, now))) return;
-      if (!explainsFailure) lastNoticeAt.current = now;
+      if (id !== activeIdRef.current || !message || !noticeAllowed(lastNoticeAt.current, now)) return;
+      lastNoticeAt.current = now;
       showNotice({ message }, 3000);
     },
     onCrashed: (id) => patch(id, (d) => void (d.crashed = true)),

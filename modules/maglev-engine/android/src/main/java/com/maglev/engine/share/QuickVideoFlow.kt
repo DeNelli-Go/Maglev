@@ -698,8 +698,8 @@ class QuickVideoFlow(
                     preparing -> QuickShareText.GETTING_READY
                     still -> QuickShareText.STILL_READING
                     sharedTitle != null -> waiting
-                    // Download is on while the read runs: it waits for the read, so say what it will save.
-                    !list && via != "page" -> QuickShareText.DOWNLOAD_AFTER_READ
+                    // Only once Download was tapped: the job then waits for the read. Before that nothing is queued.
+                    leaving && !list && via != "page" -> QuickShareText.DOWNLOAD_AFTER_READ
                     else -> null
                 }
                 val slow = phase == Phase.SLOW
