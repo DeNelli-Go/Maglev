@@ -1244,7 +1244,7 @@ export const quickShareCopy = {
     /** A background job whose add the engine refused because the download folder can't be written. */
     storageTitle: "Maglev can't save to your download folder",
     storageBody: 'Pick the folder again in Storage settings.',
-    openStorage: 'Open storage settings',
+    openStorage: 'Storage settings',
     show: 'Show',
     /** Under the quality chips when Download right away is on and Video quality is Ask each time; Change opens the setting. */
     askHint: 'You chose Ask each time for video quality. To download without this card, pick a quality in Settings › Video sites.',

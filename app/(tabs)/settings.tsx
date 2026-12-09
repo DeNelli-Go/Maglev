@@ -113,7 +113,7 @@ function NeedsAttention() {
           key="battery"
           tone="warning"
           title={banners.settings.batteryRestricted.title}
-          actionLabel="Allow background"
+          actionLabel="Allow"
           onAction={() => void maglevEngine.openBatterySettings().then(refreshPermissions)}
         />,
       );

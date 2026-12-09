@@ -134,7 +134,7 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [error, setError] = useState<string | null>(null);
-  // The button under the error, when Open can say what to do next (Show in folder, Pick folder again).
+  // The button under the error, when Open can say what to do next (Show folder, Pick folder again).
   const [errorAction, setErrorAction] = useState<{ label: string; run: () => void } | null>(null);
   const [busy, setBusy] = useState(false);
   // Open can take a while (the installer, a slow provider). Only close if the same file is still the open sheet then.
