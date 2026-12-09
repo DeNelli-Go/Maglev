@@ -477,16 +477,17 @@ const ALL_SETTINGS: SettingEntry[] = [
     "font size",
   ],
   ),
-  // The row is named "Download page"; the ListRow title matches, so opening it scrolls to the row and does not open the sheet.
+  // The row is named "Download page look"; the ListRow title matches, so opening it scrolls to the row and does not open the sheet.
   e(
     "appearance-transfer-details",
-    "Download page",
+    "Download page look",
     "interface",
     "Appearance",
     [
       "compact",
       "detailed",
       "download page",
+      "download page look",
       "transfer page",
       "details",
       "stats",
