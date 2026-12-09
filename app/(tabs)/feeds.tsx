@@ -30,6 +30,7 @@ import {
 import { syncFeedAutomationToNative } from '../../utils/prefs/feedAutomation';
 import { banners, empty } from '../../constants/copy';
 import { RefreshTrain } from '../../components/transfers/RefreshTrain';
+import { HIDDEN_SPINNER_OFFSET } from '../../constants/touches';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 
@@ -400,7 +401,7 @@ export default function FeedsScreen() {
         contentContainerStyle={styles.list}
         refreshControl={
           // The platform spinner is invisible: the Maglev train above the list is the indicator, as in Transfers.
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" progressViewOffset={HIDDEN_SPINNER_OFFSET} />
         }
         keyboardShouldPersistTaps="handled"
         initialNumToRender={12}

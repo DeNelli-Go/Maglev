@@ -113,7 +113,7 @@ export default function VideoSitesSettings() {
       <Card>
         <ChipGroup
           label="Save as"
-          caption="Used for video links. Audio uses the audio settings below."
+          caption="Used for video links. Audio uses the audio settings below. Links from music sites always start on Audio."
           options={TYPES}
           value={prefs.videoType}
           onChange={(videoType) => setPrefs({ videoType })}

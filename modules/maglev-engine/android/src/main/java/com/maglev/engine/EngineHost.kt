@@ -50,6 +50,7 @@ import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.storage.Mp3Converter
 import com.maglev.engine.storage.Mp3Route
 import com.maglev.engine.storage.OpusRoute
+import com.maglev.engine.storage.M4aRoute
 import com.maglev.engine.storage.StreamMuxer
 import com.maglev.engine.util.Json
 import com.maglev.engine.util.TorrentFetcher
@@ -1240,7 +1241,7 @@ object EngineHost {
                     val rel = files.singleOrNull()?.get("path") as? String
                     if (folder != null && rel != null) {
                         val uri = viewUri(c, folder, rel, id, sortedInto)
-                        if (uri != null) open = Notifications.openFileAction(c, id, uri, SafStorageManager.mimeFor(rel))
+                        if (uri != null) open = Notifications.openFileAction(c, id, uri, SafStorageManager.intentMimeFor(rel))
                     }
                 }
             } catch (t: Throwable) {
@@ -1267,7 +1268,7 @@ object EngineHost {
         return if (prefix != null && !rel.startsWith("$prefix/")) listOf("$prefix/$rel", rel) else listOf(rel)
     }
 
-    /** Same resolution as FileActions.openFile: FileProvider for a POSIX path, else the SAF tree. */
+    /** Same resolution as FileActions.open: FileProvider for a POSIX path, else the SAF tree. */
     private fun viewUri(c: Context, folder: String, rel: String, key: String? = null, sortedInto: String? = null): Uri? {
         val f = File(folder, rel)
         if (f.exists()) {
@@ -1847,7 +1848,8 @@ object EngineHost {
                     if (SafStorageManager.readIntoStaging(c, tree, treeRel, File(folder, rel), Json.long(f["length"]))) read++
                 }
             }
-            if (read > 0) call { NativeCore.nativeRecheck(id) }
+            // Maglev's own check, not the user's: it must not let a torrent held for missing files go.
+            if (read > 0) call { NativeCore.nativeRecheck(id, false) }
         } catch (t: Throwable) {
             Log.w(TAG, "could not read the folder's files into staging", t)
         } finally {
@@ -2897,7 +2899,9 @@ object EngineHost {
                             Log.i(TAG, "extractAudio ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
-                    convert = { src, o, spec ->
+                    stillWanted = { muxTracker.isWaiting(job.id) },
+                    convert = convert@{ src, o, spec ->
+                        if (spec.format == "m4a") return@convert saveM4a(c, job.id, src, o, spec)
                         val opus = spec.format == "opus"
                         if (c == null) throw StreamMuxer.MuxException(if (opus) OpusRoute.FAILED else Mp3Route.FAILED)
                         val stillWanted = { muxTracker.isWaiting(job.id) }
@@ -2931,6 +2935,7 @@ object EngineHost {
                         } finally {
                             mp3Slot.release()
                         }
+                        false
                     },
                 )
                 // A finished conversion no longer needs its picture; a failed one keeps it for Retry.
@@ -2940,6 +2945,29 @@ object EngineHost {
                 pollNow()
             }
         }
+    }
+
+    /**
+     * Saves an M4A download's sound with its tags (title, artist, album, track number, cover) through [M4aRoute]. No
+     * decoder runs, so it doesn't wait for the conversion slot. Without tags it saves the sound as before tags existed.
+     * True when the downloaded part itself was moved into place (see [M4aRoute.Report.moved]).
+     */
+    private fun saveM4a(c: Context?, id: String, src: File, o: File, spec: AudioConvert): Boolean {
+        // No context, no temp-file route: fail as MP3 and Opus do, rather than write the real name in place.
+        if (c == null) throw StreamMuxer.MuxException(StreamMuxer.failedMessage(true))
+        // Only a picture Maglev made for this download is read; anything else is ignored.
+        val cover = Mp3Converter.prepareCover(
+            spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
+        )
+        val r = M4aRoute.convert(
+            c, id, src, o,
+            M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover),
+            spec.asIs,
+            isCancelled = { !muxTracker.isWaiting(id) },
+            onProgress = { p -> NativeCore.nativeMuxProgress(id, p) },
+        )
+        Log.i(TAG, "m4a $id: ${r.bytes / 1024} KiB via ${r.route}, tagged ${r.tagged}")
+        return r.moved
     }
 
     fun addDownload(url: String, options: Map<String, Any?>): Map<String, Any?> {
@@ -2971,10 +2999,10 @@ object EngineHost {
         if (c != null && !opts.containsKey("stream_chunks") && (opts.containsKey("stream") || opts.containsKey("parts"))) {
             opts["stream_chunks"] = com.maglev.engine.share.QuickSharePrefs.streamChunks(c)
         }
-        // An MP3's or Opus file's cover is copied to a file of this download's own: the caller may hand over the shared
+        // A sound file's cover is copied to a file of this download's own: the caller may hand over the shared
         // thumbnail, which the list still shows after the download is gone and which another download may use too.
         var ownCover: String? = null
-        if (c != null && (opts["audio_format"] == "mp3" || opts["audio_format"] == "opus")) {
+        if (c != null && (opts["audio_format"] == "mp3" || opts["audio_format"] == "opus" || opts["audio_format"] == "m4a")) {
             ownCover = Mp3Converter.adoptCover(c, opts["audio_cover_path"] as? String)
             if (ownCover != null) opts["audio_cover_path"] = ownCover else opts.remove("audio_cover_path")
         }
@@ -3186,7 +3214,7 @@ object EngineHost {
     private fun openActionFor(c: Context, id: String, name: String, folder: String?, sortedInto: String?) = try {
         val uri = (if (folder != null) viewUri(c, folder, name, DL_PREFIX + id, sortedInto) else null)
             ?: StorageManager.copiedUri(c, DL_PREFIX + id)?.let { Uri.parse(it) }
-        if (uri != null) Notifications.openFileAction(c, id, uri, SafStorageManager.mimeFor(name)) else null
+        if (uri != null) Notifications.openFileAction(c, id, uri, SafStorageManager.intentMimeFor(name)) else null
     } catch (t: Throwable) { Log.w(TAG, "open action failed", t); null }
 
     /**
@@ -3500,6 +3528,10 @@ object EngineHost {
     private fun fileLocation(id: String, fileIndex: Int): Triple<String, String, String?>? {
         val d = call { NativeCore.nativeGetDetail(id) }
         if (!isOk(d)) return null
+        return fileLocationIn(d, fileIndex)
+    }
+
+    private fun fileLocationIn(d: Map<String, Any?>, fileIndex: Int): Triple<String, String, String?>? {
         @Suppress("UNCHECKED_CAST")
         val snap = d["snapshot"] as? Map<String, Any?> ?: return null
         val folder = snap["output_folder"] as? String ?: return null
@@ -3521,13 +3553,36 @@ object EngineHost {
         return if (err == null) linkedMapOf("ok" to true) else Json.failure("NOT_FOUND", err)
     }
 
-    fun openFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact, tree -> FileActions.openFile(c, f, r, alt, exact, tree) }
+    /**
+     * Opens one torrent file with the app the phone picks (an APK goes to the system installer).
+     * Errors: NOT_FOUND (the file is gone), PERMISSION (Maglev can't read the folder it is in), NO_APP (no app
+     * handles its type). An APK goes to the system installer, which asks about "Install unknown apps" itself.
+     */
+    fun openFile(id: String, fileIndex: Int): Map<String, Any?> {
+        val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
+        val d = call { NativeCore.nativeGetDetail(id) }
+        if (!isOk(d)) return d
+        val loc = fileLocationIn(d, fileIndex) ?: return Json.failure("NOT_FOUND", "File not found")
+        val recorded = StorageManager.copiedFiles(c, id)
+        val sortedRel = if (recorded != null) recorded[loc.second]
+            else safRelCandidates(c, id, loc.second, loc.third).firstOrNull { it != loc.second }
+        return openOutcome(FileActions.open(c, loc.first, loc.second, sortedRel, recorded != null, StorageManager.copiedFilesTree(c, id)))
+    }
+
+    private fun openOutcome(r: FileActions.OpenResult): Map<String, Any?> = when (r) {
+        FileActions.OpenResult.Opened -> linkedMapOf("ok" to true)
+        FileActions.OpenResult.NoApp -> Json.failure("NO_APP", "No app on this phone can open this file")
+        is FileActions.OpenResult.NoAccess -> Json.failure("PERMISSION", r.message)
+        FileActions.OpenResult.Refused -> Json.failure("OPEN_FAILED", "The other app wouldn't take the file")
+        is FileActions.OpenResult.Failed -> Json.failure("NOT_FOUND", r.message)
+    }
     fun shareFile(id: String, fileIndex: Int) = fileAction(id, fileIndex) { c, f, r, alt, exact, tree -> FileActions.shareFile(c, f, r, alt, exact, tree) }
 
     /**
      * Opens a finished link download with the app the phone picks. Same file resolution as
      * [openFile]: FileProvider for a POSIX path, else the SAF tree once the staged copy was moved there.
-     * Errors: NOT_FOUND (unknown id, or the file is gone), INVALID_STATE (not finished), NO_APP.
+     * Errors: NOT_FOUND (unknown id, or the file is gone), INVALID_STATE (not finished), NO_APP,
+     * PERMISSION (Maglev can't read the folder it is in).
      */
     fun openDownload(id: String): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
@@ -3547,11 +3602,7 @@ object EngineHost {
         } else {
             FileActions.open(c, folder, name)
         }
-        return when (val r = result) {
-            FileActions.OpenResult.Opened -> linkedMapOf("ok" to true)
-            FileActions.OpenResult.NoApp -> Json.failure("NO_APP", "No app on this phone can open this file")
-            is FileActions.OpenResult.Failed -> Json.failure("NOT_FOUND", r.message)
-        }
+        return openOutcome(result)
     }
 
 

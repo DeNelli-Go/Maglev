@@ -104,6 +104,21 @@ pub(super) async fn fetch_exact_source(url: &str, proxy: Option<&str>) -> Result
     Ok(Bytes::from(body))
 }
 
+/// What an add answers while another transfer holds one of its files.
+const FILES_BUSY: &str = "Another transfer is using these files.";
+/// A magnet's or a debrid hand-over's add tries again after this, then twice as long each time up to the most.
+const PENDING_BUSY_FIRST_WAIT: Duration = Duration::from_millis(250);
+const PENDING_BUSY_MAX_WAIT: Duration = Duration::from_secs(5);
+
+fn files_busy() -> EngineError {
+    EngineError::new(ErrorCode::InvalidState, FILES_BUSY)
+}
+
+/// True for the refusal `files_busy` makes: the add waits for the other transfer instead of failing.
+fn is_files_busy(e: &EngineError) -> bool {
+    e.code == ErrorCode::InvalidState && e.message == FILES_BUSY
+}
+
 impl MaglevEngine {
     // ---- adding ---------------------------------------------------------------------------------
 
@@ -389,6 +404,15 @@ impl MaglevEngine {
             .filter(|f| only_files.as_ref().is_none_or(|o| o.contains(&(f.index as usize))))
             .map(|f| (f.index as u32, f.path.clone(), f.length))
             .collect();
+        // The included files are claimed from the first look at them until librqbit has opened them, the same claim a
+        // take-over (of another torrent, or a file link) holds while it swaps a file. Whichever comes second waits, so
+        // librqbit never opens a file in the middle of a swap and a swap never starts under an add that has looked.
+        // Refused here, no file is opened, held or written; only the type folder the add sorts into may exist by now.
+        // The add can be tried again once the other one ends (`run_pending` does that on its own).
+        let keys: Vec<String> = rel.iter().map(|p| crate::takeover::claim_key(&dir.join(p))).collect();
+        let Some(_claim) = crate::takeover::claim(keys) else {
+            return Err(files_busy());
+        };
         // Looked at by name and size before librqbit opens anything: the counts for the sheet, and which files are
         // Maglev's own (their check result decides below whether the torrent may start).
         let (existing, own) = existing_in(&dir, &indexed, &can_open_for_write);
@@ -752,11 +776,21 @@ impl MaglevEngine {
                 // has no such read after it.
                 keep_missing_files: false,
             };
-            // Removed, or answered differently, while the metadata was being read: add nothing.
-            if !self.pending_still_wanted(&id, &pending) {
-                return Err(EngineError::not_found());
+            // Another transfer holding one of these files is a wait, not an error: tried again, a little later each
+            // time, until it lets go. Removed, or answered differently, meanwhile: add nothing.
+            let mut wait = PENDING_BUSY_FIRST_WAIT;
+            loop {
+                if !self.pending_still_wanted(&id, &pending) {
+                    return Err(EngineError::not_found());
+                }
+                match self.add_resolved(&resolved, &opts).await {
+                    Err(e) if is_files_busy(&e) => {
+                        tokio::time::sleep(wait).await;
+                        wait = (wait * 2).min(PENDING_BUSY_MAX_WAIT);
+                    }
+                    other => break other,
+                }
             }
-            self.add_resolved(&resolved, &opts).await
         }
         .await;
         let mut held_copy: Option<PathBuf> = None;
@@ -975,10 +1009,21 @@ impl MaglevEngine {
                 let json = serde_json::to_string(&indices).map_err(|_| bad_indices())?;
                 self.remove_files(&id, &json)?;
                 let stats = h.stats();
-                let found = self
-                    .judge_files(&id, &h, &stats)
-                    .and_then(|(_, states)| rollup(&states));
+                let judged = self.judge_files(&id, &h, &stats).map(|(_, states)| states);
+                let found = judged.as_deref().and_then(rollup);
                 self.set_meta_health(&id, found);
+                // An answer: the count starts again from the files still gone, without the ones just removed.
+                let still: Vec<u32> = judged
+                    .iter()
+                    .flatten()
+                    .filter(|(_, s)| *s == FileState::Missing)
+                    .map(|(i, _)| *i)
+                    .collect();
+                self.meta.lock().update(&id, |m| {
+                    m.missing.clear();
+                    grow_missing(m, &still);
+                });
+                self.save_meta();
             }
             "again" => {
                 let indices = parse_indices()?;
@@ -987,14 +1032,21 @@ impl MaglevEngine {
                 // Progress went down on purpose; the snapshot of those files is stale.
                 // A resume that found the files gone left a FILES_MISSING error behind; the planner
                 // never restarts an errored torrent, so it would stay stopped after "Download again".
+                // The tag, the count and the pause the tag left go in one update, so no tick sees the torrent let go
+                // while still tagged. A seed-limit stop goes too (waived until finished again); a pause by the user
+                // stays (`release_for_download`).
                 self.meta.lock().update(&id, |m| {
                     m.max_progress_bytes = 0;
                     if m.last_error.as_ref().map(|e| e.code) == Some(ErrorCode::FilesMissing) {
                         m.last_error = None;
                     }
+                    m.health = None;
+                    m.lost_files.clear();
+                    m.missing.clear();
+                    release_for_download(m);
                 });
+                self.save_meta();
                 self.forget_file_snapshot(&id);
-                self.set_meta_health(&id, None);
             }
             "folder" => {
                 self.refuse_folder_change_if_debrid_owns(&id)?;
@@ -1028,7 +1080,7 @@ impl MaglevEngine {
                             "Those files still aren't in that folder.",
                         ));
                     }
-                    self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None))??;
+                    self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None, false))??;
                 } else {
                     // Checked like an add: never write into an earlier install's files or a folder Maglev
                     // can't write, so the torrent is never left without a folder.
@@ -1042,7 +1094,7 @@ impl MaglevEngine {
                     // pieces already there are kept. The old files stay where they are.
                     self.run(
                         DELETE_TIMEOUT,
-                        self.recheck_async(&id, hash, &h, Some(target.to_string_lossy().into_owned())),
+                        self.recheck_async(&id, hash, &h, Some(target.to_string_lossy().into_owned()), false),
                     )??;
                     let old = current.to_string_lossy().into_owned();
                     self.meta.lock().update(&id, |m| m.old_folder = Some(old));
@@ -1050,7 +1102,7 @@ impl MaglevEngine {
                 self.set_meta_health(&id, None);
             }
             "recheck" => {
-                self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None))??;
+                self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None, true))??;
                 self.set_meta_health(&id, None);
             }
             // The answer to `files_mismatch`: files that were there and match nothing. Skip them leaves them exactly

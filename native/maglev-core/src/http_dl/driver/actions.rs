@@ -136,6 +136,9 @@ impl Downloads {
                     title: clip_text(opts.audio_title.as_deref(), 200),
                     artist: clip_text(opts.audio_artist.as_deref(), 200),
                     cover_path: opts.audio_cover_path.clone().unwrap_or_default(),
+                    album: clip_text(opts.audio_album.as_deref(), 200),
+                    track: opts.audio_track.unwrap_or(0).min(u16::MAX as u32),
+                    as_is: opts.audio_as_is,
                 }),
                 timing: Timing::new(),
                 stream: opts.stream.as_ref().map(|s| StreamRec {

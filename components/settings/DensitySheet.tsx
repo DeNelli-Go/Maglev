@@ -38,7 +38,7 @@ export function DensitySheet({ visible, onClose, value, onChange }: DensitySheet
     <Sheet
       visible={visible}
       onClose={onClose}
-      title="Download page"
+      title="Download page look"
       subtitle="How much you see when you tap a download in Transfers. The buttons and files are the same in both."
       testID="density-sheet"
       scroll={false}
@@ -50,7 +50,7 @@ export function DensitySheet({ visible, onClose, value, onChange }: DensitySheet
             <SegmentedControl<PreviewKind> options={KINDS} value={kind} onChange={setKind} accessibilityLabel="Preview" />
           </View>
         </View>
-        <View style={s.cards} accessibilityRole="radiogroup" accessibilityLabel="Download page">
+        <View style={s.cards} accessibilityRole="radiogroup" accessibilityLabel="Download page look">
           {OPTIONS.map((o) => {
             const selected = value === o.value;
             return (

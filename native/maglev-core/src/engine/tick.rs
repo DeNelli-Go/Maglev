@@ -60,9 +60,9 @@ impl MaglevEngine {
         *self.tick_task.lock() = Some(jh);
     }
 
-    /// Output folder join of every included, non-padding file; true when one is gone from disk
-    /// although the torrent had verified data before.
-    pub(super) fn files_missing(&self, id: &str, h: &Handle20) -> Option<ErrorInfo> {
+    /// Output folder join of every included, non-padding file: the indices of the ones gone from disk although
+    /// the torrent had verified data in them before. The paths that tag `files_missing` count these for the card.
+    pub(super) fn missing_files_now(&self, id: &str, h: &Handle20) -> Vec<u32> {
         let had_progress = self
             .meta
             .lock()
@@ -71,35 +71,30 @@ impl MaglevEngine {
             .unwrap_or(false);
         let lost = self.lost_files(id);
         if !had_progress && lost.is_empty() {
-            return None;
+            return Vec::new();
         }
         let only = h.only_files();
         let folder = h.output_folder().to_path_buf();
         // Per-file verified bytes; empty while the torrent is checking or in error. A file with no
         // verified bytes is not "missing": it is made again by its first write.
         let progress = h.stats().file_progress;
-        let missing = h
-            .with_metadata(|m| {
-                m.file_infos.iter().enumerate().any(|(i, fi)| {
+        h.with_metadata(|m| {
+            m.file_infos
+                .iter()
+                .enumerate()
+                .filter(|(i, fi)| {
                     !fi.attrs.padding
                         && fi.len > 0
-                        && only.as_ref().map(|o| o.contains(&i)).unwrap_or(true)
+                        && only.as_ref().map(|o| o.contains(i)).unwrap_or(true)
                         && (progress.is_empty()
-                            || progress.get(i).copied().unwrap_or(0) > 0
-                            || lost.contains(&(i as u32)))
+                            || progress.get(*i).copied().unwrap_or(0) > 0
+                            || lost.contains(&(*i as u32)))
                         && !folder.join(&fi.relative_filename).exists()
                 })
-            })
-            .unwrap_or(false);
-        if missing {
-            Some(ErrorInfo {
-                code: ErrorCode::FilesMissing,
-                message: "Some downloaded files are missing. Recheck to download them again."
-                    .to_string(),
-            })
-        } else {
-            None
-        }
+                .map(|(i, _)| i as u32)
+                .collect()
+        })
+        .unwrap_or_default()
     }
 
     pub(super) async fn ensure_paused(&self, h: &Handle20) {
@@ -190,10 +185,12 @@ impl MaglevEngine {
                         return;
                     }
                     // Files gone: Needs your choice, never a silent restart that makes them again.
-                    if self.files_missing(&id, h).is_some() {
+                    let gone = self.missing_files_now(&id, h);
+                    if !gone.is_empty() {
                         self.meta.lock().update(&id, |m| {
                             if m.user_gen == expected {
                                 m.health = Some(HEALTH_FILES_MISSING.to_string());
+                                grow_missing(m, &gone);
                                 m.queued = false;
                             }
                         });
@@ -281,6 +278,11 @@ impl MaglevEngine {
                 // "Resume anyway" ends when the download finishes.
                 if m.allowed_anyway && stats.finished && !m.allowed_anyway_seeding {
                     m.allowed_anyway = false;
+                }
+                // A seed-limit waiver given so missing files could download ends once they are back. Only a checked
+                // torrent's "finished" counts, never one still being checked after a Recheck.
+                if matches!(rq, RqState::Live | RqState::Paused) {
+                    end_download_waiver(m, stats.finished);
                 }
 
                 let prev_uploaded = m.uploaded_base.saturating_add(m.last_uploaded_seen);
