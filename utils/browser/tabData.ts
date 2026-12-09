@@ -79,7 +79,6 @@ export function setViewOwner(id: string): void {
   owner = id;
   // The views of the old owner are going away and the new owner mounts fresh ones at each tab's current address.
   initialUrls.clear();
-  initialReferrers.clear();
   tabData.clear();
   notifyTabData();
 }
@@ -88,7 +87,6 @@ export function releaseViewOwner(id: string): void {
   if (owner !== id) return;
   owner = null;
   initialUrls.clear();
-  initialReferrers.clear();
   tabData.clear();
   notifyTabData();
 }

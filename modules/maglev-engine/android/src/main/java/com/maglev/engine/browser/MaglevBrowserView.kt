@@ -167,6 +167,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var pendingUrl: String? = null
     private var requestedUrl: String? = null
     private var firstReferrer: String? = null
+    /** The first load has gone out with the referrer: the next load of any kind, and the end of this one, drop it. */
+    private var referrerSent = false
 
     // 24.10. Main thread only.
     private var active = true
@@ -385,6 +387,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     fun setReferrer(value: String?) {
         firstReferrer = value?.takeIf { it.isNotEmpty() }
+        referrerSent = false
     }
 
     /** The tab id, read before the first load to find a saved page state (TabStates). */
@@ -502,13 +505,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     private fun referrerFor(url: String): String? {
         val ref = firstReferrer ?: return null
-        val wanted = requestedUrl?.substringBefore('#')?.removePrefix("http://")?.removePrefix("https://")
-        val got = url.substringBefore('#').removePrefix("http://").removePrefix("https://")
-        if (wanted == null || wanted != got) {
+        // Host and path only: the address may have lost tracking parameters on the way (withoutTracking), and the
+        // scheme may be the https try of an http address.
+        fun bare(u: String) = u.substringBefore('#').substringBefore('?').removePrefix("http://").removePrefix("https://")
+        val wanted = requestedUrl?.let(::bare)
+        if (referrerSent || wanted == null || wanted != bare(url)) {
             firstReferrer = null
             return null
         }
         if (ref.startsWith("https://", ignoreCase = true) && url.startsWith("http://", ignoreCase = true)) return null
+        referrerSent = true
         return ref
     }
 
@@ -2248,6 +2254,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             loading = false
             progress = 100
             loadedOnce = true
+            if (referrerSent) firstReferrer = null
             endTryIfCommitted(url)
             if (!firstLoadDone) {
                 firstLoadDone = true

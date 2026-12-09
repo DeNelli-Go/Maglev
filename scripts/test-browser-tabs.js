@@ -402,10 +402,12 @@ async function main() {
 
   console.log('Referrer for a tab opened from a page');
   const { referrerFor } = await import(path.join(__dirname, '..', 'utils/browser/referrer.ts'));
-  check('opener page is the referrer, fragment dropped', referrerFor('https://a.com/watch?v=1#t=5', 'https://player.b.com/e/1') === 'https://a.com/watch?v=1');
-  check('sign-in details dropped', referrerFor('https://u:p@a.com/x', 'https://b.com/') === 'https://a.com/x');
+  check('same origin sends the full address, fragment dropped', referrerFor('https://a.com/watch?v=1#t=5', 'https://a.com/e/1') === 'https://a.com/watch?v=1');
+  check('another origin sends the origin only', referrerFor('https://a.com/watch?v=1#t=5', 'https://player.b.com/e/1') === 'https://a.com/');
+  check('a subdomain is another origin', referrerFor('https://a.com/x', 'https://www.a.com/y') === 'https://a.com/');
+  check('sign-in details dropped', referrerFor('https://u:p@a.com/x', 'https://a.com/y') === 'https://a.com/x' && !String(referrerFor('https://u:p@a.com/x', 'https://b.com/')).includes('p@'));
   check('https to http sends nothing', referrerFor('https://a.com/x', 'http://b.com/') === null);
-  check('http to https and http to http are kept', referrerFor('http://a.com/x', 'https://b.com/') === 'http://a.com/x' && referrerFor('http://a.com/x', 'http://b.com/') === 'http://a.com/x');
+  check('http to https and http to http are kept', referrerFor('http://a.com/x', 'https://b.com/') === 'http://a.com/' && referrerFor('http://a.com/x', 'http://a.com/y') === 'http://a.com/x');
   check('no opener, blank opener or non-web addresses send nothing', referrerFor(null, 'https://b.com/') === null && referrerFor('', 'https://b.com/') === null && referrerFor('about:blank', 'https://b.com/') === null && referrerFor('https://a.com/', 'magnet:?xt=1') === null && referrerFor('nonsense', 'https://b.com/') === null);
 
   if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
