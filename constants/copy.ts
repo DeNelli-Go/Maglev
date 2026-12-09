@@ -2049,7 +2049,7 @@ export const videoSitesCopy = {
   embedInVideo: {
     title: 'Put subtitles, cover and chapters in the video',
     caption:
-      'When Maglev joins a video and its sound, the file also gets its title, channel, date, cover, chapters and the subtitles you pick. Subtitles are still saved as their own file too.',
+      'Joined videos get their title, channel, date, cover, chapters and the subtitles you pick inside the file. Subtitles are still saved as their own file too.',
   },
 } as const;
 

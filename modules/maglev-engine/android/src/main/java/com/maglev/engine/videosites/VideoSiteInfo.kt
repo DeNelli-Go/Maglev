@@ -704,9 +704,10 @@ object VideoSiteInfo {
         } else if (o.extractAudio) {
             opts["extractAudio"] = true
         }
-        // A video carries its title, channel, date, description, chapters and picture inside the file when the setting
-        // says so (Kotlin checks it when the download is added).
-        if (!o.audioOnly && !o.extractAudio) videoTagOptions(info).takeIf { it.isNotEmpty() }?.let { opts["videoTags"] = it }
+        // A video Maglev joins (two parts) or rewraps (a stream) carries its title, channel, date, description, chapters
+        // and picture inside the file when the setting says so (Kotlin checks it when the download is added). One file
+        // saved as the site sent it is never rewritten, so it gets none, as on Download options.
+        if (!o.audioOnly && !o.extractAudio && (o.audio != null || o.stream != null)) videoTagOptions(info).takeIf { it.isNotEmpty() }?.let { opts["videoTags"] = it }
         return opts
     }
 
