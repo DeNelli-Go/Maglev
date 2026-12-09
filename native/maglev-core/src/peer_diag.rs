@@ -212,6 +212,19 @@ mod tests {
         assert_eq!(classify(&Error::Timeout("connecting"), true), Outcome::AfterHandshake);
     }
 
+    /// The librqbit patch that saves completed pieces every few seconds (hunk 32), so a killed process (an app
+    /// update) loses at most that much, not up to 16 MiB.
+    #[test]
+    fn bitfield_is_saved_by_size_or_every_few_seconds() {
+        use librqbit::maglev_diag::{bitv_flush_due, FLUSH_BITV_EVERY, FLUSH_BITV_EVERY_BYTES};
+        use std::time::Duration;
+        assert!(!bitv_flush_due(0, Duration::from_secs(3600)), "nothing new, nothing to save");
+        assert!(!bitv_flush_due(1, FLUSH_BITV_EVERY - Duration::from_millis(1)));
+        assert!(bitv_flush_due(1, FLUSH_BITV_EVERY), "a slow download still saves every few seconds");
+        assert!(bitv_flush_due(FLUSH_BITV_EVERY_BYTES, Duration::ZERO), "a fast one saves by size as before");
+        assert!(FLUSH_BITV_EVERY <= Duration::from_secs(10));
+    }
+
     #[test]
     fn half_open_is_two_thirds_of_the_peer_limit_and_never_zero() {
         assert_eq!(half_open_limit(60), 40);

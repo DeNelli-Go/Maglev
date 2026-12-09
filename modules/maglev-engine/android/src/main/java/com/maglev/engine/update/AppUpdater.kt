@@ -49,6 +49,10 @@ object AppUpdater {
     private const val PROGRESS_EVERY_MS = 250L
     private const val PREFS = "maglev_update"
     private const val KEY_INSTALLING = "installing_version"
+    /** When the install now running was started from the open app (the Update button), in ms; 0 or absent otherwise. */
+    private const val KEY_RELAUNCH_AT = "relaunch_at"
+    /** The confirm screen can wait a while; an install finishing later than this was not the tap the user just made. */
+    private const val RELAUNCH_WINDOW_MS = 15 * 60 * 1000L
 
     /** Set by MaglevEngineModule on activity foreground and background. */
     @Volatile
@@ -601,6 +605,9 @@ object AppUpdater {
                     (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
                 val pi = PendingIntent.getBroadcast(context, id, intent, flags)
                 setInstalling(context, version)
+                // Only an install started from the open app brings Maglev back after it; a background or notification
+                // install, and any update from another store, never opens the app on its own.
+                prefs(context).edit().putLong(KEY_RELAUNCH_AT, if (inForeground) System.currentTimeMillis() else 0L).apply()
                 UpdateStore.setInstalling(context, UpdateStore.Installing(code, sha, offer?.mode ?: UpdatePicker.MODE_BACKUP, file.absolutePath, id))
                 session.commit(pi.intentSender)
             }
@@ -659,7 +666,26 @@ object AppUpdater {
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun setInstalling(context: Context, version: String?) {
-        prefs(context).edit().apply { if (version == null) remove(KEY_INSTALLING) else putString(KEY_INSTALLING, version) }.apply()
+        prefs(context).edit().apply {
+            if (version == null) {
+                remove(KEY_INSTALLING)
+                remove(KEY_RELAUNCH_AT)
+            } else {
+                putString(KEY_INSTALLING, version)
+            }
+        }.apply()
+    }
+
+    /**
+     * True once, right after the update, when the user started it from the open app in the last [RELAUNCH_WINDOW_MS].
+     * The mark is cleared either way. Read by [UpdateReplacedReceiver] before it clears the installing version.
+     */
+    fun takeRelaunch(context: Context): Boolean {
+        val p = prefs(context)
+        val at = p.getLong(KEY_RELAUNCH_AT, 0L)
+        p.edit().remove(KEY_RELAUNCH_AT).apply()
+        val age = System.currentTimeMillis() - at
+        return at > 0L && age in 0..RELAUNCH_WINDOW_MS
     }
 
     fun installingVersion(context: Context): String? = prefs(context).getString(KEY_INSTALLING, null)

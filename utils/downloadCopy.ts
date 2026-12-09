@@ -9,6 +9,8 @@ import { doneLead } from './stats/format.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
+import { isVideoSiteUrl } from './videoSites.ts';
+import { scrubUrl } from './backup/format.ts';
 import { isApk } from './fileKind.ts';
 import { canInstallApks } from './installFlag.ts';
 import { audioCopy, existingFile, sortByTypeCopy } from '../constants/copy.ts';
@@ -51,6 +53,8 @@ const LAN_ADDRESS_TEXT = 'This address points to a device on your network.';
 const LAN_ADDRESS_BODY = "If it's your own server, allow this device. Only do this for devices you trust.";
 const POLICY_BLOCKED_TEXT = 'Blocked by your Wi-Fi-only or VPN setting.';
 const PERMISSION_TEXT = "Maglev can't write to that folder.";
+/** The card line for it: the full sentence is wider than the row once the amount sits beside it. */
+const PERMISSION_CARD = "Can't write to folder";
 export const WIFI_ANYWAY_NOTE = 'Just this one. Wi-Fi only stays on.';
 const NOT_A_FILE_BODY =
   'This is a web page, not a file. On the page, long-press the download button, tap Copy link address, then paste it here.';
@@ -335,6 +339,8 @@ export function downloadStatus(
     }
     case 'finished':
       if (d.copyFailed) return mk(COPY_FAILED_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, COPY_FAILED_TEXT);
+      // Still in app storage: the move into the folder is running and may yet fail, so it is not Done.
+      if (d.copyPending) return mk('Finishing', 'muted', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined);
       if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
       if (d.sortFallback) {
         const rootLeaf = opts.rootName || (d.folder.split(/[\\/]/).filter(Boolean).pop() || 'Maglev');
@@ -355,8 +361,9 @@ export function downloadStatus(
         'danger',
       );
     case 'error':
-      // The folder message is long; the card says it short and the full text stays for screen readers and the sheet.
+      // The folder and write messages are long; the card says them short and the full text stays for screen readers and the sheet.
       if (errorKind(d.error?.code, d.error?.httpStatus) === 'folderGone') return held(FOLDER_GONE_CARD, 'danger', FOLDER_GONE_TEXT);
+      if (errorKind(d.error?.code, d.error?.httpStatus) === 'permission') return held(PERMISSION_CARD, 'danger', PERMISSION_TEXT);
       return held(errorLine(d), 'danger');
     default:
       return mk('Getting info', 'muted', null, '—', 'size');
@@ -491,6 +498,8 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       return offersFreshLink(d) ? [A.freshLink, A.newLink] : [A.newLink];
     case 'finished':
       // Open needs the file. When a check found it gone, offer what the torrent banner offers for a deleted file.
+      // While the move into the chosen folder runs there is no file there to open yet.
+      if (d.copyPending) return [];
       return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [isApk(d.name) && canInstallApks() ? A.install : A.open];
     case 'error':
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
@@ -642,6 +651,17 @@ export function linkProblem(d: DownloadSnapshot): { title: string; body: string 
   if (d.error?.code === 'AUTH_REQUIRED') return { title: 'Needs sign-in', body: AUTH_BODY };
   if (d.error?.code === 'LINK_REFUSED') return { title: 'Site refused', body: LINK_REFUSED_TEXT };
   return { title: 'Link expired', body: d.error?.message || 'The server no longer accepts this link.' };
+}
+
+/**
+ * The address the Link row shows and Copy copies. A download a video site read started points at a stream server whose
+ * address expires and says nothing to the user, so it is the page the user added (the watch link). A plain file, a
+ * browser find and a record with no page keep the file's own address.
+ */
+export function shownLink(d: Pick<DownloadSnapshot, 'urlDisplay' | 'pageUrl' | 'fromRead'>): string {
+  const page = d.pageUrl?.trim();
+  if (page && /^https?:\/\//i.test(page) && (d.fromRead || isVideoSiteUrl(page))) return scrubUrl(page);
+  return d.urlDisplay;
 }
 
 /** The host of a download's address and nothing after it: never the path, a query or anything more. */

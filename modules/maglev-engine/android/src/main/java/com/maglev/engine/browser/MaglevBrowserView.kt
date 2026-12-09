@@ -262,6 +262,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var sslRefusedUrl: String? = null
     /** True from a main-frame load error until the next load starts. Main thread. */
     private var loadFailed = false
+
+    /** The current load has a page on screen (onPageCommitVisible), so WebView's raw error page is gone from view. */
+    private var pageCommitted = false
     private var lastSentPage = -1
     private var lastSentTotal = -1
 
@@ -1400,6 +1403,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 "secure" to (url.startsWith("https://", ignoreCase = true) && sslRefusedUrl != url),
                 "sslRefused" to (sslRefusedUrl != null),
                 "loadFailed" to loadFailed,
+                "committed" to pageCommitted,
                 "userAgent" to w.settings.userAgentString,
                 "visitExempt" to (exemptSite != null),
             ),
@@ -1774,7 +1778,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         fallbackHttpPending = HttpsFirst.historyKey(up.httpUrl)
         pendingUserNav = true
-        mainHandler.post { if (!destroyed) loadMain(up.httpUrl) }
+        mainHandler.post {
+            if (destroyed) return@post
+            // The https try used the first-load Referer up; the http address is the same request, so it carries it too
+            // (referrerFor still drops it for any other address and never sends it from https to http).
+            referrerSent = false
+            loadMain(up.httpUrl)
+        }
     }
 
     /** Starts the clock for the https try in [upgrade] (none when there is no try). Redirect hops do not restart it. */
@@ -2244,6 +2254,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // A new load ends the last refusal; its own certificate error, if any, comes after this.
             sslRefusedUrl = null
             if (!redirectInFlight) loadFailed = false
+            pageCommitted = false
             // Start the lookups for this site's remembered names now, so the first request finds them answered.
             CnameUncloak.prefetch(pageHost)
             // "Reload without blocking" lasts one visit: another site ends it.
@@ -2274,6 +2285,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         override fun onPageCommitVisible(view: WebView, url: String?) {
             if (destroyed) return
+            // The error page WebView draws can commit too, but loadFailed is already set by then.
+            if (!loadFailed) pageCommitted = true
             endTryIfCommitted(url)
             injectScripts(view)
             emitPage()
