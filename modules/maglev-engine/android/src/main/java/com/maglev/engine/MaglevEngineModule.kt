@@ -1132,6 +1132,11 @@ class MaglevEngineModule : Module() {
             videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryWithAccount(it, id) }
         }
 
+        // Try again on a playlist queue that is done: the entries that failed (or one of them) run again in the same queue.
+        AsyncFunction("videoQueueRetryFailed") { id: String, entryId: String?, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryFailed(it, id, entryId) }
+        }
+
         // "Stop using my account" on a running queue's card: that queue's grant goes, the list is untouched.
         AsyncFunction("videoQueueStopAccount") { id: String, promise: Promise ->
             videoWork(promise) { c ->

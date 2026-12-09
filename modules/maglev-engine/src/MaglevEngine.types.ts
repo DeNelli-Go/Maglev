@@ -802,8 +802,8 @@ export interface ExistingFile {
   size: number | null;
   height: number | null;
   durationSecs: number | null;
-  /** For a part: how far each track got (`role` is main, video or audio). */
-  tracks: { role: 'main' | 'video' | 'audio'; done: number; total: number }[];
+  /** For a part: how far each track got (`role` is main, video or audio). `unit` says what `done` and `total` count: bytes of a part file, or whole segments of a stream track; absent means bytes. */
+  tracks: { role: 'main' | 'video' | 'audio'; done: number; total: number; unit?: 'bytes' | 'parts' }[];
 }
 
 /** `keep` and `again` for a finished file; `continue` and `start_over` for a part. */
@@ -825,7 +825,7 @@ export interface DownloadSnapshot {
   pausedBy: string | null;
   /** "Resume anyway" is active for this download. Absent means false. */
   allowedAnyway?: boolean;
-  /** The page a browser download was found on, or null. Without its query when that looked like a secret. */
+  /** The page a browser download was found on, or null. Saved without the query keys that look like a secret. */
   pageUrl?: string | null;
   /** The mark the batch queue saved with this download (`<batchId>:<entryId>`), or null for any other add. */
   origin?: string | null;
@@ -1552,6 +1552,12 @@ export interface MaglevEngineApi {
    * account (and any the list stopped after `SIGN_IN_MISSING`) run again. `INVALID_STATE` for any refusal.
    */
   videoQueueRetryWithAccount(id: string): Promise<EngineResult<{}>>;
+  /**
+   * Try again on a playlist queue that is done: the entries that failed or took too long (only `entryId` when given) run
+   * again in the same queue, and what was added stays. Without `entryId`, entries the list stopped itself before reaching
+   * run again too. `INVALID_STATE` for a batch, a queue that isn't done, or an entry that didn't fail.
+   */
+  videoQueueRetryFailed(id: string, entryId?: string | null): Promise<EngineResult<{}>>;
   /** "Stop using my account" on a running queue's card: its grant goes, the list is untouched. `INVALID_STATE` when it has none. */
   videoQueueStopAccount(id: string): Promise<EngineResult<{}>>;
   /** Stop adding: the entry being read is killed and every entry left ends as `stopped`. */
@@ -1609,7 +1615,7 @@ export interface MaglevEngineApi {
   removeDownload(id: string, deleteFiles: boolean): Promise<EngineResult>;
   /** Allows the download's host and pins its addresses. Does not retry: call `retryDownload` next. NOT_FOUND, INVALID_STATE (not LAN_ADDRESS), NETWORK (host does not resolve). */
   allowLanHost(id: string): Promise<EngineResult>;
-  /** Opens a finished download in another app. NO_APP when none can open it. */
+  /** Opens a finished download in another app. NO_APP when none can open it; PERMISSION when Maglev can't read the folder it is in. An APK goes to the system installer, which asks about "Install unknown apps" itself. */
   openDownload(id: string): Promise<EngineResult>;
   /** Opens the share sheet for a finished download. NOT_FOUND, INVALID_STATE (not finished). */
   shareDownload(id: string): Promise<EngineResult>;
@@ -1788,6 +1794,11 @@ export interface VideoQueueRequest {
     mp3Bitrate: 'variable' | '320' | '256' | '192' | '128' | '96';
   };
   folder?: string;
+  /**
+   * A playlist or album saved into a folder named after it: inside the type folder when Sort by type is on, else inside
+   * the download folder. Kept with the queue, so a Try again saves into the same folder. The engine cleans the name.
+   */
+  subfolder?: string;
   /** Every download the queue adds waits paused until `videoQueueStartAll`. Kept on disk with the queue. Restore sets it. */
   paused?: boolean;
   /** How the queue's reads use your account. A saved queue only ever holds `auto` or `off`. */
@@ -1803,7 +1814,14 @@ export interface VideoQueueRequest {
    * whatever `quality` says, and `'video'` is saved under its `title` (the name you typed and its place in the post).
    * Without `kind` an entry follows `quality` and the site's own title.
    */
-  entries: { id: string; title: string; url: string; kind?: 'photo' | 'video' }[];
+  entries: {
+    id: string;
+    title: string;
+    url: string;
+    kind?: 'photo' | 'video';
+    /** The entry's place in the playlist as digits ("01"): its file is named "01 - Title". */
+    number?: string;
+  }[];
 }
 
 export type LinkEntryKind = 'video' | 'torrent' | 'file' | 'stream' | 'link';
@@ -1849,6 +1867,8 @@ export interface VideoQueueEntry {
   url: string;
   /** In a queue of a post's photos and videos (All): what the entry is; in a link batch, the entry's kind. Absent in any other queue. */
   kind?: 'photo' | 'video' | null | LinkEntryKind;
+  /** The playlist position ("01") the file name starts with, when the queue numbers its files. */
+  number?: string | null;
   result: VideoQueueEntryResult;
   /** The read's error code, set with `failed`. */
   code?: string | null;
@@ -1892,6 +1912,8 @@ export interface VideoQueue {
   audio?: VideoQueueRequest['audio'];
   signIn?: 'auto' | 'off';
   folder?: string | null;
+  /** The playlist's own folder, so a plain Try again keeps saving into it. */
+  subfolder?: string | null;
 }
 
 export interface VideoJob {

@@ -294,8 +294,8 @@ async function main() {
     /CardAction\.COPY_DETAILS, QuickShareText\.COPY_DETAILS/.test(act) && /describeHandOff\(/.test(act) && /COPY_DETAILS = "Copy details"/.test(text));
   // Download right away: one video starts at once with a bar; anything needing a choice still gets the card.
   {
-    const gate = /if \(!fromBrowser && !VideoHosts\.isYouTubePlaylist\(link\) && QuickSharePrefs\.shareDownloads\(applicationContext\)\) \{\s*shareDirect\(link\)/;
-    check('a share starts at once only with the setting on, never from a web page or for a playlist', gate.test(act));
+    const gate = /if \(!fromBrowser && !VideoHosts\.isPlaylist\(applicationContext, link\) && QuickSharePrefs\.shareDownloads\(applicationContext\)\) \{\s*shareDirect\(link\)/;
+    check('a share starts at once only with the setting on, never from a web page or for a playlist, album or set', gate.test(act));
     const direct = act.slice(act.indexOf('private fun shareDirect('), act.indexOf('private fun showBar('));
     const askAt = direct.indexOf('quality == "ask"');
     const notifAt = direct.indexOf('VideoNotices.canPost(app)');
@@ -349,7 +349,7 @@ async function main() {
     /CardAction\.DOWNLOAD_ANYWAY -> v\.download\(anyway = true\)/.test(act)
       && /if \(anyway\) j\.put\("anyway", true\)/.test(jobs) && /if \(!j\.optBoolean\("anyway"\)\) \(audio\?\.needBytes \?: option\?\.estBytes\)/.test(jobs));
   check('video card: a JioSaavn album or list is a playlist on the card and in its job (Choose videos, not the first song)',
-    /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(url\)/.test(flow) && /if \(VideoHosts\.isPlaylist\(url\)\) \{ playlist\(c, id\)/.test(jobs));
+    /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(flow) && /if \(VideoHosts\.isPlaylist\(c, url\)\) \{ playlist\(c, id\)/.test(jobs));
   const qtext = read(ENGINE_KT + 'share/QuickShareText.kt');
   check('video card: Snapchat errors have their own title and body and end on Close',
     /"SITE_SNAPCHAT_DOWN" -> "Try Snapchat again later"/.test(qtext) && /"SITE_SNAPCHAT_STORY" -> "Snapchat stories and profiles can't be saved\."/.test(qtext)

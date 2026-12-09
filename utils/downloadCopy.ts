@@ -9,6 +9,8 @@ import { doneLead } from './stats/format.ts';
 import { reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink } from './videoSiteRefresh.ts';
+import { isApk } from './fileKind.ts';
+import { canInstallApks } from './installFlag.ts';
 import { audioCopy, existingFile, sortByTypeCopy } from '../constants/copy.ts';
 import { debridRowCopy } from './debridCopy.ts';
 import type { DebridService } from 'maglev-engine';
@@ -34,7 +36,7 @@ export type DownloadActionKind =
 export interface DownloadAction {
   kind: DownloadActionKind;
   /** Icon name from the generated Pixelarticons set. */
-  icon: 'pause' | 'play' | 'retry' | 'link' | 'trash' | 'folder' | 'settings' | 'external';
+  icon: 'pause' | 'play' | 'retry' | 'link' | 'trash' | 'folder' | 'settings' | 'external' | 'file-app';
   label: string;
   /** The settings screen a settings action opens, when it is not the default for its kind. */
   route?: string;
@@ -59,6 +61,11 @@ const CONNECTING_SERVER_TEXT = 'Connecting to the server';
 const STALLED_ERROR_TEXT = 'The server stopped sending data.';
 const AUTH_REQUIRED_TEXT = 'This link needs you to sign in again. Paste the link again.';
 const NO_APP_TEXT = 'No app on this phone can open this file.';
+/** Open on a file in a folder Maglev can't read any more (the grant was withdrawn or the folder moved). */
+export const FOLDER_UNREADABLE_TEXT = "Maglev can't open that folder any more.";
+export const NO_APP_HELP_TEXT = 'No app on this phone can open this file.';
+/** Open on a file whose folder lost its grant, when picking the download folder again would not bring it back. */
+export const FOLDER_ACCESS_LOST_TEXT = "Maglev lost access to the folder this file is in.";
 /** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */
 export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
 /** A finished download whose move into the chosen folder failed. The file is safe in app storage and the move is tried again. */
@@ -450,6 +457,7 @@ const A = {
   removeFromList: { kind: 'remove', icon: 'trash', label: 'Remove from list' },
   allowDevice: { kind: 'allowDevice', icon: 'link', label: 'Allow this device' },
   open: { kind: 'open', icon: 'external', label: 'Open' },
+  install: { kind: 'open', icon: 'file-app', label: 'Install' },
   newLink: { kind: 'newLink', icon: 'link', label: 'Paste new link' },
   freshLink: { kind: 'freshLink', icon: 'retry', label: 'Update' },
   debridFresh: { kind: 'freshLink', icon: 'retry', label: 'Get a fresh link' },
@@ -490,7 +498,7 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       // Open needs the file. When a check found it gone, offer what the torrent banner offers for a deleted file.
       // While the move into the chosen folder runs there is no file there to open yet.
       if (d.copyPending) return [];
-      return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [A.open];
+      return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [isApk(d.name) && canInstallApks() ? A.install : A.open];
     case 'error':
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
         case 'fileChanged':
@@ -543,10 +551,13 @@ export function allowDeviceFailureText(code: string | undefined, message?: strin
   return message || "Couldn't allow that device.";
 }
 
-/** What to tell the user when Open fails. */
-export function openFailureText(code: string | undefined, message?: string): string {
-  if ((code ?? '').toUpperCase() === 'NO_APP') return NO_APP_TEXT;
-  return message || "Couldn't open that file.";
+/** What to tell the user when Open fails. The engine's own text never reaches the screen: an unknown code gets the plain line. */
+export function openFailureText(code: string | undefined): string {
+  const c = (code ?? '').toUpperCase();
+  if (c === 'NO_APP') return NO_APP_TEXT;
+  if (c === 'PERMISSION') return FOLDER_UNREADABLE_TEXT;
+  if (c === 'NOT_FOUND') return "That file isn't there any more.";
+  return "Couldn't open that file.";
 }
 
 /** The card's one button, or null when nothing can be done now. */

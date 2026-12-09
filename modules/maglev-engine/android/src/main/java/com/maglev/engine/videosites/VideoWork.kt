@@ -133,19 +133,29 @@ object VideoWork {
 
     /**
      * True when [saved], a download's `page_url`, is the page link [url]. The engine saves a page link with a
-     * secret-looking query (or a user name and password) cut down to scheme, host and path, so a plain comparison would
-     * miss it after a restart and the entry would be added twice. Mirrors the engine's `has_secret_query` and `safe_url`.
+     * secret-looking query (or a user name and password) without the secret keys, the fragment and the login, so a plain
+     * comparison would miss it after a restart and the entry would be added twice. Builds before kept no query at all
+     * then, so a saved link with no query matches too. Mirrors the engine's `is_secret_key` and `persisted_page_url`.
      */
     fun pageLinkMatches(saved: String?, url: String): Boolean {
         if (saved.isNullOrEmpty()) return false
         if (saved == url) return true
         val u = try { java.net.URI(url) } catch (t: Throwable) { return false }
+        val s = try { java.net.URI(saved) } catch (t: Throwable) { return false }
         val host = u.host ?: return false
         val login = !u.rawUserInfo.isNullOrEmpty()
         if (!login && !hasSecretQuery(u.rawQuery)) return false
-        val port = if (u.port >= 0) ":${u.port}" else ""
-        return saved == "${u.scheme}://$host$port${u.rawPath ?: ""}"
+        if (s.scheme != u.scheme || s.host != host || s.port != u.port || (s.rawPath ?: "") != (u.rawPath ?: "")) return false
+        val kept = pairsOf(u.rawQuery).filter { !isSecretKey(it.first) }
+        val savedPairs = pairsOf(s.rawQuery)
+        return savedPairs.isEmpty() || savedPairs == kept
     }
+
+    /** A query's pairs, decoded the way the engine's URL parser encodes them (`+` is a space). */
+    private fun pairsOf(rawQuery: String?): List<Pair<String, String>> =
+        rawQuery.orEmpty().split('&').filter { it.isNotEmpty() }.map { decode(it.substringBefore('=')) to decode(it.substringAfter('=', "")) }
+
+    private fun decode(s: String): String = try { java.net.URLDecoder.decode(s, "UTF-8") } catch (t: Throwable) { s }
 
     private val SECRET_WORDS = setOf(
         "token", "secret", "password", "passwd", "pwd", "signature", "sig", "credential", "credentials", "session",
@@ -153,17 +163,12 @@ object VideoWork {
     )
     private val SECRET_PARTS = listOf("token", "apikey", "signature", "secret", "password")
 
-    private fun hasSecretQuery(rawQuery: String?): Boolean {
-        if (rawQuery.isNullOrEmpty()) return false
-        return rawQuery.split('&').any { pair ->
-            val k = try {
-                java.net.URLDecoder.decode(pair.substringBefore('='), "UTF-8").lowercase()
-            } catch (t: Throwable) {
-                pair.substringBefore('=').lowercase()
-            }
-            k.startsWith("x-amz-") || k.startsWith("x-goog-") || SECRET_PARTS.any { k.contains(it) } ||
-                k.split(Regex("[^a-z0-9]")).any { it in SECRET_WORDS }
-        }
+    private fun hasSecretQuery(rawQuery: String?): Boolean = pairsOf(rawQuery).any { isSecretKey(it.first) }
+
+    private fun isSecretKey(key: String): Boolean {
+        val k = key.lowercase()
+        return k.startsWith("x-amz-") || k.startsWith("x-goog-") || SECRET_PARTS.any { k.contains(it) } ||
+            k.split(Regex("[^a-z0-9]")).any { it in SECRET_WORDS }
     }
 
     /** Forgets a finished queue or a failed job. A running queue or a waiting job is refused. */

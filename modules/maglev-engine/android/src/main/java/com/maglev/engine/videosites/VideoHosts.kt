@@ -11,7 +11,8 @@ import org.json.JSONObject
  * takes the server check like any other link, so a shared channel never turns into Download for its newest video.
  */
 object VideoHosts {
-    data class Host(val host: String, val name: String, val path: Regex)
+    /** [music]: a music site, whose links open on Audio. [list]: the path of its album and playlist pages, which open Choose videos. */
+    data class Host(val host: String, val name: String, val path: Regex, val music: Boolean = false, val list: Regex? = null)
 
     private const val ASSET = "videoHosts.json"
     private const val TAG = "MaglevVideoHosts"
@@ -27,11 +28,12 @@ object VideoHosts {
             Log.w(TAG, "couldn't read $ASSET: ${t.javaClass.simpleName}")
             emptyList()
         }
-        cached = list
+        // An empty result means the asset couldn't be read (or held nothing): don't remember it, so the next call tries again.
+        if (list.isNotEmpty()) cached = list
         return list
     }
 
-    /** Parses the JSON file. Entries with a bad pattern are skipped, never guessed. */
+    /** Parses the JSON file. A host whose path pattern is bad is skipped, never guessed; a bad `list` pattern only drops that field. */
     internal fun parse(text: String): List<Host> {
         val arr = JSONObject(text).optJSONArray("hosts") ?: return emptyList()
         val out = ArrayList<Host>()
@@ -41,7 +43,9 @@ object VideoHosts {
             val path = o.optString("path", "")
             if (host.isEmpty() || path.isEmpty()) continue
             val re = try { Regex(path) } catch (e: Exception) { continue }
-            out += Host(host, o.optString("name", host), re)
+            val listText = o.optString("list", "")
+            val list = if (listText.isEmpty()) null else try { Regex(listText) } catch (e: Exception) { null }
+            out += Host(host, o.optString("name", host), re, o.optBoolean("music", false), list)
         }
         return out.sortedByDescending { it.host.length }
     }
@@ -124,7 +128,7 @@ object VideoHosts {
 
     /**
      * A link to a whole YouTube playlist (`/playlist?list=…`, or `/watch?list=…` with no `v=`), not an automatic mix
-     * (`RD…`). Mirrors `isYouTubePlaylistUrl` in `utils/videoPlaylist.ts`.
+     * (`RD…`, except YouTube Music's curated `RDCLAK5uy` playlists). Mirrors `isYouTubePlaylistUrl` in `utils/videoPlaylist.ts`.
      */
     fun isYouTubePlaylist(url: String?): Boolean {
         val u = url?.trim() ?: return false
@@ -134,7 +138,7 @@ object VideoHosts {
         val watchWithoutVideo = Regex("^/watch/?$").matches(path) && Regex("[?&]v=[^&#]").find(u) == null
         if (!Regex("^/playlist/?$").matches(path) && !watchWithoutVideo) return false
         val list = Regex("[?&]list=([^&#]+)").find(u)?.groupValues?.get(1) ?: return false
-        return list.isNotEmpty() && !list.startsWith("RD", ignoreCase = true)
+        return list.isNotEmpty() && (!list.startsWith("RD", ignoreCase = true) || list.startsWith("RDCLAK5uy"))
     }
 
     /** True for instagram.com and its subdomains. */
@@ -194,21 +198,24 @@ object VideoHosts {
         return body + (if (body.contains('?')) "&" else "?") + "img_index=$position"
     }
 
-    private val SAAVN_HOST = Regex("^(?:www\\.)?(?:jio)?saavn\\.com$")
-    private val SAAVN_LIST = Regex("^/(?:album|artist|featured|s/playlist/[^/]+)/[^/]+/[^/]+", RegexOption.IGNORE_CASE)
+    /** True for any link on a music site (JioSaavn, YouTube Music, SoundCloud): the card opens on Audio. Mirrors `isMusicLink`. */
+    fun isMusic(list: List<Host>, url: String?): Boolean = siteOf(list, url)?.music == true
+
+    fun isMusic(context: Context, url: String?): Boolean = isMusic(all(context), url)
 
     /**
-     * A JioSaavn album, playlist, featured list or artist page. yt-dlp reads each as a list of songs, so it opens Choose
-     * videos instead of saving only the first song. Mirrors `isJioSaavnListUrl` in `utils/videoPlaylist.ts`.
+     * A music site's album or playlist page (a JioSaavn album, a YouTube Music album, a SoundCloud set). yt-dlp reads each
+     * as a list of songs, so it opens Choose videos instead of saving only the first song. Mirrors `isSongListUrl`.
      */
-    fun isJioSaavnList(url: String?): Boolean {
-        val u = url?.trim() ?: return false
-        val h = hostOf(u) ?: return false
-        return SAAVN_HOST.matches(h) && SAAVN_LIST.containsMatchIn(pathOf(u))
+    fun isSongList(list: List<Host>, url: String?): Boolean {
+        val re = siteOf(list, url)?.list ?: return false
+        return re.containsMatchIn(pathOf(url!!))
     }
 
-    /** A link Choose videos opens: a YouTube playlist or a JioSaavn list. Mirrors `isPlaylistUrl`. */
-    fun isPlaylist(url: String?): Boolean = isYouTubePlaylist(url) || isJioSaavnList(url)
+    /** A link Choose videos opens: a YouTube playlist or a music site's album or list. Mirrors `isPlaylistUrl`. */
+    fun isPlaylist(list: List<Host>, url: String?): Boolean = isYouTubePlaylist(url) || isSongList(list, url)
+
+    fun isPlaylist(context: Context, url: String?): Boolean = isPlaylist(all(context), url)
 
     /** True for snapchat.com and its subdomains (story.snapchat.com, www.snapchat.com). */
     fun isSnapchat(url: String?): Boolean {

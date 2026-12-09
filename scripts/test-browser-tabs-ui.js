@@ -42,7 +42,7 @@ console.log('tab state and saving');
 check('first open restores through loadTabs and restoreTabs, else one blank tab', /deps\.load\(\)/.test(store) && /restoreTabs\(/.test(store) && /createTabsState\(/.test(store) && /load: loadTabs/.test(hook));
 check('state is module-level and read with useSyncExternalStore', /let state: TabsState \| null/.test(store) && /export const tabStore = createTabStore\(\)/.test(store) && /useSyncExternalStore\(tabStore\.subscribe/.test(hook));
 check('the hook holds no per-instance tab state', !/useState|useRef/.test(hook));
-check('every change is saved with scheduleSave', /deps\.scheduleSave\(rows, activeId\)/.test(store) && /scheduleSave: scheduleSaveTabs/.test(hook));
+check('page changes are saved with scheduleSave, group changes at once', /deps\.scheduleSave\(rows, activeId, groups\)/.test(store) && /scheduleSave: scheduleSaveTabs/.test(hook) && /deps\.saveNow\(rows, activeId, groups\)/.test(store) && /saveNow: .*saveTabsNow/.test(hook));
 check('tabs are flushed on blur and unmount', /flushTabs\(\)/.test(scr) && /tabStore\.flush\(\)/.test(hook));
 check('Save history off: memory only, saved rows deleted when it turns off', /if \(!deps\.saveHistory\(\) \|\| isPriv\(\)\) return/.test(store) && /deps\.deleteSaved\(\)/.test(store) && /subscribePrefs: subscribeBrowserPrefs/.test(hook) && /deleteSaved: deleteSavedTabs/.test(hook));
 check('a screen mount checks the native wipe count', /tabStore\.checkWipe\(\)/.test(hook) && /wipeCount: getHistoryWipeCount/.test(hook));
@@ -62,7 +62,7 @@ check('the helper goes to the Browse tab when shown, else the stack route', /vis
 
 check('a route url opens a new active tab, and a deep link is a link (not typed)', /params\.url/.test(scr) && /openTabChecked\(\{ url: t\.url \}\)/.test(scr) && /params\.source === 'link'/.test(scr) && /urlSource=\{linkTabs\.current\.has\(t\.id\) \? 'link' : 'typed'\}/.test(scr) && !/prefill/i.test(scr));
 check('the cap shows the notice and opens nothing', /r\.result === 'cap'/.test(scr) && /browserTabs\.capNotice/.test(scr));
-check('a window request opens a tab with this tab as opener', /onNewWindow: \(id, e\) => \{[\s\S]*?void openTabChecked\(\{ url: e\.url, opener: id \}\)/.test(scr));
+check('a window request opens a tab with this tab as opener', /onNewWindow: \(id, e\) => \{[\s\S]*?void openTabChecked\(\{ url: e\.url, opener: id(, group: linkGroup\(id\))? \}\)/.test(scr));
 
 console.log('tab button');
 check('beside the menu: count in a box, :D above 99', /tabCount > 99 \? browserTabs\.tabButtonMany : tabCount/.test(scr) && /browserTabs\.tabButtonLabel\(tabCount\)/.test(scr));
@@ -70,7 +70,7 @@ check('tap opens the switcher, long press opens a new tab', /setSwitcherOpen\(tr
 check('the tab button is a 44 px target', /tabButton: \{ width: (44|touch\.min), height: (44|touch\.min)/.test(scr));
 
 console.log('switcher');
-check('newest first through switcherOrder', /tabs=\{switcherOrder\(tabsState\)\}/.test(scr));
+check('newest first, a group as one card, through switcherEntries', /entries=\{switcherEntries\(tabsState\)\}/.test(scr));
 check('rows show title (host or New tab fallback), host and a close X', /browserTabs\.switcher\.blankTitle/.test(sw) && /hostOf\(t\.url\)/.test(sw) && /icon="close"/.test(sw));
 check('the X says Close {title}', /browserTabs\.switcher\.closeTabLabel\(title\)/.test(sw));
 check('the active row is highlighted', /rowActive/.test(sw) && /item\.id === activeId/.test(sw));
