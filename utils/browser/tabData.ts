@@ -28,9 +28,11 @@ export type TabData = {
   blockedPage: BrowserBlockedPageEvent | null;
   /** The last load failed (no such site, no connection, refused); Maglev's own page shows over WebView's raw one. */
   loadError: BrowserLoadErrorEvent | null;
+  /** Try again was tapped: Maglev's page stays over WebView's raw error page until the new load shows a page. */
+  loadRetrying: boolean;
 };
 
-const newTabData = (): TabData => ({ page: null, found: [], dismissed: new Set(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null, loadError: null });
+const newTabData = (): TabData => ({ page: null, found: [], dismissed: new Set(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null, loadError: null, loadRetrying: false });
 
 export const tabData = new Map<string, TabData>();
 /** The address each view loaded when it mounted. It never follows the page. */
@@ -79,6 +81,8 @@ export function setViewOwner(id: string): void {
   owner = id;
   // The views of the old owner are going away and the new owner mounts fresh ones at each tab's current address.
   initialUrls.clear();
+  // A remounted view would send the Referer again with a page that was already loaded long ago.
+  initialReferrers.clear();
   tabData.clear();
   notifyTabData();
 }
@@ -87,6 +91,7 @@ export function releaseViewOwner(id: string): void {
   if (owner !== id) return;
   owner = null;
   initialUrls.clear();
+  initialReferrers.clear();
   tabData.clear();
   notifyTabData();
 }

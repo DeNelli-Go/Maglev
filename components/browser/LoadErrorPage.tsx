@@ -10,6 +10,8 @@ import { Button } from '../ui';
 export interface LoadErrorPageProps {
   url: string;
   kind: BrowserLoadErrorKind;
+  /** Try again is running: the page stays until the new load shows something. */
+  busy?: boolean;
   onTryAgain: () => void;
   onGoBack: () => void;
 }
@@ -18,7 +20,7 @@ export interface LoadErrorPageProps {
  * Shown in place of a page that never loaded (no such site, no connection, refused). It covers WebView's own raw
  * error page, which names a net:: code and clips its picture. Try again is the one lime button.
  */
-export function LoadErrorPage({ url, kind, onTryAgain, onGoBack }: LoadErrorPageProps) {
+export function LoadErrorPage({ url, kind, busy = false, onTryAgain, onGoBack }: LoadErrorPageProps) {
   const { colors } = useTheme();
   const s = useMemo(() => makeStyles(colors), [colors]);
   const c = loadErrorCopy[kind];
@@ -35,7 +37,7 @@ export function LoadErrorPage({ url, kind, onTryAgain, onGoBack }: LoadErrorPage
         </Text>
       </View>
       <View style={s.actions}>
-        <Button label={loadErrorCopy.tryAgain} icon="retry" fullWidth onPress={onTryAgain} />
+        <Button label={loadErrorCopy.tryAgain} icon="retry" loading={busy} fullWidth onPress={onTryAgain} />
         <Button label={loadErrorCopy.goBack} variant="secondary" fullWidth onPress={onGoBack} />
       </View>
     </ScrollView>

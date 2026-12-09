@@ -63,6 +63,8 @@ export type BrowserPageEvent = {
   sslRefused?: boolean;
   /** The last main-frame load failed and no page came; stays true until the next load starts. */
   loadFailed?: boolean;
+  /** The current load has a page on screen. False from the start of a load, and for a failed one. */
+  committed?: boolean;
 };
 
 /**
