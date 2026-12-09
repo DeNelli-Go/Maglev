@@ -89,7 +89,8 @@ export function downloadMatchesFilter(d: DownloadSnapshot, f: TransferFilter): b
     case 'paused':
       return d.state === 'paused';
     case 'done':
-      return d.state === 'finished';
+      // A copy still moving or failed is not Done yet: Clear finished must not touch it.
+      return d.state === 'finished' && !d.copyPending && !d.copyFailed;
     case 'errors':
       return d.state === 'error' || d.state === 'needs_link';
   }
