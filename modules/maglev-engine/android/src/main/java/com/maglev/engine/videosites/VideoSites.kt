@@ -784,6 +784,7 @@ object VideoSites {
         build(request)
         if (acct == null) request.addOption("--no-warnings") else request.addOption("--cookies", acct.path)
         request.addOption("--socket-timeout", 20)
+        playerClientOption(read.url, acct != null)?.let { request.addOption("--extractor-args", it) }
         val resp = try {
             // The read lock keeps a swap of the yt-dlp file away while this runs, so the version the JavaScript engine
             // option is picked for is the copy that runs. YouTube's signature and "n" challenges need the engine; without
@@ -806,6 +807,16 @@ object VideoSites {
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         return finish(resp, acct)
     }
+
+    /**
+     * The `--extractor-args` value for a read of [url], or null. With the JavaScript engine present yt-dlp's default
+     * YouTube clients include `tv_samsung`, which makes a read about three times slower and adds nothing Maglev uses:
+     * only the muxed 360p format 18 (the same 360p comes as separate picture and sound), 5.1 sound (the sound list prefers
+     * stereo) and dubbed kids audio. A read without your account leaves that client out. A signed-in read keeps yt-dlp's
+     * full default, because the account's own formats come through those clients.
+     */
+    internal fun playerClientOption(url: String, signedIn: Boolean): String? =
+        if (!signedIn && SignInSites.siteOf(url) == "youtube.com") "youtube:player_client=default,-tv_samsung" else null
 
     /** True when no network reaches the internet (airplane mode, no signal), so a failed read isn't blamed on the site. */
     private fun isOffline(context: Context): Boolean {

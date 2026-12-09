@@ -13,6 +13,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoSitesTest {
+    @Test fun anAnonymousYoutubeReadLeavesOutTheSlowTvClient() {
+        val opt = "youtube:player_client=default,-tv_samsung"
+        assertEquals(opt, VideoSites.playerClientOption("https://www.youtube.com/watch?v=abc", false))
+        assertNull(VideoSites.playerClientOption("https://www.youtube.com/watch?v=abc", true))
+        assertEquals(opt, VideoSites.playerClientOption("https://youtu.be/abc", false))
+        assertNull(VideoSites.playerClientOption("https://vimeo.com/123", false))
+    }
+
     @Test fun aBrowserCookiesFileIndexesItsDottedDomains() {
         val tab = "\t"
         val text = "# Netscape HTTP Cookie File\n" +
