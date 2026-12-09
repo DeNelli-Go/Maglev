@@ -494,13 +494,12 @@ fn plan<R: Read + Seek>(r: &mut R, len: u64, tags: &Mp4Tags, audio_only: bool) -
     let build_traks = |wide: bool, base: u64| -> Vec<u8> {
         let mut at = base;
         let mut out = Vec::new();
-        for (i, x) in texts.iter().enumerate() {
+        for x in texts.iter() {
             let spec = crate::mp4_text::TextTrack {
                 track_id: x.id,
                 movie_timescale: timescale,
                 language: &x.language,
                 name: &x.name,
-                enabled: i == 0,
                 width: x.width,
                 height: x.height,
             };
@@ -1218,15 +1217,15 @@ mod tests {
             assert_eq!(&last.typ, b"mdat");
             assert_eq!(last.end as usize, out.len());
             assert!(last.start > moov_of(&out).end || !moov_first);
-            // The first subtitle track is on, sits on the picture's size, and the second is off.
+            // Each subtitle track sits on the picture's size and is off until someone picks it.
             let moov = moov_of(&out);
             let traks: Vec<BoxAt> = children(&out, moov.body, moov.end).unwrap().into_iter().filter(|k| &k.typ == b"trak").collect();
             let first = track_header(&out, traks[2]).unwrap();
             assert_eq!((first.1, first.2), (640 << 16, 360 << 16));
-            let tk = path(&out, traks[2], &[b"tkhd"]).unwrap();
-            assert_eq!(out[tk.body as usize + 3], 7);
-            let tk = path(&out, traks[3], &[b"tkhd"]).unwrap();
-            assert_eq!(out[tk.body as usize + 3], 6);
+            for t in &traks[2..] {
+                let tk = path(&out, *t, &[b"tkhd"]).unwrap();
+                assert_eq!(out[tk.body as usize + 3], 6);
+            }
         }
     }
 

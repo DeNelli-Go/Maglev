@@ -23,8 +23,6 @@ pub struct TextTrack<'a> {
     pub language: &'a str,
     /// The name players show for the track (the handler name), such as "English".
     pub name: &'a str,
-    /// The first subtitle track is enabled, as ffmpeg marks it; the others are not.
-    pub enabled: bool,
     /// The picture's width and height as `tkhd` holds them (16.16 fixed point), 0 when there is no picture.
     pub width: u32,
     pub height: u32,
@@ -82,8 +80,9 @@ pub fn trak(t: &TextTrack, samples: &[Sample], offset: u64, wide: bool) -> Vec<u
     let media_ms: u64 = samples.iter().map(|s| s.dur_ms).sum();
     let movie_len = (u128::from(media_ms) * u128::from(t.movie_timescale) / u128::from(TIMESCALE)) as u64;
 
-    // tkhd: in the movie, in previews, enabled for the first track.
-    let flags = if t.enabled { 0x7 } else { 0x6 };
+    // tkhd: in the movie and in previews, but not enabled. Players treat an enabled text track as one to show at once,
+    // and the soft subtitles of a saved video stay off until someone picks one.
+    let flags = 0x6;
     let long = movie_len > u64::from(u32::MAX);
     let mut tk = Vec::new();
     if long {
@@ -221,7 +220,7 @@ mod tests {
     }
 
     fn track() -> TextTrack<'static> {
-        TextTrack { track_id: 3, movie_timescale: 600, language: "eng", name: "English", enabled: true, width: 1280 << 16, height: 720 << 16 }
+        TextTrack { track_id: 3, movie_timescale: 600, language: "eng", name: "English", width: 1280 << 16, height: 720 << 16 }
     }
 
     /// The body of the first box of type `typ` found by walking `path` down from the start of `b`.
@@ -267,7 +266,8 @@ mod tests {
         assert_eq!(u32_at(mdhd, 16), 4000);
         assert_eq!(u16::from_be_bytes([mdhd[20], mdhd[21]]), packed_language("eng"));
         let tkhd = find(&t, &[b"trak", b"tkhd"]);
-        assert_eq!(&tkhd[..4], &[0, 0, 0, 7]);
+        // Version 0, flags in movie and in preview, not enabled: a player shows it only when picked.
+        assert_eq!(&tkhd[..4], &[0, 0, 0, 6]);
         assert_eq!(u32_at(tkhd, 12), 3);
         // Four seconds on a 600-a-second movie clock.
         assert_eq!(u32_at(tkhd, 20), 2400);
@@ -310,9 +310,8 @@ mod tests {
     }
 
     #[test]
-    fn a_later_track_is_not_enabled_and_a_nul_in_the_name_is_dropped() {
-        let t = trak(&TextTrack { enabled: false, name: "a\0b", ..track() }, &samples(), 0, false);
-        assert_eq!(&find(&t, &[b"trak", b"tkhd"])[..4], &[0, 0, 0, 6]);
+    fn a_nul_in_the_name_is_dropped() {
+        let t = trak(&TextTrack { name: "a\0b", ..track() }, &samples(), 0, false);
         assert_eq!(&find(&t, &[b"trak", b"mdia", b"hdlr"])[24..], b"ab\0");
     }
 }
