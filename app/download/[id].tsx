@@ -223,11 +223,17 @@ export default function DownloadScreen() {
       // video) says so, as it does for a pasted file link.
       // A refused media link is no page: the download's own page is read instead (`pageToRead`).
       let res: RefreshAnswer;
+      // The pasted link was refused and the download's own page gave the link instead: say so, it isn't the one pasted.
+      let ownPage = false;
       if (pastedLinkUse(d, text) === 'read') {
         res = await refreshVideoSiteDownload(d, actions.newLink, false, text);
       } else {
         res = await actions.newLink(d.id, text);
-        if (!res.ok && pasteNeedsRead(d, res.code)) res = await refreshVideoSiteDownload(d, actions.newLink, false, pageToRead(d, res.code, text));
+        if (!res.ok && pasteNeedsRead(d, res.code)) {
+          const page = pageToRead(d, res.code, text);
+          ownPage = page !== text;
+          res = await refreshVideoSiteDownload(d, actions.newLink, false, page);
+        }
       }
       setBusy(false);
       const out = relinkOutcome(res, d.state);
@@ -246,8 +252,8 @@ export default function DownloadScreen() {
         // The same file: back to what it was doing before Change link.
         if (resumeAfter) void resumeDownload(d.id);
         setResumeAfter(false);
-        showNotice({ message: RELINK.updated }, 2500);
       }
+      if (linkOpen || ownPage) showNotice({ message: ownPage ? RELINK.refusedReadPage : RELINK.updated }, ownPage ? 4000 : 2500);
     },
     [d, choice, actions, linkOpen, resumeAfter, resumeDownload, showNotice],
   );
