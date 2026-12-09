@@ -2495,6 +2495,20 @@ const ALL_SETTINGS: SettingEntry[] = [
   ],
   ),
   e(
+    "about-website",
+    "Website",
+    "about",
+    "About",
+    ["website", "homepage", "site", "web", "link"],
+  ),
+  e(
+    "about-privacy",
+    "Privacy policy",
+    "about",
+    "About",
+    ["privacy", "data", "policy", "tracking"],
+  ),
+  e(
     "about-open-source-licence",
     "Open-source licence",
     "about",
