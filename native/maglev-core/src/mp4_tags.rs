@@ -14,6 +14,7 @@
 //! rewrite, so it is refused as [`Mp4TagError::NotPlain`]; the caller then lets the muxer rewrite the sound into a plain
 //! MP4 first. Pure apart from [`tag_file`]'s file handling, so it is tested on any host.
 
+use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -46,7 +47,7 @@ pub struct Mp4Tags {
     pub cover: Vec<u8>,
     /// The release date as `YYYY-MM-DD` (`©day`).
     pub date: String,
-    /// A short description (`desc`), cut to 255 bytes.
+    /// A short description (`desc`), cut to 255 bytes; a cut one ends with "…".
     pub description: String,
     /// Chapters, in any order; written sorted by start, at most 255.
     pub chapters: Vec<Chapter>,
@@ -236,6 +237,17 @@ fn clip_to(s: &str, max: usize) -> &str {
     &s[..end]
 }
 
+/// `s` trimmed and, when longer than `max` bytes, cut at a character boundary and ended with "…" within `max`, so a
+/// reader can tell the text goes on.
+fn clip_marked(s: &str, max: usize) -> Cow<'_, str> {
+    let s = s.trim();
+    if s.len() <= max {
+        return Cow::Borrowed(s);
+    }
+    const MORE: &str = "…";
+    Cow::Owned(format!("{}{MORE}", clip_to(s, max.saturating_sub(MORE.len())).trim_end()))
+}
+
 /// The type code of a cover: 13 for JPEG, 14 for PNG, None for anything else (left out).
 fn cover_code(cover: &[u8]) -> Option<u32> {
     if cover.is_empty() || cover.len() > MAX_COVER {
@@ -259,11 +271,11 @@ fn new_items(tags: &Mp4Tags) -> (Vec<u8>, Vec<[u8; 4]>) {
     let mut out = Vec::new();
     let mut written = Vec::new();
     let texts = [
-        (NAM, clip(&tags.title)),
-        (ART, clip(&tags.artist)),
-        (ALB, clip(&tags.album)),
-        (DAY, clip(&tags.date)),
-        (*b"desc", clip_to(&tags.description, MAX_DESCRIPTION)),
+        (NAM, Cow::Borrowed(clip(&tags.title))),
+        (ART, Cow::Borrowed(clip(&tags.artist))),
+        (ALB, Cow::Borrowed(clip(&tags.album))),
+        (DAY, Cow::Borrowed(clip(&tags.date))),
+        (*b"desc", clip_marked(&tags.description, MAX_DESCRIPTION)),
     ];
     for (typ, t) in texts {
         if !t.is_empty() {
@@ -1157,6 +1169,12 @@ mod tests {
         let long = Mp4Tags { description: "word ".repeat(200), ..Default::default() };
         let (_, d) = item_of(&tag(&movie(true, b""), &long, false).unwrap(), b"desc").unwrap();
         assert!(d.len() <= MAX_DESCRIPTION);
+        assert!(d.ends_with("…".as_bytes()), "a cut description ends with an ellipsis");
+        // A multi-byte character at the cut is never split, and a text that fits is kept as it is.
+        let wide = "é".repeat(200);
+        let cut = clip_marked(&wide, MAX_DESCRIPTION);
+        assert!(cut.len() <= MAX_DESCRIPTION && cut.ends_with('…') && cut.trim_end_matches('…').chars().all(|c| c == 'é'));
+        assert_eq!(clip_marked("  Fits.  ", MAX_DESCRIPTION), "Fits.");
     }
 
     #[test]
