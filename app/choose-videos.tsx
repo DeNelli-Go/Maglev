@@ -640,7 +640,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
           return (
             <View style={styles.resultRow}>
               <Text style={styles.rowTitle} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
-              <Text style={[styles.rowMeta, failed && styles.failed]}>{isBatch && failed && (item.code === 'NOT_A_FILE' || item.code === 'NOT_A_FILE_NO_VIDEO') ? BC.notAFile : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
+              <Text style={[styles.rowMeta, failed && styles.failed]}>{isBatch && failed ? batchFailureLabel(item.code) ?? entryResultLabel(item, BC.results) : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
               {canRetryOne ? (
                 <View style={styles.rowAction}>
                   <Button label={C.tryAgain} variant="secondary" disabled={busy} onPress={() => void retryFailedHere(item.id)} />
@@ -659,6 +659,12 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       ) : null}
     </Screen>
   );
+}
+
+/** What a failed link in Add multiple links says: its check's own reason, or null to fall back to the one-link message. */
+function batchFailureLabel(code?: string | null): string | null {
+  if (code === 'NOT_A_FILE' || code === 'NOT_A_FILE_NO_VIDEO') return BC.notAFile;
+  return code ? (BC.failures as Record<string, string>)[code] ?? null : null;
 }
 
 const makeStyles = (c: ThemeColors) =>

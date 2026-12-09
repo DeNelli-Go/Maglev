@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
+import { maglevEngine } from 'maglev-engine';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Button, Dialog, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
@@ -144,7 +145,9 @@ export default function UpdatesSettings() {
     : listPrefs.appliedSerial > 0 && sourcesStamp
       ? listsCopy.sources.updated(relativeTime(sourcesStamp))
       : listsCopy.sources.builtIn;
-  const lines = (...parts: (string | null)[]) => parts.filter(Boolean).join('\n');
+  // A bare "Updated" result under a line that already starts with "Updated 3 h ago" says the same thing twice.
+  const lines = (...parts: (string | null)[]) =>
+    parts.filter((part, i) => part && !(i > 0 && part === listsCopy.values.updated && parts[0]?.startsWith(listsCopy.values.updated))).join('\n');
 
   const checking = update.kind === 'checking' || managedCheck.status === 'checking';
 
@@ -361,6 +364,20 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
   const c = updateCopy.card;
   const rechecking = useRechecking();
   const [recheckNote, setRecheckNote] = useState<string | null>(null);
+  // The "tap the notice" line is true only where the install notice shows and can be tapped: Android 10+ with
+  // notifications allowed. Anywhere else it would promise a way back that isn't there, so it is left out.
+  const [noticeTappable, setNoticeTappable] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== 'android' || Number(Platform.Version) < 29) return;
+    let alive = true;
+    maglevEngine.getPermissionStatus().then(
+      (p) => alive && setNoticeTappable(p.notifications === 'granted'),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
   const router = useRouter();
   // The rule holding a download: a failure for VPN only, or the wait for Wi-Fi that Wi-Fi only put it in.
   const blockedBy =
@@ -431,7 +448,7 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
       </ScrollView>
       {status ? <Text style={[s.status, failed && { color: colors.danger }]}>{status}</Text> : null}
       {failed && (state.code === 'UPDATE_INVALID' || state.code === 'CANT_INSTALL_HERE') && refusalLine ? <Caption>{refusalLine}</Caption> : null}
-      {canInstall || state.kind === 'installing' ? <Caption>{updateCopy.notices.restartWarning}</Caption> : null}
+      {(canInstall || state.kind === 'installing') && noticeTappable ? <Caption>{updateCopy.notices.restartWarning}</Caption> : null}
       {canInstall && firstUpdateAsks() ? <Caption>{updateCopy.hints.firstUpdate}</Caption> : null}
       {info && !signed ? <Caption>{c.unsigned}</Caption> : null}
       {recheckNote && canRecheck ? <Caption>{recheckNote}</Caption> : null}

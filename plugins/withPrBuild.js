@@ -9,6 +9,10 @@
 // context.packageName or the ${applicationId} manifest placeholder (the FileProvider authority), so it follows the
 // suffix. Two apps with different ids keep separate data, settings, notification channels and background work.
 //
+// The PR build also gets its own default incoming port (PR_LISTEN_PORT, through `extra.defaultListenPort`, which the settings
+// store reads at start). Both apps on one phone listening on 6881 made the second one show "Port 6881 is used by another
+// app". Only the default changes: a port typed in Settings stays.
+//
 // Pull request builds also get debugging hooks, written into the manifest here and nowhere else, so the released app has
 // none of them: a marker (com.maglev.engine.PR_DEBUG_HOOKS) that turns on WebView inspection at startup, and two receivers
 // only the shell can call (android.permission.DUMP): one writes the app's state to a file, the other does an action (add a
@@ -23,6 +27,8 @@
 const MARKER = 'maglev-pr-build';
 const SUFFIX = '.pr';
 const NAME_SUFFIX = ' PR';
+/** The PR build's default incoming port; com.maglev keeps 6881. */
+const PR_LISTEN_PORT = 6882;
 
 const GRADLE_BLOCK = `
 // ${MARKER}
@@ -101,6 +107,7 @@ function withPrBuild(config) {
   const { withAppBuildGradle, withAndroidManifest } = require('expo/config-plugins');
   // Expo writes app_name (the launcher label, also used by the icon aliases) from config.name.
   if (!String(config.name || '').endsWith(NAME_SUFFIX)) config.name = `${config.name || 'Maglev'}${NAME_SUFFIX}`;
+  config.extra = { ...(config.extra || {}), defaultListenPort: PR_LISTEN_PORT };
   config = withAppBuildGradle(config, (c) => {
     c.modResults.contents = applyPrSuffix(c.modResults.contents);
     return c;
@@ -119,3 +126,4 @@ module.exports.isPrBuild = isPrBuild;
 module.exports.debugLevel = debugLevel;
 module.exports.MARKER = MARKER;
 module.exports.SUFFIX = SUFFIX;
+module.exports.PR_LISTEN_PORT = PR_LISTEN_PORT;

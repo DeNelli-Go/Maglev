@@ -76,6 +76,8 @@ export const torrentdownload: SearchProvider = {
   enabledByDefault: false,
   method: 'html',
   canPage: true,
+  // The site sits behind a Cloudflare check: its 403 carries `cf-mitigated: challenge`.
+  cloudflare: { solverUrl: 'https://www.torrentdownload.info/' },
   async search(q, category, page, ctx) {
     const text = await httpText(searchUrl(ctx.baseUrl, q, page), { signal: ctx.signal, accept: 'text/html' });
     const rows = parse(text, { baseUrl: ctx.baseUrl, category, hideAdult: ctx.hideAdult, limit: ctx.limit * 4 });

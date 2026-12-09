@@ -73,6 +73,18 @@ function splitExtension(name: string): { stem: string; ext: string } {
   return { stem: name.slice(0, i), ext: name.slice(i) };
 }
 
+/**
+ * "Me at the zoo - YouTube" is "Me at the zoo": a tail after a dash or bar that is only the page's own site name is
+ * cut, once. Any other tail ("Title - Season 2") stays, and so does a title that is nothing but the tail.
+ */
+export function stripSiteSuffix(title: string, pageUrl?: string | null): string {
+  const m = /^(.+?)\s+[-–—|·]\s+([^-–—|·]+)$/.exec(title.trim());
+  if (!m) return title;
+  const labels = hostOf(pageUrl).split('.').slice(0, -1);
+  const tail = m[2].trim().toLowerCase().replace(/\s+/g, '');
+  return tail && labels.includes(tail) ? m[1].trim() : title;
+}
+
 function cleanFileSegment(raw: string): string {
   return raw
     // A site tail such as "Title | Site" reads as "Title - Site", not "Title _ Site".
