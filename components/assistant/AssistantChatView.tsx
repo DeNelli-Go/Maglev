@@ -6,7 +6,7 @@ import { ThemeColors, spacing, type, touch } from '../../constants/theme';
 import type { TokenKey } from '../../utils/assistant/glossary';
 import type { AssistantChat, ChatGate, ChatItem, ScreenTarget } from '../../utils/assistant/runtime';
 import { modelChipText, shouldAutoOpenCapabilities, tokensLine, workingLabel } from '../../utils/assistant/chatView';
-import { Button, EmptyBlock, Screen, Sheet } from '../ui';
+import { Button, ButtonPair, EmptyBlock, Screen, Sheet } from '../ui';
 import { assistantPrefs, useAssistantPrefs } from '../../utils/prefs/assistantApp';
 import { PixelIcon } from '../PixelIcon';
 import { CapabilitiesSheet } from './CapabilitiesSheet';
@@ -216,16 +216,18 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
       </View>
       <Sheet visible={confirmClear} onClose={() => setConfirmClear(false)} title="Clear this chat?" subtitle="Messages and cards go. Downloads stay.">
         <View style={styles.sheetActions}>
-          <Button
-            label="Clear"
-            variant="danger"
-            fullWidth
-            onPress={() => {
-              setConfirmClear(false);
-              chat.clear();
-            }}
-          />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
+          <ButtonPair>
+            <Button
+              label="Clear"
+              variant="danger"
+              fullWidth
+              onPress={() => {
+                setConfirmClear(false);
+                chat.clear();
+              }}
+            />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
+          </ButtonPair>
         </View>
       </Sheet>
       <CapabilitiesSheet visible={capsOpen} onClose={closeCaps} modelName={chat.modelName} providerName={chat.providerName} />

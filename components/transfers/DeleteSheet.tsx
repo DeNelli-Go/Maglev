@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { spacing } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
-import { Button, Sheet } from '../ui';
+import { Button, ButtonPair, Sheet } from '../ui';
 
 export interface DeleteSheetProps {
   visible: boolean;
@@ -33,8 +33,10 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, note = 
     return (
       <Sheet visible={visible} onClose={onClose} title={`Remove ${noun}?`} subtitle={note ? `Nothing was downloaded, so there are no files to delete. ${note}` : 'Nothing was downloaded, so there are no files to delete.'}>
         <View style={styles.stack}>
-          <Button label="Remove" variant="danger" icon="trash" fullWidth onPress={() => onConfirm(false)} />
-          <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+          <ButtonPair>
+            <Button label="Remove" variant="danger" icon="trash" fullWidth onPress={() => onConfirm(false)} />
+            <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+          </ButtonPair>
         </View>
       </Sheet>
     );
@@ -49,8 +51,10 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, note = 
         subtitle={size ? `This permanently deletes ${size} from your device.` : 'This permanently deletes the downloaded files.'}
       >
         <View style={styles.stack}>
-          <Button label={size ? `Delete ${size}` : 'Delete files'} variant="danger" icon="trash" fullWidth onPress={() => onConfirm(true)} />
-          <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+          <ButtonPair>
+            <Button label={size ? `Delete ${size}` : 'Delete files'} variant="danger" icon="trash" fullWidth onPress={() => onConfirm(true)} />
+            <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+          </ButtonPair>
         </View>
       </Sheet>
     );

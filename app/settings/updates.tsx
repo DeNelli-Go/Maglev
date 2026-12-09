@@ -4,7 +4,7 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { Button, Dialog, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
+import { Button, ButtonPair, Dialog, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { highlightCopy, listsCopy, updateCopy } from '../../constants/copy';
@@ -342,10 +342,10 @@ export default function UpdatesSettings() {
         onClose={() => setUnsignedAsk(false)}
         title={updateCopy.unsigned.dialogTitle}
         actions={
-          <>
+          <ButtonPair>
             <Button label={updateCopy.unsigned.confirm} fullWidth onPress={runUnsignedCheck} />
             <Button label={updateCopy.unsigned.cancel} variant="secondary" fullWidth onPress={() => setUnsignedAsk(false)} />
-          </>
+          </ButtonPair>
         }
       >
         <Text style={s.dialogBody}>{updateCopy.unsigned.dialogBody}</Text>

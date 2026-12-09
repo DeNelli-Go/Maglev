@@ -6,7 +6,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, alpha, radius, spacing, type, touch } from '../../constants/theme';
-import { Banner, Button, Chip, IconButton, ListRow, PressableScale, Sheet, TextField } from '../ui';
+import { Banner, Button, ButtonPair, Chip, IconButton, ListRow, PressableScale, Sheet, TextField } from '../ui';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { listSubtitleEntries } from '../../utils/lists';
 import { enabledProviders, providerEnabled } from '../../utils/subtitles/providers';
@@ -447,8 +447,10 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
       return (
         <View style={styles.stack}>
           <Text style={styles.body}>{privacyNotice(providers.map((p) => p.name))}</Text>
-          <Button label={NOTICE_CONTINUE} fullWidth onPress={continueNotice} />
-          <Button label={NOTICE_NOT_NOW} variant="ghost" fullWidth onPress={close} />
+          <ButtonPair>
+            <Button label={NOTICE_CONTINUE} fullWidth onPress={continueNotice} />
+            <Button label={NOTICE_NOT_NOW} variant="ghost" fullWidth onPress={close} />
+          </ButtonPair>
         </View>
       );
     }
