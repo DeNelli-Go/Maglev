@@ -1,6 +1,6 @@
 # Download subfolders: sort new downloads by type
 
-With **Sort by type** on (Settings › Storage; on for new installs, off after an update from 1.2), a new download goes into a folder for its type inside the download folder: Videos, Music, Documents, Archives, Apps, Images or Other. You can rename those folders. A folder you pick for one download is used as it is, subtitles stay next to their video, and nothing already on disk moves.
+With **Sort by type** on (Settings › Storage; on for new installs, off after an update from 1.2), a new download goes into a folder for its type inside the download folder: Videos, Music, Documents, Archives, Apps, Images or Other. You can rename those folders. A playlist or album saved from Choose videos adds a folder with its name inside the type folder (`Videos/<playlist>`), fixed at the same moment as the type folder and never changed after. A folder you pick for one download is used as it is, subtitles stay next to their video, and nothing already on disk moves.
 
 One small model: one download's folder. It has the design that ships and three rejected designs, each of which breaks one rule. The design to build from is [handbook/designs/download-subfolders.md](../../handbook/designs/download-subfolders.md).
 

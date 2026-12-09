@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadSnapshot } from 'maglev-engine';
+import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadOptions, type DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -60,6 +60,8 @@ import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReaso
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
 import { ExistingDownloadSheet } from '../../components/detail/ExistingFilesSheet';
 import { LinkFields } from '../../components/transfers/LinkFields';
+import { refreshVideoSiteDownload, type RefreshAnswer } from '../../components/transfers/useVideoSiteRefresh';
+import { pageToRead, pastedLinkUse, pasteNeedsRead } from '../../utils/videoSiteRefresh';
 import { debridErrorCopy } from '../../utils/debridCopy';
 
 type RemoveStep = 'closed' | 'choose' | 'confirmDelete';
@@ -111,7 +113,8 @@ export default function DownloadScreen() {
   // Change link paused this download, so it runs again once it has a link, or when you keep the old one.
   const [resumeAfter, setResumeAfter] = useState(false);
   // The engine refused the link as another file: Keep the old link or Start over with this one.
-  const [choice, setChoice] = useState<{ message: string; url: string } | null>(null);
+  // `options`: the read's link goes with the options it was offered with, and Start over sends them again.
+  const [choice, setChoice] = useState<{ message: string; url: string; options?: DownloadOptions } | null>(null);
   // Refs for the cleanup below, which runs after the render that changed these.
   const resumeAfterRef = useRef(false);
   resumeAfterRef.current = resumeAfter;
@@ -214,7 +217,25 @@ export default function DownloadScreen() {
       }
       setBusy(true);
       setLinkError(null);
-      const res = await actions.newLink(d.id, text);
+      // A video-site download takes its page, not a file: a pasted video link (what the TikTok app shares) is read the
+      // way the first add was, and the download gets that read's link for the same quality. A pasted file link goes
+      // to the engine as it is, and is read as a page only when the engine says it is one or the site refuses it.
+      // Either way the engine's answer to the link it was given is what the screen shows: `FILE_CHANGED` (another
+      // video) says so, as it does for a pasted file link.
+      // A refused media link is no page: the download's own page is read instead (`pageToRead`).
+      let res: RefreshAnswer;
+      // The pasted link was refused and the download's own page gave the link instead: say so, it isn't the one pasted.
+      let ownPage = false;
+      if (pastedLinkUse(d, text) === 'read') {
+        res = await refreshVideoSiteDownload(d, actions.newLink, false, text);
+      } else {
+        res = await actions.newLink(d.id, text);
+        if (!res.ok && pasteNeedsRead(d, res.code)) {
+          const page = pageToRead(d, res.code, text);
+          ownPage = page !== text;
+          res = await refreshVideoSiteDownload(d, actions.newLink, false, page);
+        }
+      }
       setBusy(false);
       const out = relinkOutcome(res, d.state);
       if (out.kind === 'error') {
@@ -222,7 +243,8 @@ export default function DownloadScreen() {
         return;
       }
       if (out.kind === 'choose') {
-        setChoice({ message: out.message, url: text });
+        // A read's link, not the page that was pasted, is what Start over can start from.
+        setChoice({ message: out.message, url: res.link?.url ?? text, options: res.link?.options });
         return;
       }
       setLink('');
@@ -231,8 +253,8 @@ export default function DownloadScreen() {
         // The same file: back to what it was doing before Change link.
         if (resumeAfter) void resumeDownload(d.id);
         setResumeAfter(false);
-        showNotice({ message: RELINK.updated }, 2500);
       }
+      if (linkOpen || ownPage) showNotice({ message: ownPage ? RELINK.refusedReadPage : RELINK.updated }, ownPage ? 4000 : 2500);
     },
     [d, choice, actions, linkOpen, resumeAfter, resumeDownload, showNotice],
   );
@@ -265,7 +287,7 @@ export default function DownloadScreen() {
   const startOver = useCallback(async () => {
     if (!d || !choice) return;
     setBusy(true);
-    const res = await actions.newLink(d.id, choice.url, { restart: true });
+    const res = await actions.newLink(d.id, choice.url, { ...choice.options, restart: true });
     setBusy(false);
     if (!res.ok) {
       setChoice(null);
@@ -388,6 +410,8 @@ export default function DownloadScreen() {
   const canChange = !problem && !privateLink && canUpdateLink(d);
   const showSlow = slow && d.state === 'downloading' && canChange;
   const fromPage = canOpenPageForLink(d);
+  // A download that failed before its first byte has no file or folder contents to open.
+  const noFile = (d.state === 'error' || d.state === 'needs_link') && d.downloaded <= 0;
   const host = sourceHost(d.urlDisplay);
   // The Link row names the page the user added for a video-site download, not the stream server behind it.
   const rowHost = sourceHost(shownLink(d));
@@ -536,7 +560,7 @@ export default function DownloadScreen() {
               <Button label="Open folder" icon="folder" variant="secondary" fullWidth onPress={() => actions.openFolder(d.id)} />
             </View>
           </View>
-        ) : (
+        ) : noFile ? null : (
           <Button label="Open folder" icon="folder" variant="secondary" fullWidth onPress={() => actions.openFolder(d.id)} />
         )}
       </View>
@@ -639,7 +663,7 @@ export default function DownloadScreen() {
         onClose={() => setMoreOpen(false)}
         title={d.name}
         follow={canFollow ? { on: followed, onChange: setFollowed } : undefined}
-        onOpenFolder={d.folder ? () => { setMoreOpen(false); actions.openFolder(d.id); } : undefined}
+        onOpenFolder={d.folder && !noFile ? () => { setMoreOpen(false); actions.openFolder(d.id); } : undefined}
         onShare={fileThere ? () => { setMoreOpen(false); actions.share(d.id); } : undefined}
         onCopyLink={() => {
           setMoreOpen(false);

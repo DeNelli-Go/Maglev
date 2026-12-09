@@ -13,7 +13,10 @@ const OUT = path.join(ROOT, 'constants', 'videoHosts.generated.ts');
 
 function render() {
   const { hosts } = JSON.parse(fs.readFileSync(path.join(ROOT, 'constants', 'videoHosts.json'), 'utf8'));
-  const rows = hosts.map((h) => `  { host: ${JSON.stringify(h.host)}, name: ${JSON.stringify(h.name)}, path: ${JSON.stringify(h.path)} },`);
+  const rows = hosts.map((h) => {
+    const extra = (h.music ? ', music: true' : '') + (h.list ? `, list: ${JSON.stringify(h.list)}` : '');
+    return `  { host: ${JSON.stringify(h.host)}, name: ${JSON.stringify(h.name)}, path: ${JSON.stringify(h.path)}${extra} },`;
+  });
   return [
     '// generated — run node scripts/gen-video-hosts.js (source: constants/videoHosts.json)',
     '/* eslint-disable */',
@@ -22,6 +25,10 @@ function render() {
     '  name: string;',
     '  /** A regular expression on the path (no query) that one video\'s page matches. */',
     '  path: string;',
+    '  /** A music site: its links open on Audio and are called songs. */',
+    '  music?: boolean;',
+    '  /** A regular expression on the path of an album or playlist page, which opens Choose videos. */',
+    '  list?: string;',
     '}',
     '',
     'export const VIDEO_HOST_RULES: readonly VideoHostRule[] = [',

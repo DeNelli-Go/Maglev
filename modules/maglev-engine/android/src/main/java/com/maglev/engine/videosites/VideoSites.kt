@@ -60,8 +60,12 @@ object VideoSites {
         fun toMap(): Map<String, Any?> = linkedMapOf("used" to used, "site" to site, "source" to source, "stale" to stale)
     }
 
-    /** A read's answer: the trimmed JSON text and how your account was used for it. */
-    class Answer(val json: String, val signIn: SignInUse)
+    /**
+     * A read's answer: the trimmed JSON text and how your account was used for it. [keepsCookies]: its formats carried
+     * cookies, now in [ReadCookies] (memory only). Such an answer is never cached: a later read served from the cache
+     * would hand out links whose cookies are gone, and the site would refuse them.
+     */
+    class Answer(val json: String, val signIn: SignInUse, val keepsCookies: Boolean = false)
 
     /** What a read with your account sent. [cookies] are what [classify] scrubs out of yt-dlp's text. */
     class AccountUse(val site: String, val source: SignInSource, val cookies: List<Cookie>)
@@ -83,6 +87,7 @@ object VideoSites {
     }
     const val NO_VIDEO = "SITE_NO_VIDEO"
     const val FAILED = "SITE_FAILED"
+    const val NETWORK = "NETWORK"
     const val UNAVAILABLE = "VIDEO_SITES_UNAVAILABLE"
     /** A read failed while the library's built-in copy still runs: the sites refuse that copy. The screen offers Update now. */
     const val OUTDATED = "VIDEO_SITES_OUTDATED"
@@ -679,7 +684,7 @@ object VideoSites {
         val source = pickSource(context, site)
         if (!read.fresh) cachedAccount(context, read.url, source, site)?.let { return it }
         val answer = withAccountFile(context, read, site, need, source, body)
-        storeAccount(context, read.url, source, site, answer.json)
+        if (!answer.keepsCookies) storeAccount(context, read.url, source, site, answer.json)
         return answer
     }
 
@@ -739,13 +744,18 @@ object VideoSites {
 
     /**
      * A read with your account ended on an error: YouTube's rotation warning sets the stale flag; a refusal sets it for
-     * YouTube, and for the browser source drops the site's "signed in here" record, so the next block offers Sign in first.
+     * YouTube, and for the browser source drops the site's "signed in here" record and, for a site with a login cookie,
+     * sets that site's stale flag, so the next block offers Sign in first.
      */
     private fun afterRefusal(context: Context, site: String, source: SignInSource, e: VideoSitesException) {
         try {
             val refused = e.code == SIGN_IN_REFUSED
             if (site == SignInSites.YOUTUBE && (e.stale || refused)) noteStale(context, true)
-            if (refused && source == SignInSource.BROWSER) SignInStore.dropHere(context, listOf(site))
+            if (refused && source == SignInSource.BROWSER) {
+                SignInStore.dropHere(context, listOf(site))
+                // A login-cookie site still has its cookie in the jar after a refusal, so the cookie alone can't say "signed in" again.
+                if (SignInSites.loginCookieName(site) != null) SignInStore.setLoginStale(context, site, true)
+            }
         } catch (_: Throwable) {
             // The flag is a hint for the next block; the read's own error is what matters.
         }
@@ -782,12 +792,22 @@ object VideoSites {
         } catch (t: Throwable) {
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
             val e = classify(t.message, acct?.use, SignInSites.siteOf(read.url))
+            // No network is the phone's problem, not the site's, and not the age of the built-in copy.
+            if (e.code == FAILED && isOffline(context)) throw VideoSitesException(NETWORK, "Connect to the internet, then try again.")
             // A plain failure on the built-in copy is almost always that copy's age, so say so instead of "Try again".
             if (e.code == FAILED && !YtDlpInstall.runsCheckedDownload(context)) throw VideoSitesException(OUTDATED, OUTDATED_MESSAGE)
             throw e
         }
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         return finish(resp, acct)
+    }
+
+    /** True when no network reaches the internet (airplane mode, no signal), so a failed read isn't blamed on the site. */
+    private fun isOffline(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
+        val net = cm.activeNetwork ?: return true
+        val caps = cm.getNetworkCapabilities(net) ?: return true
+        return !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     /** Sites whose yt-dlp read gives a photo post's own sizes (Instagram, Pinterest): read with no video allowed. */
@@ -821,12 +841,12 @@ object VideoSites {
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         if (photos == null) {
             // The video-only answer was held back from the cache until the photos were looked for.
-            if (!answer.signIn.used) store(context, read.url, answer.json)
+            if (!answer.signIn.used && !answer.keepsCookies) store(context, read.url, answer.json)
             return answer
         }
         val text = PhotoReader.mixInto(JSONObject(answer.json), photos).toString()
-        if (!answer.signIn.used) store(context, read.url, text)
-        return Answer(text, answer.signIn)
+        if (!answer.signIn.used && !answer.keepsCookies) store(context, read.url, text)
+        return Answer(text, answer.signIn, answer.keepsCookies)
     }
 
     /** True when [photosOr] adds photos to this link's video read, so it caches the answer itself. */
@@ -857,16 +877,21 @@ object VideoSites {
         // A queue entry asked for one video; if that one is gone on this read, saving the first video under its name is wrong.
         // Only a queue read is that strict: a link someone pasted with a place that holds a photo still opens the post's choices.
         if (read.queueId != null && requestedVideoMissing(raw, position)) throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
-        val trimmed = trim(raw, position)
+        val cookies = HashMap<String, String>()
+        val trimmed = trim(raw, position, cookies)
         // A post with neither a video nor a photo: what yt-dlp would have said without --ignore-no-formats-error.
         if ((trimmed.optJSONArray("formats")?.length() ?: 0) == 0 && !trimmed.has("images") && keepsPhotos(read.url)) {
             throw VideoSitesException(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
         }
         checkReadable(trimmed)?.let { throw it }
+        // Some sites (TikTok) only serve a link with the cookies its page set: the downloader gets them from here. Only a
+        // read that is answered takes one of the kept reads, so failed reads never push out a good read's cookies.
+        val keepsCookies = ReadCookies.noteRead(cookies)
         val text = trimmed.toString()
         // A tweet's answer is cached by photosOr once its photos are looked for: caching it now would hand a video-only answer to a second reader meanwhile.
-        if (acct == null && !holdsForPhotos(read.url)) store(context, read.url, text)
-        return Answer(text, use)
+        // An answer whose links need the read's cookies is never cached (see [Answer]).
+        if (acct == null && !holdsForPhotos(read.url) && !keepsCookies) store(context, read.url, text)
+        return Answer(text, use, keepsCookies)
     }
 
     /** `signIn` for an answer: unused, or used with the source and YouTube's stale flag (recorded here too). */
@@ -876,6 +901,10 @@ object VideoSites {
         val stale = site == SignInSites.YOUTUBE && rotated(SignInRedact.scrub(resp.err, acct.use.cookies))
         if (site == SignInSites.YOUTUBE) {
             try { noteStale(context, stale) } catch (_: Throwable) { }
+        }
+        // A read that worked with the browser's account says the login cookie is good again, so an earlier refusal (a rate limit can look like one) no longer holds "Not signed in yet".
+        if (acct.use.source == SignInSource.BROWSER && SignInSites.loginCookieName(site) != null) {
+            try { SignInStore.setLoginStale(context, site, false) } catch (_: Throwable) { }
         }
         return SignInUse(true, site, acct.use.source.wire, stale)
     }
@@ -1239,9 +1268,10 @@ object VideoSites {
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,
      * sizes and headers, and the subtitle languages (`{language: [ext]}`, no links: they expire, so subtitles are
      * fetched again at add time). A page with several videos gives its first one and says how many in `playlist_count`;
-     * with [position] (1-based) it gives the video at that place when there is one there.
+     * with [position] (1-based) it gives the video at that place when there is one there. yt-dlp's per-format `cookies`
+     * never go into the answer; with [cookies] each kept format's field is put there by its link, for [ReadCookies].
      */
-    fun trim(raw: JSONObject, position: Int? = null): JSONObject {
+    fun trim(raw: JSONObject, position: Int? = null, cookies: MutableMap<String, String>? = null): JSONObject {
         val entries = raw.optJSONArray("entries")
         val picked = if (!raw.has("formats") && entries != null) {
             var found: JSONObject? = position?.let { entries.optJSONObject(it - 1) }
@@ -1304,6 +1334,14 @@ object VideoSites {
                     if (f.has(k) && !f.isNull(k)) keep.put(k, f.get(k))
                 }
                 dropSecretHeaders(keep.optJSONObject("http_headers"))
+                if (cookies != null) {
+                    val link = if (f.isNull("url")) "" else f.optString("url", "")
+                    val field = if (f.isNull("cookies")) "" else f.optString("cookies", "")
+                    if (link.isNotEmpty() && field.isNotBlank()) cookies[link] = field
+                    // A DASH row is saved from its playlist, on the same site as its pieces.
+                    val manifest = if (f.isNull("manifest_url")) "" else f.optString("manifest_url", "")
+                    if (manifest.isNotEmpty() && field.isNotBlank()) cookies.putIfAbsent(manifest, field)
+                }
                 formats.put(keep)
             }
         }

@@ -45,6 +45,7 @@ object QuickShareText {
     const val LOOKING_FOR_VIDEO = "Looking for a video on this page…"
     const val READING_PLAYLIST = "Reading the playlist…"
     const val STILL_READING = "Still reading. Some sites take a while."
+    const val DOWNLOAD_AFTER_READ = "Download saves it as soon as it's read."
     const val GETTING_READY = "Getting video support ready…"
     const val MORE_OPTIONS = "More options"
     const val PICK_QUALITY = "Pick a quality"

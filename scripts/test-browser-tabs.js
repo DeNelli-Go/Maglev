@@ -376,6 +376,140 @@ async function main() {
     check('and the count is remembered', w.store.getState().tabs.length === 2);
   }
 
+
+  console.log('Tab groups');
+  {
+    const gid = (s) => s.groups.map((g) => g.id);
+    let g = T.createTabsState(env(1));
+    const first = g.activeId;
+    g = T.openTab(g, { url: 'https://a.test/' }, env(2)).state;
+    const ta = g.activeId;
+    const made = T.createGroup(g, { name: 'Work' }, env(3));
+    check('New tab group: one group with one background tab, nothing switches', made.result === 'ok' && made.state.groups.length === 1 && made.state.groups[0].name === 'Work' && made.state.groups[0].color === 'blue' && T.getTab(made.state, made.id).group === made.groupId && T.getTab(made.state, made.id).state === 'asleep' && made.state.activeId === ta);
+    g = made.state;
+    const work = made.groupId;
+    const second = T.createGroup(g, {}, env(4));
+    check('a second group takes the next unused colour', second.state.groups[1].color === 'purple' && second.state.groups[1].name === '');
+    let full = T.createTabsState(env(1));
+    for (let i = 1; i < T.MAX_TABS; i++) full = T.openTab(full, { url: 'https://f.test/' + i, background: true }, env(1)).state;
+    const capped = T.createGroup(full, {}, env(2));
+    check('New tab group at the tab cap opens nothing', capped.result === 'cap' && capped.state === full && capped.groupId === null);
+
+    const added = T.addToGroup(g, ta, work);
+    check('Add tab to group moves the tab in', T.getTab(added.state, ta).group === work && added.undo.from === null);
+    const undone = T.undoMove(added.state, added.undo);
+    check('Undo puts it back in no group', T.getTab(undone, ta).group === null && eq(gid(undone), [work]));
+
+    const fresh = T.addToNewGroup(g, first, { name: 'Solo', color: 'red' }, env(5));
+    const solo = fresh.groupId;
+    check('New group from a tab: the tab is in it, colour kept', T.getTab(fresh.state, first).group === solo && T.getGroup(fresh.state, solo).color === 'red');
+    const moved = T.addToGroup(fresh.state, first, work);
+    check('moving the last tab out deletes its group, held for Undo', !T.getGroup(moved.state, solo) && moved.undo.groups.length === 1 && moved.undo.groups[0].group.name === 'Solo');
+    const back = T.undoMove(moved.state, moved.undo);
+    check('Undo makes the group again whole, in its place, with the tab', eq(gid(back), gid(fresh.state)) && T.getGroup(back, solo).name === 'Solo' && T.getGroup(back, solo).color === 'red' && T.getTab(back, first).group === solo);
+
+    const priv = T.openTab(g, { url: 'https://p.test/', private: true }, env(6));
+    check('a private tab is never offered a normal group', T.pickerGroups(priv.state, priv.id).length === 0 && T.addToGroup(priv.state, priv.id, work).undo === null);
+    const pg = T.addToNewGroup(priv.state, priv.id, {}, env(7));
+    check('a group made around a private tab is private and never saved', T.getGroup(pg.state, pg.groupId).private === true && T.toRows(pg.state).groups.every((x) => x.id !== pg.groupId) && T.toRows(pg.state).rows.find((r) => r.id === priv.id).group === null);
+
+    const del = T.deleteGroup(g, work, env(8));
+    check('Delete group closes its tabs and the group', !T.getGroup(del.state, work) && !T.getTab(del.state, made.id));
+    const delBack = T.undoClose(del.state, del.undo, env(9));
+    check('Undo brings back the group and its tabs', T.getGroup(delBack, work).name === 'Work' && T.getTab(delBack, made.id).group === work);
+    const ug = T.ungroup(g, work);
+    check('Ungroup keeps the tabs open in no group', !T.getGroup(ug, work) && T.getTab(ug, made.id).group === null);
+
+    let o = T.createTabsState(env(1));
+    o = T.openTab(o, { url: 'https://o.test/' }, env(2)).state;
+    const oid = o.activeId;
+    const oin = T.openInGroup(o, oid, 'https://o2.test/', { private: false }, env(3));
+    check('Open in new tab in group: a new group of the opener and the new tab', oin.groupId && T.getTab(oin.state, oid).group === oin.groupId && T.getTab(oin.state, oin.id).group === oin.groupId && oin.state.activeId === oid);
+    check('a normal opener while private browsing is on gets nothing', T.openInGroup(o, oid, 'https://x.test/', { private: true }, env(3)).id === null);
+  }
+
+  console.log('Private blank tabs');
+  {
+    const penv = (now) => ({ ...env(now), private: true });
+    const cold = T.restoreTabs([], null, penv(1));
+    check('cold start with private browsing on: the blank tab is private', cold.tabs[0].private === true);
+    check('createTabsState follows private browsing', T.createTabsState(penv(1)).tabs[0].private === true && T.createTabsState(env(1)).tabs[0].private === false);
+    let p = T.openTab(cold, { url: 'https://p.test/', private: true }, penv(2)).state;
+    const last = T.closeAll(p, penv(3));
+    check('closing all while private leaves a private blank tab', last.state.tabs[0].private === true);
+    const solo = T.createTabsState(penv(1));
+    const closedLast = T.closeTab(solo, solo.activeId, penv(4));
+    check('closing the last tab while private leaves a private blank tab', closedLast.state.tabs[0].private === true && closedLast.state.tabs[0].id !== solo.activeId);
+    const after = T.updateTab(cold, cold.activeId, { url: 'https://q.test/' });
+    const oin = T.openInGroup(after, cold.activeId, 'https://q2.test/', { private: true }, penv(5));
+    check('and that tab can open a link in a new tab in a group', oin.id !== null && T.getGroup(oin.state, oin.groupId).private === true);
+
+    const { createTabStore } = await import('../utils/browser/tabStore.ts');
+    const ps = createTabStore();
+    let loads = 0;
+    ps.bind({
+      load: async () => { loads++; return { tabs: [], activeId: null }; },
+      scheduleSave: () => {}, flush: async () => {}, deleteSaved: async () => {},
+      saveHistory: () => true, isPrivate: () => true,
+      subscribePrefs: () => () => {}, wipeCount: async () => 0,
+    });
+    await ps.ensureRestored();
+    check('the store: a cold start with private browsing on reads nothing and gives a private blank tab', loads === 0 && ps.getState().tabs[0].private === true);
+    ps.close(ps.getState().activeId);
+    check('the store: closing the last private tab gives a private blank tab', ps.getState().tabs[0].private === true);
+  }
+
+  console.log('Groups saved and restored');
+  {
+    const dbg = nodeDb();
+    const stg = createHistoryStore(dbg, () => ({ saveHistory: true, suggestFromHistory: true, clearHistoryOnClose: false }));
+    await stg.init(1);
+    let s1 = T.createTabsState(env(1));
+    s1 = T.openTab(s1, { url: 'https://g1.test/' }, env(2)).state;
+    const a1 = s1.activeId;
+    const ng = T.addToNewGroup(s1, a1, { name: 'Read', color: 'green' }, env(3));
+    s1 = ng.state;
+    s1 = T.openTab(s1, { url: 'https://g2.test/', group: ng.groupId }, env(4)).state;
+    const a2 = s1.activeId;
+    s1 = T.openTab(s1, { url: 'https://g3.test/', group: ng.groupId, background: true }, env(5)).state;
+    const a3 = T.groupTabs(s1, ng.groupId)[2].id;
+    s1 = T.moveInGroup(s1, a3, 0);
+    check('moveInGroup reorders inside the group only', eq(T.groupTabs(s1, ng.groupId).map((t) => t.id), [a3, a1, a2]) && s1.tabs[0].group === null);
+    const rw = T.toRows(s1);
+    check('save returns true with groups', (await stg.saveTabs(rw.rows, rw.activeId, rw.groups)) === true);
+    const ld = await stg.loadTabs();
+    check('groups round trip through the database', eq(ld.groups, rw.groups) && eq(ld.tabs, rw.rows));
+    const rb = T.restoreTabs(ld.tabs, ld.activeId, env(50), ld.groups);
+    check('restore keeps the group, its name, colour and tab order', T.getGroup(rb, ng.groupId).name === 'Read' && T.getGroup(rb, ng.groupId).color === 'green' && eq(T.groupTabs(rb, ng.groupId).map((t) => t.id), [a3, a1, a2]) && rb.activeId === a2);
+    const broken = T.restoreTabs([{ id: 'x', url: '', title: '', position: 0, opener: null, lastActive: 1, group: 'gone' }], 'x', env(1), [{ id: 'empty', name: 'E', color: 'nope', position: 0 }]);
+    check('restore repairs a missing group and drops an empty one', broken.tabs[0].group === null && broken.groups.length === 0);
+    const odd = T.restoreTabs([{ id: 'x', url: '', title: '', position: 0, opener: null, lastActive: 1, group: 'k' }], 'x', env(1), [{ id: 'k', name: 'K', color: 'nope', position: 0 }]);
+    check('an unknown saved colour reads as grey', odd.groups[0].color === 'grey');
+  }
+
+  console.log('History writes wait for a tab save');
+  {
+    const base = nodeDb();
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    let failTabs = false;
+    const slow = {
+      raw: base.raw,
+      exec: async (sql) => { await sleep(1); return base.exec(sql); },
+      run: async (sql, params) => { await sleep(1); if (failTabs && /active_tab/.test(sql)) throw new Error('disk'); return base.run(sql, params); },
+      all: async (sql, params) => { await sleep(1); return base.all(sql, params); },
+    };
+    const hs = createHistoryStore(slow, () => ({ saveHistory: true, suggestFromHistory: true, clearHistoryOnClose: false }));
+    await hs.init(1);
+    await hs.recordVisit({ url: 'https://keep-gone.test/', title: 'K' }, 5);
+    const tr = T.toRows(T.openTab(T.createTabsState(env(1)), { url: 'https://t.test/' }, env(2)).state);
+    failTabs = true;
+    const saving = hs.saveTabs(tr.rows, tr.activeId, tr.groups);
+    await sleep(4); // the save is inside its transaction by now
+    const cleared = hs.clearRange('all', 10);
+    const [ok, n] = await Promise.all([saving, cleared]);
+    check('a tab save that rolls back does not bring cleared history back', ok === false && n === 1 && base.raw.prepare('SELECT COUNT(*) AS c FROM pages').get().c === 0);
+  }
+
   console.log('Tab rows deletion');
   {
     const dbx = nodeDb();
@@ -399,6 +533,16 @@ async function main() {
   check('unknown policy becomes ask', normalizeBrowserPrefs({ popupPolicy: 'yes' }).popupPolicy === 'ask' && normalizeBrowserPrefs({ popupPolicy: 3 }).popupPolicy === 'ask');
   check('allow hosts trimmed, lower-cased, deduped, junk dropped', eq(normalizeBrowserPrefs({ popupAllowHosts: [' A.com ', 'a.COM', '', 5, 'b.org'] }).popupAllowHosts, ['a.com', 'b.org']));
   check('non-array allow hosts becomes []', eq(normalizeBrowserPrefs({ popupAllowHosts: 'a.com' }).popupAllowHosts, []));
+
+  console.log('Referrer for a tab opened from a page');
+  const { referrerFor } = await import(path.join(__dirname, '..', 'utils/browser/referrer.ts'));
+  check('same origin sends the full address, fragment dropped', referrerFor('https://a.com/watch?v=1#t=5', 'https://a.com/e/1') === 'https://a.com/watch?v=1');
+  check('another origin sends the origin only', referrerFor('https://a.com/watch?v=1#t=5', 'https://player.b.com/e/1') === 'https://a.com/');
+  check('a subdomain is another origin', referrerFor('https://a.com/x', 'https://www.a.com/y') === 'https://a.com/');
+  check('sign-in details dropped', referrerFor('https://u:p@a.com/x', 'https://a.com/y') === 'https://a.com/x' && !String(referrerFor('https://u:p@a.com/x', 'https://b.com/')).includes('p@'));
+  check('https to http sends nothing', referrerFor('https://a.com/x', 'http://b.com/') === null);
+  check('http to https and http to http are kept', referrerFor('http://a.com/x', 'https://b.com/') === 'http://a.com/' && referrerFor('http://a.com/x', 'http://a.com/y') === 'http://a.com/x');
+  check('no opener, blank opener or non-web addresses send nothing', referrerFor(null, 'https://b.com/') === null && referrerFor('', 'https://b.com/') === null && referrerFor('about:blank', 'https://b.com/') === null && referrerFor('https://a.com/', 'magnet:?xt=1') === null && referrerFor('nonsense', 'https://b.com/') === null);
 
   if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
   console.log('\nAll browser tab checks passed');

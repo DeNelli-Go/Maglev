@@ -12,6 +12,7 @@ import { useTransferNameLines, type NameLines } from '../../utils/prefs/transfer
 import { FontStyle, TelemetryDensity } from 'maglev-engine';
 import { fontFamilies, resolveFontStyle } from '../../constants/fontStyles';
 import { fontStyleCopy, tabsCopy } from '../../constants/copy';
+import { haptic, setHapticsEnabled } from '../../constants/haptics';
 import { DensityThumb } from '../../components/settings/DensityThumb';
 import { DensitySheet } from '../../components/settings/DensitySheet';
 import { TabsSection } from '../../components/tabs/TabsSection';
@@ -171,6 +172,23 @@ export default function InterfaceSettings() {
               value={a.swipeActions}
               onValueChange={(swipeActions) => set({ swipeActions })}
               accessibilityLabel="Swipe to pause or remove"
+            />
+          }
+        />
+        <ListRow
+          title="Vibration"
+          subtitle="Short buzzes when you tap, start a download or finish one. Notification vibration is set in Android."
+          accessory={
+            <Toggle
+              value={a.vibration}
+              silent
+              onValueChange={(vibration) => {
+                set({ vibration });
+                // The switch is silent itself so the flag is set first: turning it off never buzzes, turning it on confirms.
+                setHapticsEnabled(vibration);
+                if (vibration) haptic('select');
+              }}
+              accessibilityLabel="Vibration"
             />
           }
         />

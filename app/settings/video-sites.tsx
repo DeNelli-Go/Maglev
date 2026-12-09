@@ -4,7 +4,7 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { maglevEngine } from 'maglev-engine';
 import { audioCopy, signInCopy, videoSitesCopy } from '../../constants/copy';
 import { useMaglevEngine } from '../../context/EngineContext';
-import { ListRow } from '../../components/ui';
+import { ListRow, Toggle } from '../../components/ui';
 import { Card, ChipGroup, SettingsPage } from '../../components/settings/SettingsParts';
 import { VideoSiteUpdates } from '../../components/settings/VideoSiteUpdates';
 import { signInRowCaption } from '../../utils/signInSettings';
@@ -113,7 +113,7 @@ export default function VideoSitesSettings() {
       <Card>
         <ChipGroup
           label="Save as"
-          caption="Used for video links. Audio uses the audio settings below."
+          caption="Used for video links. Audio uses the audio settings below. Links from music sites always start on Audio."
           options={TYPES}
           value={prefs.videoType}
           onChange={(videoType) => setPrefs({ videoType })}
@@ -166,6 +166,18 @@ export default function VideoSitesSettings() {
           />
         </Card>
       ) : null}
+      <Card>
+        <ListRow
+          title={videoSitesCopy.playlist.folders}
+          subtitle={videoSitesCopy.playlist.foldersSubtitle}
+          accessory={<Toggle value={prefs.playlistFolders} onValueChange={(playlistFolders) => setPrefs({ playlistFolders })} accessibilityLabel={videoSitesCopy.playlist.folders} />}
+        />
+        <ListRow
+          title={videoSitesCopy.playlist.numbering}
+          subtitle={videoSitesCopy.playlist.numberingSubtitle}
+          accessory={<Toggle value={prefs.playlistNumbering} onValueChange={(playlistNumbering) => setPrefs({ playlistNumbering })} accessibilityLabel={videoSitesCopy.playlist.numbering} />}
+        />
+      </Card>
       <Card>
         <ListRow
           title={signInCopy.settingsRow}
