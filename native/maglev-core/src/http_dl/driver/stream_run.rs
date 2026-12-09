@@ -406,6 +406,11 @@ impl Downloads {
 
     /// A new playlist link for a download in `needs_link`. When the segment list has the same size the download
     /// goes on from the next missing segment; otherwise it starts over.
+    ///
+    /// A segment count is no proof of the same video: two clips of one length split alike. So a link read from
+    /// another video (`another_video`: another site and id, or another page however it is spelled, as when someone
+    /// pastes a different video's page) is refused with `FILE_CHANGED` while segments are held, and nothing changes,
+    /// the page included: segments of one video are never continued from another.
     pub(super) async fn refresh_stream_url(
         self: &Arc<Self>,
         id: &str,
@@ -413,10 +418,16 @@ impl Downloads {
         auth: Option<(String, String)>,
         opts: DownloadOptions,
     ) -> Result<(), EngineError> {
-        let (spec, known_total) = self
-            .update(id, |r, _| (r.stream.as_ref().map(|s| s.spec()), r.stream.as_ref().map(|s| s.segments_total).unwrap_or(0)))
+        let (spec, known_total, holds, other) = self
+            .update(id, |r, _| {
+                let s = r.stream.as_ref();
+                (s.map(|s| s.spec()), s.map(|s| s.segments_total).unwrap_or(0), s.is_some_and(|s| s.segments_done > 0) || r.held > 0, another_video(r, &opts))
+            })
             .ok_or_else(EngineError::not_found)?;
         let spec = spec.ok_or_else(EngineError::not_found)?;
+        if holds && other {
+            return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+        }
         let (client, pinned) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
         let h = opts.headers.clone().unwrap_or_default();
         let host_cookies = h.host_cookies();
@@ -459,6 +470,7 @@ impl Downloads {
             if let Some(p) = clean_page_url(opts.page_url.as_deref()) {
                 rec.page_url = Some(p);
             }
+            take_video(rec, &opts);
             live.auth = auth;
             live.cookie = h.cookie;
             live.referer = h.referer;

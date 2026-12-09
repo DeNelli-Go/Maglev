@@ -18,6 +18,8 @@ export interface RadioCardProps {
   /** Small node shown after the title (for example the First chip). */
   titleAccessory?: React.ReactNode;
   accessibilityLabel?: string;
+  /** A drawn picture of the choice, shown under the text. It should hide itself from screen readers. */
+  preview?: React.ReactNode;
   testID?: string;
 }
 
@@ -35,6 +37,7 @@ export function RadioCard({
   dashed,
   titleAccessory,
   accessibilityLabel,
+  preview,
   testID,
 }: RadioCardProps) {
   const { colors } = useTheme();
@@ -50,17 +53,20 @@ export function RadioCard({
       accessibilityState={{ checked: selected, selected }}
       style={[styles.card, dashed && styles.dashed, selected && styles.selected]}
     >
-      <View style={styles.iconBox}>
-        <PixelIcon name={icon} size={20} color={iconColor ?? colors.textMuted} />
-      </View>
-      <View style={[styles.main, dashed && !selected && styles.faded]}>
-        <View style={styles.titleRow}>
-          <Text style={styles.title}>{title}</Text>
-          {titleAccessory}
+      <View style={styles.top}>
+        <View style={styles.iconBox}>
+          <PixelIcon name={icon} size={20} color={iconColor ?? colors.textMuted} />
         </View>
-        <Text style={styles.desc}>{description}</Text>
+        <View style={[styles.main, dashed && !selected && styles.faded]}>
+          <View style={styles.titleRow}>
+            <Text style={styles.title}>{title}</Text>
+            {titleAccessory}
+          </View>
+          <Text style={styles.desc}>{description}</Text>
+        </View>
+        <View style={[styles.radio, selected && styles.radioOn]}>{selected ? <View style={styles.dot} /> : null}</View>
       </View>
-      <View style={[styles.radio, selected && styles.radioOn]}>{selected ? <View style={styles.dot} /> : null}</View>
+      {preview}
     </PressableScale>
   );
 }
@@ -68,9 +74,8 @@ export function RadioCard({
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     card: {
-      flexDirection: 'row',
-      alignItems: 'center',
       gap: spacing.md,
+      justifyContent: 'center',
       minHeight: 64,
       paddingVertical: spacing.md,
       paddingHorizontal: spacing.md,
@@ -79,6 +84,7 @@ const makeStyles = (c: ThemeColors) =>
       borderRadius: radius.md,
       backgroundColor: c.bg,
     },
+    top: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
     dashed: { borderStyle: 'dashed', backgroundColor: 'transparent' },
     selected: { borderStyle: 'solid', borderColor: c.selBorder, backgroundColor: c.selBg },
     iconBox: {

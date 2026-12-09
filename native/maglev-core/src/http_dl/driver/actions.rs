@@ -35,8 +35,17 @@ impl Downloads {
             .map(sanitize_filename)
             .map(|n| if let Some(ext) = convert_ext { with_extension(&n, ext) } else { n });
         let should_sort = opts.sort.unwrap_or_else(|| self.sort_config.lock().enabled);
+        // A playlist or album's own folder. A sorted download puts it inside the type folder once that is known (after the
+        // probe); an unsorted one has it now, below the download folder.
+        let subfolder = opts.subfolder.as_deref().map(crate::config::clean_folder_name).filter(|s| !s.is_empty());
         let (folder, stored_base, sort_pending, sort_category, sorted_into, sort_fallback) = if should_sort {
             (base_folder.clone(), Some(base_folder.clone()), true, opts.category.clone(), None, false)
+        } else if let Some(sub) = subfolder.as_deref() {
+            // A folder that can't be made (or a full disk, which the first write reports again) leaves the file in the download folder.
+            match crate::relocate::resolve_type_subfolder(Path::new(&base_folder), sub) {
+                Ok((dir, into, fell_back)) => (dir.to_string_lossy().into_owned(), None, false, None, into, fell_back),
+                Err(_) => (base_folder.clone(), None, false, None, None, false),
+            }
         } else {
             (base_folder.clone(), None, false, None, None, false)
         };
@@ -101,6 +110,7 @@ impl Downloads {
                 sort_pending,
                 sorted_into,
                 sort_fallback,
+                subfolder: if sort_pending { subfolder.clone() } else { None },
                 sort_category,
                 sort_folders,
                 video: opts.video.clone().filter(|v| !v.origin.is_empty()),
@@ -382,13 +392,16 @@ impl Downloads {
     /// another file is `FILE_CHANGED`, as it always was. A paused plain-file download takes a link to the same file
     /// (`paused_link_fit`) and stays paused (the app resumes it when it was the one that paused it). Another file, a
     /// server that can't continue, or a record that never knew its size and ETag changes nothing and answers
-    /// `FILE_CHANGED`; the app then offers "Start over with this link", which is `options.restart`.
+    /// `FILE_CHANGED`; the app then offers "Start over with this link", which is `options.restart`. A link read from
+    /// another video than the one a `NeedsLink` download holds bytes of (`another_video`) is `FILE_CHANGED` too, and
+    /// changes nothing.
     pub async fn refresh_url(self: &Arc<Self>, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {
         let opts = parse_options(options_json)?;
         let (clean, auth) = parse_http_url(url)?;
-        let (state, size, validator, is_stream, old_url, old_lan, old_pinned) = self
+        let (state, size, validator, is_stream, old_url, old_lan, old_pinned, other_video) = self
             .update(id, |r, _| {
-                (r.state, r.size, r.validator.clone(), r.stream.is_some(), r.url.clone(), r.allow_lan, r.lan_pinned.clone())
+                let other = r.held > 0 && another_video(r, &opts);
+                (r.state, r.size, r.validator.clone(), r.stream.is_some(), r.url.clone(), r.allow_lan, r.lan_pinned.clone(), other)
             })
             .ok_or_else(EngineError::not_found)?;
         let paused = matches!(state, State::Paused(_));
@@ -412,6 +425,12 @@ impl Downloads {
                 return Err(EngineError::new(ErrorCode::InvalidState, "A video stream takes a new link only when it needs one"));
             }
             return self.refresh_stream_url(id, clean, auth, opts).await;
+        }
+        if state == State::NeedsLink && other_video {
+            // `link_matches` takes any link for a record that never knew its size or ETag, so a link read from another
+            // video is refused here, as a stream refuses it: nothing changes, the bytes and the page included, and the
+            // download still waits for a link to its own video.
+            return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
         }
         // A device on the user's network they allowed once stays allowed for a new link to the same host (or one of
         // its pinned addresses), with the addresses it was pinned to; the app never sends the permission again.

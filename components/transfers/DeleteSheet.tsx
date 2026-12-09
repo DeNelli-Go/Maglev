@@ -14,10 +14,12 @@ export interface DeleteSheetProps {
   onConfirm: (deleteFiles: boolean) => void;
   /** One more sentence under the first question, such as what else the removal does. */
   note?: string | null;
+  /** The caller knows no file exists (a download that failed before its first byte). Zero bytes alone is not proof: a preallocated or partial file still deletes. */
+  noFiles?: boolean;
 }
 
 /** Remove keeps files and acts at once (the screen offers Undo). Deleting files asks again, with the size. */
-export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, note = null }: DeleteSheetProps) {
+export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, note = null, noFiles = false }: DeleteSheetProps) {
   const [confirming, setConfirming] = useState(false);
   useEffect(() => {
     if (!visible) setConfirming(false);
@@ -25,6 +27,18 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, note = 
 
   const noun = count === 1 ? '1 transfer' : `${count} transfers`;
   const size = bytes > 0 ? formatBytes(bytes) : null;
+
+  // Nothing on disk: there are no files to keep or delete, so the question is only about the list.
+  if (noFiles) {
+    return (
+      <Sheet visible={visible} onClose={onClose} title={`Remove ${noun}?`} subtitle={note ? `Nothing was downloaded, so there are no files to delete. ${note}` : 'Nothing was downloaded, so there are no files to delete.'}>
+        <View style={styles.stack}>
+          <Button label="Remove" variant="danger" icon="trash" fullWidth onPress={() => onConfirm(false)} />
+          <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+        </View>
+      </Sheet>
+    );
+  }
 
   if (confirming) {
     return (

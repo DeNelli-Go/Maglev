@@ -37,7 +37,7 @@ use tracing::warn;
 use super::content_disposition::{choose_name, has_extension, sanitize_filename, sniff_extension, unique_name, with_type_extension};
 use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, MAX_ATTEMPTS, MAX_STALL_ATTEMPTS};
 use super::rules::{
-    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, judge_get, overruns, Pacer,
+    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
     StallClock, SPEED_QUIET,
 };
@@ -73,6 +73,9 @@ const REFUSED_COPY: &str = "The site refused this link. Open its page again, the
 const REFUSED_PROBE_COPY: &str =
     "The site refused this link. Open the page in Maglev's browser and start the download from there, or paste a fresh link.";
 const EXPIRED_COPY: &str = "This link has expired. Paste a new one.";
+/// A link from a video-site read: the app reads the page again for a fresh one (`refreshVideoSiteDownload`). The card
+/// offers Update, or Paste new link once an unlisted page gave none, so the words name no button.
+const READ_EXPIRED_COPY: &str = "This link expired. It needs a fresh one to continue.";
 const STALLED_COPY: &str = "The server stopped sending data. Try again later.";
 const LOCAL_REDIRECT_COPY: &str = "A redirect tried to send Maglev to a device on your network, so it stopped.";
 const LAN_ADDRESS_COPY: &str = "This address points to a device on your network.";
@@ -504,13 +507,20 @@ fn error_message(e: DlError, status: Option<u16>) -> String {
 /// (`link_login`), or a restart that lost the secrets (no status), is a sign in. Any other 403 is a refused link
 /// (`LINK_REFUSED`): sites refuse requests that lack the page's headers or carry a token that expired. Browser
 /// cookies never make a 403 a sign in. Anything else (410, 404, an expired signed link) is an expired link.
-fn needs_link_info(status: Option<u16>, needs_login: bool, link_login: bool) -> DlErrInfo {
+///
+/// `read_page`: the link came from a video-site read (`from_read`). Its signed query and the cookies the read set
+/// lived in memory only, so a restart that lost them is an expired link, not a sign in: nobody signed in, and the
+/// app reads the page again for a fresh link, which only `LINK_EXPIRED` and `LINK_REFUSED` trigger.
+fn needs_link_info(status: Option<u16>, needs_login: bool, link_login: bool, read_page: bool) -> DlErrInfo {
     let refused = status == Some(403) && !link_login;
-    let auth = status == Some(401) || (status == Some(403) && link_login) || (status.is_none() && needs_login);
+    let lost = status.is_none() && needs_login;
+    let auth = status == Some(401) || (status == Some(403) && link_login) || (lost && !read_page);
     let (code, message) = if refused {
         ("LINK_REFUSED", REFUSED_COPY)
     } else if auth {
         ("AUTH_REQUIRED", AUTH_AGAIN_COPY)
+    } else if read_page {
+        ("LINK_EXPIRED", READ_EXPIRED_COPY)
     } else {
         ("LINK_EXPIRED", EXPIRED_COPY)
     };
@@ -578,13 +588,131 @@ fn clean_page_url(raw: Option<&str>) -> Option<String> {
     (matches!(u.scheme(), "http" | "https") && u.host_str().is_some()).then(|| t.to_string())
 }
 
-/// What is written to disk of a page URL (the same rule as for the link): a query with a secret-looking
-/// key is cut off, so are a user name and password, and a URL that is then empty is not saved.
+/// Is a link from a read of another video than the one this download is? When both the download and the new link
+/// name their video (the `video` option: site and id, from the read), that settles it. Otherwise their pages are
+/// compared by `PageKey`, so the same page spelled another way (`www.` or `m.`, a trailing slash, a share or
+/// tracking query, `youtu.be`, or a secret query cut off when the record was saved) is the same video. Two hosts of
+/// one site (TikTok's `vm.` share link against its `www.` page) can't be compared by path, so they are unknown.
+/// Unknown on either side is not another video: the file checks still apply.
+fn another_video(rec: &DlRecord, opts: &DownloadOptions) -> bool {
+    let named = |v: Option<&crate::http_dl::existing::VideoMark>| v.map(|v| v.origin.trim().to_string()).filter(|o| !o.is_empty());
+    if let (Some(a), Some(b)) = (named(rec.video.as_ref()), named(opts.video.as_ref())) {
+        return a != b;
+    }
+    let old = rec.page_url.as_deref().and_then(PageKey::of);
+    let new = clean_page_url(opts.page_url.as_deref()).as_deref().and_then(PageKey::of);
+    match (old, new) {
+        (Some(a), Some(b)) if a.host != b.host && site_of(&a.host) == site_of(&b.host) => false,
+        (Some(a), Some(b)) => !a.same_page(&b),
+        _ => false,
+    }
+}
+
+/// The site a host belongs to: its last two labels, or three under a two-letter country code with a short second
+/// level (`bbc.co.uk`). Close enough to tell one site's share hosts from another site.
+fn site_of(host: &str) -> String {
+    let labels: Vec<&str> = host.split('.').collect();
+    let n = labels.len();
+    let take = if n >= 3 && labels[n - 1].len() == 2 && labels[n - 2].len() <= 3 { 3 } else { 2 };
+    labels[n.saturating_sub(take)..].join(".")
+}
+
+/// A taken link from a read names the video the download now is, so a later link is compared with that one. A
+/// record with no video (from an older build, or a read with no id) takes it from the link.
+fn take_video(rec: &mut DlRecord, opts: &DownloadOptions) {
+    let Some(o) = opts.video.as_ref().map(|v| v.origin.trim()).filter(|o| !o.is_empty()) else {
+        return;
+    };
+    match rec.video.as_mut() {
+        Some(v) => v.origin = o.to_string(),
+        None => rec.video = Some(crate::http_dl::existing::VideoMark { origin: o.to_string(), ..Default::default() }),
+    }
+}
+
+/// A page link without the parts that change between copies of it: the host without `www.`, `m.` or `mobile.`,
+/// the path without a trailing slash, and the query without share and tracking keys. YouTube's short forms
+/// (`youtu.be/<id>`, `/shorts/<id>`, `/live/<id>`, `/embed/<id>`) become its watch page with only `v`.
+#[derive(Debug, PartialEq)]
+struct PageKey {
+    host: String,
+    path: String,
+    query: Vec<(String, String)>,
+}
+
+impl PageKey {
+    fn of(url: &str) -> Option<PageKey> {
+        let u = reqwest::Url::parse(url).ok()?;
+        let mut host = u.host_str()?.to_ascii_lowercase();
+        for p in ["www.", "m.", "mobile."] {
+            if let Some(rest) = host.strip_prefix(p) {
+                host = rest.to_string();
+                break;
+            }
+        }
+        let path = u.path().trim_end_matches('/').to_string();
+        let query: Vec<(String, String)> = u
+            .query_pairs()
+            .filter(|(k, _)| !share_key(&k.to_ascii_lowercase()))
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        let youtube = host == "youtube.com" || host == "music.youtube.com";
+        let id = if host == "youtu.be" {
+            path.trim_start_matches('/').split('/').next().map(str::to_string)
+        } else if youtube && path == "/watch" {
+            query.iter().find(|(k, _)| k == "v").map(|(_, v)| v.clone())
+        } else if youtube {
+            ["/shorts/", "/live/", "/embed/"]
+                .iter()
+                .find_map(|p| path.strip_prefix(p))
+                .map(|rest| rest.split('/').next().unwrap_or("").to_string())
+        } else {
+            None
+        };
+        if let Some(id) = id.filter(|i| !i.is_empty()) {
+            return Some(PageKey { host: "youtube.com".into(), path: "/watch".into(), query: vec![("v".into(), id)] });
+        }
+        Some(PageKey { host, path, query })
+    }
+
+    /// The same host and path, and no query key the two give different values. A key only one side has is no
+    /// difference: the saved page may have lost its whole query to the secret rule (`persisted_page_url`).
+    fn same_page(&self, other: &PageKey) -> bool {
+        self.host == other.host
+            && self.path == other.path
+            && self.query.iter().all(|(k, v)| other.query.iter().filter(|(k2, _)| k2 == k).all(|(_, v2)| v2 == v))
+    }
+}
+
+/// Query keys that sites and apps add when a page link is shared or tracked; they never name another video.
+fn share_key(k: &str) -> bool {
+    k.starts_with("utm_")
+        || matches!(
+            k,
+            "si" | "feature" | "fbclid" | "gclid" | "igshid" | "igsh" | "_r" | "_t" | "ref" | "ref_src" | "share" | "s" | "t"
+                | "lang" | "is_from_webapp" | "sender_device" | "sender_web_id" | "mibextid" | "pp"
+        )
+}
+
+/// What is written to disk of a page URL: the secret-looking query keys are cut off (the rest stay, so a saved page
+/// still names its video, as `watch?v=` does), and with them the fragment, a user name and a password. A URL that is
+/// then empty is not saved. Records saved before kept no query at all; `PageKey::same_page` reads that as unknown.
 fn persisted_page_url(url: &str) -> Option<String> {
-    let login = reqwest::Url::parse(url)
-        .map(|u| !u.username().is_empty() || u.password().is_some())
-        .unwrap_or(false);
-    let kept = if has_secret_query(url) || login { safe_url(url) } else { url.to_string() };
+    let kept = match reqwest::Url::parse(url) {
+        Ok(mut u) if has_secret_query(url) || !u.username().is_empty() || u.password().is_some() => {
+            let pairs: Vec<(String, String)> =
+                u.query_pairs().filter(|(k, _)| !is_secret_key(k)).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+            let _ = u.set_username("");
+            let _ = u.set_password(None);
+            u.set_fragment(None);
+            if pairs.is_empty() {
+                u.set_query(None);
+            } else {
+                u.query_pairs_mut().clear().extend_pairs(pairs);
+            }
+            u.to_string()
+        }
+        _ => url.to_string(),
+    };
     (!kept.trim().is_empty()).then_some(kept)
 }
 
@@ -797,6 +925,7 @@ impl NewLinkBind<'_> {
         if let Some(p) = clean_page_url(self.opts.page_url.as_deref()) {
             rec.page_url = Some(p);
         }
+        take_video(rec, self.opts);
         live.auth = self.auth.clone();
         live.cookie = h.cookie;
         live.referer = h.referer;
@@ -1411,10 +1540,11 @@ impl Downloads {
                     r.extract_audio,
                     r.stream.is_some(),
                     r.sort_folders.clone(),
+                    r.subfolder.clone(),
                 )
             })
         });
-        let Some((base, req_name, sort_cat, extract_audio, is_stream, frozen)) = snap else {
+        let Some((base, req_name, sort_cat, extract_audio, is_stream, frozen, sub)) = snap else {
             return Ok(());
         };
         let effective_name = req_name.as_deref().unwrap_or(probed_name);
@@ -1426,9 +1556,10 @@ impl Downloads {
             extract_audio,
             is_stream,
         );
-        if let Some(tf) = type_folder {
+        if type_folder.is_some() || sub.is_some() {
+            let tf = type_folder.unwrap_or_default();
             let (dir, sorted_into, sort_fallback) = tokio::task::block_in_place(|| {
-                crate::relocate::resolve_type_subfolder(Path::new(&base), &tf)
+                crate::relocate::resolve_type_subfolder_in(Path::new(&base), &tf, sub.as_deref())
             })
             .map_err(|_| ProbeFail::Enospc)?;
             let mut inner = self.inner.lock();
