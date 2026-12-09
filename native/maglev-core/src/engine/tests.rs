@@ -247,7 +247,7 @@ fn rules_apply_promptly_to_other_torrents_while_a_move_runs() {
     );
     // Every path that takes the tick lock and then touches the handle checks for the move after the lock.
     // The file scan's recheck (files came back) is one of them.
-    assert!(busy(engine.run(OP_TIMEOUT, engine.recheck_async(&mid, mhash, &mh, None)).unwrap()));
+    assert!(busy(engine.run(OP_TIMEOUT, engine.recheck_async(&mid, mhash, &mh, None, false)).unwrap()));
     assert!(busy(engine.run(OP_TIMEOUT, engine.restart_peer_sources(&mid, &mh)).unwrap()));
     assert!(busy(
         engine
@@ -1332,4 +1332,134 @@ fn ticking_a_file_back_on_in_a_finished_torrent_asks_the_trackers_again() {
     assert!(!trackers::reopened(true, true), "a file turned off: still finished");
     assert!(!trackers::reopened(false, false), "it was still downloading: trackers already know");
     assert!(!trackers::reopened(false, true));
+}
+
+// ---- files deleted while Maglev is open ----------------------------------------------------------------------------
+
+/// The three-file torrent, finished from files already in its folder, then `b.bin` deleted and the scan run: held as
+/// `files_missing` with one file counted.
+fn finished_then_b_deleted(name: &str) -> (Arc<MaglevEngine>, std::path::PathBuf, String, std::path::PathBuf, Id20) {
+    let pieces: [Vec<u8>; 3] = std::array::from_fn(|n| vec![n as u8 + 1; 16_384]);
+    let files: Vec<(&str, Vec<u8>)> = ["a.bin", "b.bin", "c.bin"].into_iter().zip(pieces).collect();
+    let (engine, base, id, dir) = add_over_existing(name, &files);
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let hash = MaglevEngine::parse_id(&id).unwrap().1;
+    // The tick records the verified bytes the scan needs to tell a delete from a torrent that never started.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let _ = engine.run(OP_TIMEOUT, engine.tick());
+        let h = engine.find(hash).unwrap();
+        let had = engine.meta.lock().get(&id).is_some_and(|m| m.max_progress_bytes > 0);
+        if had && real_finished(&h, &h.stats()) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "never finished from the files on disk");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::fs::remove_file(dir.join("b.bin")).unwrap();
+    engine.run(OP_TIMEOUT, engine.scan_file_health()).unwrap();
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.health.as_deref(), Some(HEALTH_FILES_MISSING));
+        assert_eq!(missing_of(m), 1, "the card says 1 file missing");
+        assert!(m.lost_files.is_empty(), "lost_files stays for files found gone at engine start");
+    }
+    (engine, base, id, dir, hash)
+}
+
+/// Ticks and scans until the planner has started the torrent to download again; it must never be held again.
+fn downloads_again(engine: &Arc<MaglevEngine>, id: &str, hash: Id20) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let _ = engine.run(OP_TIMEOUT, engine.tick());
+        engine.run(OP_TIMEOUT, engine.scan_file_health()).unwrap();
+        let h = engine.find(hash).unwrap();
+        let m = engine.meta.lock().get(id).cloned().unwrap();
+        assert_eq!(m.health, None, "held again after the answer");
+        let stats = h.stats();
+        if is_running(rq_state(&stats)) && !real_finished(&h, &stats) {
+            assert_eq!(m.paused_by, None);
+            return;
+        }
+        assert!(Instant::now() < deadline, "never started to download the missing file");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+// Recheck on a torrent whose file was deleted while Maglev was open: the tag and the count go as the torrent is added
+// back, so neither a long check nor a later scan holds it again, and the deleted file downloads.
+#[test]
+fn a_recheck_after_a_delete_downloads_the_file_and_is_not_held_again() {
+    let (engine, base, id, dir, hash) = finished_then_b_deleted("missing-recheck");
+    engine.recheck(&id, true).unwrap();
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.health, None);
+        assert!(m.missing.is_empty());
+        assert_eq!(missing_of(m), 0);
+    }
+    assert!(dir.join("b.bin").exists(), "the add made the deleted file again for its pieces");
+    downloads_again(&engine, &id, hash);
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Maglev's own check after reading a folder into staging is not the user's answer: it never lifts a seed-limit stop
+// or waives the limit, so a torrent stopped by its seed limit stays stopped.
+#[test]
+fn maglevs_own_recheck_does_not_release_a_seed_limit_stop() {
+    let (engine, base, id, _dir, _hash) = finished_then_b_deleted("missing-own-recheck");
+    engine.meta.lock().update(&id, |m| m.paused_by = Some(PAUSED_BY_SEED_LIMIT.to_string()));
+    engine.recheck(&id, false).unwrap();
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.paused_by.as_deref(), Some(PAUSED_BY_SEED_LIMIT));
+        assert!(!m.limits_waived && !m.waiver_until_finished);
+    }
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The user had paused the torrent before its file was deleted. Recheck clears the tag and the count but keeps that
+// pause: the planner leaves the torrent paused until the user resumes it.
+#[test]
+fn a_recheck_keeps_the_users_pause() {
+    let (engine, base, id, _dir, _hash) = finished_then_b_deleted("missing-user-pause");
+    engine.meta.lock().update(&id, |m| m.paused_by = Some(PAUSED_BY_USER.to_string()));
+    engine.recheck(&id, true).unwrap();
+    let _ = engine.run(OP_TIMEOUT, engine.tick());
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.health, None);
+        assert_eq!(m.paused_by.as_deref(), Some(PAUSED_BY_USER));
+        assert!(!m.queued);
+        assert_eq!(missing_of(m), 0);
+    }
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A seed limit had stopped the torrent before its file was deleted. Use same folder lifts that stop the way Resume
+// does, so the missing file really downloads instead of waiting under the seed-limit pause.
+#[test]
+fn use_same_folder_under_a_seed_limit_stop_downloads_the_missing_file() {
+    let (engine, base, id, _dir, hash) = finished_then_b_deleted("missing-seed-limit");
+    engine.meta.lock().update(&id, |m| m.paused_by = Some(PAUSED_BY_SEED_LIMIT.to_string()));
+    engine.resolve_files(&id, "again", "[1]", "").unwrap();
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.health, None);
+        assert_eq!(m.paused_by, None);
+        assert!(m.limits_waived, "the seed limit is waived like Resume waives it");
+        assert!(m.waiver_until_finished, "only until the torrent is finished again");
+        assert_eq!(missing_of(m), 0);
+    }
+    downloads_again(&engine, &id, hash);
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
 }

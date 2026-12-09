@@ -86,7 +86,7 @@ internal object OpusRoute {
         isCancelled: () -> Boolean,
         onProgress: (Int) -> Unit,
     ): Report {
-        if (output.exists()) throw StreamMuxer.MuxException("The output file already exists")
+        if (output.exists()) throw StreamMuxer.MuxException("A file with that name appeared in the folder. Try again.")
         val folder = output.parentFile ?: throw StreamMuxer.MuxException(FAILED)
         val tmp = File(folder, output.name + ".mux.tmp")
         // The packets are copied, so the file is about as big as its source, plus the cover.
@@ -106,7 +106,13 @@ internal object OpusRoute {
                 Mp3Route.copyDurably(work, tmp, isCancelled, onProgress)
                 work.delete()
             }
-            if (!tmp.renameTo(output)) throw StreamMuxer.MuxException(FAILED)
+            // The check at the top ran minutes ago. Claim the name in one step that fails if anything took it meanwhile
+            // (createNewFile is exclusive), so the rename only ever replaces our own empty placeholder, as in Mp3Route.
+            if (!output.createNewFile()) throw StreamMuxer.MuxException("A file with that name appeared in the folder. Try again.")
+            if (!tmp.renameTo(output)) {
+                output.delete()
+                throw StreamMuxer.MuxException(FAILED)
+            }
             // Only now is the file whole and in place; the bar was at 990 at most until here.
             onProgress(1000)
             return Report(if (work == null) "save folder" else "app storage", output.length())
