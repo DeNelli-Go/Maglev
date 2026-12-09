@@ -48,6 +48,10 @@ object VideoSiteInfo {
         val trackNumber: Int? = null,
         /** The site's own subtitle track to try as the song's lyrics (see [lyricsCaptionsOf]). Null when there is none. */
         val lyricsCaptions: String? = null,
+        /** The song's name as the site gives it (yt-dlp's `track`): a music signal, and LRCLIB's first question. Null when it gave none. */
+        val track: String? = null,
+        /** True when the lyrics lookup must not ask LRCLIB: the read used your account, or the video is not public (see [lyricsPrivateOf]). */
+        val lyricsPrivate: Boolean = false,
     ) {
         /** A post with both photos and videos: the switch then also offers All, and starts on it. */
         val mixed: Boolean get() = photos.isNotEmpty() && videoItems.isNotEmpty()
@@ -531,7 +535,20 @@ object VideoSiteInfo {
             str(r, "album")?.trim()?.ifEmpty { null },
             trackNumberOf(r),
             lyricsCaptionsOf(r),
+            str(r, "track")?.trim()?.ifEmpty { null },
+            lyricsPrivateOf(r),
         )
+    }
+
+    /**
+     * True when the answer came from a read with your account ([VideoSites.READ_WITH_ACCOUNT]) or yt-dlp says the video
+     * is anything but public (`unlisted`, `private`, `needs_auth`, …). No `availability` counts as public: most sites
+     * don't say. As `lyricsPrivateOf` in utils/videoSites.ts.
+     */
+    internal fun lyricsPrivateOf(r: JSONObject): Boolean {
+        if (r.optBoolean(VideoSites.READ_WITH_ACCOUNT, false)) return true
+        val availability = str(r, "availability")?.trim()?.lowercase().orEmpty()
+        return availability.isNotEmpty() && availability != "public"
     }
 
     /**

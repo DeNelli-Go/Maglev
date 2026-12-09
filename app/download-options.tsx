@@ -586,6 +586,9 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
               ...(info.trackNumber ? { audioTrack: info.trackNumber } : {}),
               ...(coverFile ? { audioCoverPath: coverFile } : {}),
               ...(info.lyricsCaptions ? { lyricsCaptions: info.lyricsCaptions } : {}),
+              ...(info.lyricsTrack ? { lyricsTrack: info.lyricsTrack } : {}),
+              ...(info.artist ? { lyricsArtist: info.artist } : {}),
+              ...(info.lyricsPrivate ? { lyricsPrivate: true } : {}),
             }
           : {};
         res = picked.stream

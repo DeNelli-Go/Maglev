@@ -2916,7 +2916,7 @@ object EngineHost {
                             val cover = Mp3Converter.prepareCover(
                                 spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
                             )
-                            // Lyrics found by now go in; a lookup still running is not waited for.
+                            // Lyrics go in as plain text; a lookup still running is waited for, 10 s at most.
                             val lyrics = com.maglev.engine.videosites.LyricsStaging.forEmbed(c, job.id)
                             if (opus) {
                                 val r = OpusRoute.convert(
@@ -3004,12 +3004,12 @@ object EngineHost {
             ownCover = Mp3Converter.adoptCover(c, opts["audio_cover_path"] as? String)
             if (ownCover != null) opts["audio_cover_path"] = ownCover else opts.remove("audio_cover_path")
         }
-        // Which subtitle track to try as lyrics is Kotlin's alone; Rust has no use for it.
+        // The lyrics hints (`lyrics_captions`, `lyrics_track`, `lyrics_artist`, `lyrics_private`) are Kotlin's alone; Rust has no use for them.
         val lyricsOpts = HashMap(opts)
-        opts.remove("lyrics_captions")
+        opts.keys.removeAll { it.startsWith("lyrics_") }
         val res = call { NativeCore.nativeAddDownload(url, Json.toJson(opts)) }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
-        // A song's words are looked up while it downloads; the conversion takes them only if they are in by then.
+        // A song's words are looked up while it downloads; the conversion waits a short while for them (see LyricsStaging).
         if (c != null && isOk(res)) (res["id"] as? String)?.let { com.maglev.engine.videosites.LyricsStaging.start(c, it, lyricsOpts) }
         pollNow()
         return res

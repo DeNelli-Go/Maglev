@@ -863,6 +863,9 @@ object VideoSites {
             throw VideoSitesException(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
         }
         checkReadable(trimmed)?.let { throw it }
+        // Says the answer came from a read with your account, so nothing from it goes to a lyrics service. Only ever
+        // set here, by Maglev: yt-dlp has no such key.
+        if (acct != null) trimmed.put(READ_WITH_ACCOUNT, true)
         val text = trimmed.toString()
         // A tweet's answer is cached by photosOr once its photos are looked for: caching it now would hand a video-only answer to a second reader meanwhile.
         if (acct == null && !holdsForPhotos(read.url)) store(context, read.url, text)
@@ -1213,9 +1216,15 @@ object VideoSites {
         "playlist_count",
         // A song's own tags for an M4A, MP3 or Opus save (JioSaavn and music sites list them).
         "album", "artist", "artists", "track_number",
+        // The song's name (a music signal for lyrics) and whether the video is public (lyrics are never looked up
+        // elsewhere for one that is not).
+        "track", "availability",
         // The video's own language: a subtitle track in it is tried as the song's lyrics.
         "language",
     )
+    /** The key [finishVideo] adds to an answer read with your account. As `READ_WITH_ACCOUNT` in utils/videoSites.ts. */
+    const val READ_WITH_ACCOUNT = "maglev_read_with_account"
+
     private val FORMAT_KEYS = listOf(
         "format_id", "url", "ext", "vcodec", "acodec", "height", "width", "filesize", "filesize_approx",
         "tbr", "abr", "audio_channels", "protocol", "http_headers", "language", "language_preference", "format_note",

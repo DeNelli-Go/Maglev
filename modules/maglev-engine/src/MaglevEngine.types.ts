@@ -1146,6 +1146,12 @@ export interface DownloadOptions {
    * on: one in the video's own language (`lyricsCaptionsOf`). Kotlin only; never sent to Rust.
    */
   lyricsCaptions?: string;
+  /** The song's name as the read gives it (yt-dlp's `track`): with `lyricsArtist`, LRCLIB's first question. Kotlin only. */
+  lyricsTrack?: string;
+  /** The song's performers as the read names them (never the uploader): a music signal for lyrics. Kotlin only. */
+  lyricsArtist?: string;
+  /** True for a read with your account or a video that is not public: no lyrics service is asked. Kotlin only. */
+  lyricsPrivate?: boolean;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
   /** Override sort-by-type for this add. Absent follows settings unless folder is set. */

@@ -198,6 +198,10 @@ export interface VideoSiteInfo {
   subtitles: VideoSiteSubtitle[];
   /** The site's own subtitle track to try as a song's lyrics (`lyricsCaptionsOf`). Null or absent when there is none. */
   lyricsCaptions?: string | null;
+  /** The song's name as the site gives it (yt-dlp's `track`): a music signal for lyrics. Null or absent when it gave none. */
+  lyricsTrack?: string | null;
+  /** True when no lyrics service may be asked about it: read with your account, or not public (`lyricsPrivateOf`). */
+  lyricsPrivate?: boolean;
   /** A post with several videos (a carousel, Bilibili parts): how many. Maglev saves the first. Null for one video. */
   postVideos: number | null;
   /** The page address yt-dlp settled on (`webpage_url`), so a site off the list can be named from it. Null when it gave none. */
@@ -1122,6 +1126,8 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     audioSources: audioSourcesOf(all, streams, chosen?.key ?? null, duration),
     subtitles: subtitlesOf(r),
     lyricsCaptions: lyricsCaptionsOf(r),
+    lyricsTrack: typeof r.track === 'string' && r.track.trim() ? r.track.trim() : null,
+    lyricsPrivate: lyricsPrivateOf(r),
     postVideos: count,
     webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
     photos: photosOf(r),
@@ -1414,6 +1420,20 @@ export function lyricsCaptionsOf(r: Record<string, unknown>): string | null {
   const keys = Object.keys(subs as object);
   const base = (s: string) => s.toLowerCase().split('-')[0];
   return keys.find((k) => k.toLowerCase() === lang) ?? keys.find((k) => base(k) === base(lang)) ?? null;
+}
+
+/** The key Kotlin adds to an answer read with your account (`VideoSites.READ_WITH_ACCOUNT`). yt-dlp has no such key. */
+export const READ_WITH_ACCOUNT = 'maglev_read_with_account';
+
+/**
+ * True when the answer came from a read with your account, or yt-dlp says the video is anything but public
+ * (`unlisted`, `private`, `needs_auth`, …): the lyrics lookup then asks no outside service. No `availability` counts as
+ * public, since most sites don't say. As `VideoSiteInfo.lyricsPrivateOf` in Kotlin.
+ */
+export function lyricsPrivateOf(r: Record<string, unknown>): boolean {
+  if (r[READ_WITH_ACCOUNT] === true) return true;
+  const availability = typeof r.availability === 'string' ? r.availability.trim().toLowerCase() : '';
+  return availability !== '' && availability !== 'public';
 }
 
 function subtitlesOf(r: Record<string, unknown>): VideoSiteSubtitle[] {
