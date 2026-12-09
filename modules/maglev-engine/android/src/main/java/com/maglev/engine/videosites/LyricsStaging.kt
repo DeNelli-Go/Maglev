@@ -13,6 +13,7 @@ import com.maglev.engine.storage.SafStorageManager
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.subtitles.SubtitleException
 import com.maglev.engine.subtitles.SubtitleFiles
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -22,24 +23,25 @@ import java.util.concurrent.TimeUnit
  * The song's words for one audio save (MP3, Opus or M4A), when the Lyrics setting is on.
  *
  * Only a song gets lyrics work ([Lyrics.isMusic]): without a track, artist or album from the read, or a music site,
- * nothing is fetched, sent or written. LRCLIB is never asked about a read that used your account or a video the site
- * says is not public (`lyricsPrivate`); the site's own subtitles may still be tried, as Save subtitles would. LRCLIB
- * only ever gets the read's own song name, song artist, album and length ([Lyrics.queriesOf]), never a title the
- * person typed.
+ * nothing is fetched, sent or written. LRCLIB is never asked about a read that used your account, a video the site
+ * says is not public, or a clip whose song name or artist is a placeholder or the uploader (`lyricsPrivate`); the
+ * site's own subtitles may still be tried, as Save subtitles would. LRCLIB only ever gets the read's own song name, song
+ * artist, album and length ([Lyrics.queriesOf]), never a title the person typed.
  *
  * The lookup starts right after the download is added, so it runs while the sound downloads, and its result waits in
  * `files/lyrics-staging/<downloadId>/` (`synced.lrc` or `plain.txt`) from the moment it is found. The site's own
- * subtitles come first; LRCLIB is asked only when they give none, or at once when the read has no subtitle track
- * ([lookUp]). The conversion or tag step embeds lyrics already found ([forEmbed]), waiting at most [EMBED_WAIT_MS] for a
- * lookup still running, always as plain text, and leaves a stamp of the file it wrote ([saved]). Lyrics that come after
+ * subtitles come first, for at most [CAPTIONS_WAIT_MS]; LRCLIB is asked only when they give none, or at once when the
+ * read has no subtitle track ([lookUp]). The conversion or tag step embeds lyrics already found ([forEmbed]), waiting
+ * at most [EMBED_WAIT_MS] for a lookup still running, always as plain text, and leaves a stamp of the file it wrote ([saved]). Lyrics that come after
  * that wait are not lost: once the download is finished they are added to the saved file itself ([retag]: a copy with
  * the tag, renamed over the song) when it is still the file the stamp names and sits in a folder Maglev writes
  * directly, and synced lyrics are written next to it as `<name>.lrc` ([place]), a folder picked with the system
  * picker included. Plain lyrics are only embedded: players read a `.lrc` without timestamps as no lyrics.
  *
  * Lyrics never fail or mark a download: nothing found, a failed lookup, or one that died with the app writes
- * nothing and shows nothing. Removing the download deletes its folder ([discard]) and, with its files, the `.lrc`
- * Maglev wrote ([removePlaced]).
+ * nothing and shows nothing. Turning the setting off stops a lookup still running, before LRCLIB is asked, and keeps
+ * nothing it found: the tag step, the lookup's end and [placeOne] each check it. Removing the download deletes its
+ * folder ([discard]) and, with its files, the `.lrc` Maglev wrote ([removePlaced]).
  *
  * One lock ([lock]) guards a folder, as in [SubtitleStaging]: [start] makes it and marks it fetching, the lookup's end
  * writes the result or removes the folder, [place] writes the file next to a finished download, and [discard] removes
@@ -71,6 +73,12 @@ object LyricsStaging {
     /** How long the tag step waits for a lookup still running before it writes the file without lyrics. */
     const val EMBED_WAIT_MS = 10_000L
 
+    /**
+     * How long the site's subtitles may take before LRCLIB is asked instead: the second yt-dlp call can take far longer
+     * than the tag step's wait, and LRCLIB answers in a second or two.
+     */
+    const val CAPTIONS_WAIT_MS = 6_000L
+
     private val lock = Any()
     /** Download ids whose lookup is running in this process. Guarded by [lock]. */
     private val fetching = HashSet<String>()
@@ -94,8 +102,8 @@ object LyricsStaging {
      * title, or it is not a song ([Lyrics.isMusic] on `lyrics_track`, `lyrics_artist`, `audio_album` and `page_url`).
      * A plain video page (youtube.com, not music.youtube.com) is a song only when the read names its track, artist or
      * album, as YouTube does for official music uploads: a vlog's subtitles are not lyrics. The site's subtitles come
-     * first and LRCLIB only on a miss ([lookUp]). `lyrics_private` (a read with your account, or a video that is not
-     * public) leaves LRCLIB out.
+     * first and LRCLIB only on a miss ([lookUp]). `lyrics_private` (a read with your account, a video that is not
+     * public, or a placeholder song name or artist) leaves LRCLIB out.
      */
     fun start(context: Context, downloadId: String, opts: Map<String, Any?>) {
         if (!QuickSharePrefs.lyrics(context)) return
@@ -136,6 +144,11 @@ object LyricsStaging {
                 val d = dir(context, downloadId)
                 // Discarded meanwhile (the download was removed): leave nothing behind.
                 if (!d.isDirectory) return@synchronized
+                // The Lyrics setting was turned off while it looked: nothing is kept.
+                if (!QuickSharePrefs.lyrics(context)) {
+                    d.deleteRecursively()
+                    return@synchronized
+                }
                 try {
                     if (found != null) File(d, if (found.synced) SYNCED else PLAIN).writeText(found.text)
                     File(d, FETCHING).delete()
@@ -157,7 +170,8 @@ object LyricsStaging {
      * read.
      */
     private fun lookUp(context: Context, id: String, page: String?, captions: String?, queries: List<Lyrics.Query>): Lyrics.Found? {
-        val stillWanted = { dir(context, id).isDirectory }
+        // Removed, or the Lyrics setting turned off: nothing more is fetched, and LRCLIB is not asked.
+        val stillWanted = { dir(context, id).isDirectory && QuickSharePrefs.lyrics(context) }
         if (captions != null) {
             val subs = if (page != null && stillWanted()) fromCaptions(context, page, captions, id) else { VideoSites.cancel(holderOf(id)); null }
             if (subs != null) {
@@ -169,9 +183,16 @@ object LyricsStaging {
         return Lyrics.lookup(queries, { !stillWanted() })?.also { Log.i(TAG, "lyrics $id from lrclib") }
     }
 
-    /** The site's own subtitles in [language], as lyrics when they read as a song's words. */
+    /**
+     * The site's own subtitles in [language], as lyrics when they read as a song's words. A call still running after
+     * [CAPTIONS_WAIT_MS] is stopped, so LRCLIB's answer can still come within the tag step's wait.
+     */
     private fun fromCaptions(context: Context, page: String, language: String, id: String): Lyrics.Found? {
         val work = File(context.cacheDir, "lyrics-captions/$id")
+        val stop = EngineHost.ioScope.launch {
+            delay(CAPTIONS_WAIT_MS)
+            if (VideoSites.cancel(holderOf(id))) Log.i(TAG, "captions took too long: asking LRCLIB")
+        }
         return try {
             work.deleteRecursively()
             val files = VideoSites.fetchSubtitles(context, page, listOf(language), work, holderOf(id))
@@ -181,6 +202,7 @@ object LyricsStaging {
             Log.w(TAG, "captions ended: ${(t as? VideoSites.VideoSitesException)?.code ?: t.javaClass.simpleName}")
             null
         } finally {
+            stop.cancel()
             work.deleteRecursively()
         }
     }
@@ -193,9 +215,18 @@ object LyricsStaging {
      * thread.
      */
     fun forEmbed(context: Context, downloadId: String, waitMs: Long = EMBED_WAIT_MS): String {
+        // The Lyrics setting was turned off since the add: no wait, nothing embedded, and the lookup stops.
+        if (!QuickSharePrefs.lyrics(context)) {
+            discard(context, downloadId)
+            return ""
+        }
         val latch = synchronized(lock) { ended[downloadId] }
         if (latch != null && waitMs > 0) {
             try { latch.await(waitMs, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        }
+        if (!QuickSharePrefs.lyrics(context)) {
+            discard(context, downloadId)
+            return ""
         }
         return synchronized(lock) {
             val d = dir(context, downloadId)
@@ -326,6 +357,8 @@ object LyricsStaging {
         // swap atomically, so it keeps the file as it is (its .lrc still comes).
         val tagged = if (!late.isNullOrEmpty() && !staged && folder != null && name != null) retag(context, id, File(folder, name), late, stamp) else Retag.NO
         var written: String? = null
+        // The .lrc could not be written for a reason a later try may fix (storage full, a read or write error).
+        var lrcAgain = false
         if (bytes != null && folder != null && name != null) {
             val song = copied ?: File(folder, name).absolutePath
             val finalName = if (copied != null) DocumentFile.fromSingleUri(context, Uri.parse(copied))?.name ?: name else name
@@ -337,8 +370,9 @@ object LyricsStaging {
                 written = SubtitleFiles.save(context, song, lrc, bytes, replace = false)
             } catch (t: Throwable) {
                 val code = (t as? SubtitleException)?.code
+                lrcAgain = if (code != null) code in LRC_RETRY_CODES else t is java.io.IOException
                 if (code == "NAME_TAKEN") Log.i(TAG, "kept the lyrics file already beside the song")
-                else Log.w(TAG, "could not write the lyrics file: ${code ?: t.javaClass.simpleName}")
+                else Log.w(TAG, "could not write the lyrics file${if (lrcAgain) " yet" else ""}: ${code ?: t.javaClass.simpleName}")
             }
         }
         val dropWritten = synchronized(lock) {
@@ -348,8 +382,9 @@ object LyricsStaging {
             // Recorded under this download's id only, so removing another download never reaches this file.
             if (written != null && removed == null) placedPrefs(context).edit().putString(id, written).apply()
             val staging = dir(context, id)
-            // A full storage or a read or write error may pass: the words stay staged for a later poll, a few times.
-            if (removed != null || tagged != Retag.RETRY || !keepForRetry(staging, late.orEmpty())) staging.deleteRecursively()
+            // A full storage or a read or write error may pass: what failed stays staged for a later poll, a few times.
+            val tagAgain = tagged == Retag.RETRY && !late.isNullOrEmpty()
+            if (removed != null || !(tagAgain || lrcAgain) || !keepForRetry(staging, if (tagAgain) late else null, lrcAgain)) staging.deleteRecursively()
             removed == true
         }
         // The download was removed with its files while this was written: its .lrc goes too, and the song if the swap
@@ -361,18 +396,18 @@ object LyricsStaging {
     }
 
     /**
-     * Keeps [staging] for another try at adding [words] to the finished file, unless it was tried [MAX_TRIES] times.
-     * Only the plain words stay (the `.lrc` was written, or kept, on this try), so a retry adds the tag and nothing else.
-     * Under [lock].
+     * Keeps [staging] for another try, unless it was tried [MAX_TRIES] times: at adding [words] to the finished file when
+     * they are given, and at writing the `.lrc` when [keepLrc]. Only what failed stays, so a retry does nothing twice: no
+     * [words] means the tag is done or will never be, and the `.lrc` goes unless [keepLrc]. Under [lock].
      */
-    private fun keepForRetry(staging: File, words: String): Boolean {
-        if (!staging.isDirectory || words.isEmpty()) return false
+    private fun keepForRetry(staging: File, words: String?, keepLrc: Boolean): Boolean {
+        if (!staging.isDirectory || (words.isNullOrEmpty() && !keepLrc)) return false
         val tries = File(staging, TRIES)
         val n = (try { tries.readText().trim().toInt() } catch (_: Throwable) { 0 }) + 1
         if (n >= MAX_TRIES) return false
         return try {
-            File(staging, PLAIN).writeText(words)
-            File(staging, SYNCED).delete()
+            if (!words.isNullOrEmpty()) File(staging, PLAIN).writeText(words) else File(staging, MISSED).delete()
+            if (!keepLrc) File(staging, SYNCED).delete()
             // Its time is when this try ended: [place] waits [RETRY_AFTER_MS] from it.
             tries.writeText(n.toString())
             true
@@ -382,6 +417,9 @@ object LyricsStaging {
     }
 
     private enum class Retag { DONE, RETRY, NO }
+
+    /** The lyrics file writer's codes for a failure a later try may fix: storage full, or a write that failed. */
+    private val LRC_RETRY_CODES = setOf("NO_SPACE", "CANT_WRITE", "IO")
 
     /** What makes a file the one Maglev wrote: [saved] records it, [retag] compares it. */
     private data class Stamp(val size: Long, val mtime: Long, val inode: Long)

@@ -161,10 +161,17 @@ PlaceWrites(d) ==
        ELSE place' = [place EXCEPT ![d] = "wrote"] /\ mag' = [mag EXCEPT ![d] = TRUE]
   /\ UNCHANGED <<st, folder, looking, embed, late, slot, gone, rec, user, userAtStart, lost>>
 
+\* The write fails (storage full, a read or write error, the folder gone): nothing is written.
+\* PlaceEnds may then keep the folder for a later poll, as for a failed late tag.
+PlaceWriteFails(d) ==
+  /\ place[d] = "claimed"
+  /\ place' = [place EXCEPT ![d] = "skipped"]
+  /\ UNCHANGED <<st, folder, looking, embed, late, slot, gone, mag, rec, user, userAtStart, lost>>
+
 \* The lock again: record what was written, unless the download was removed meanwhile,
 \* in which case its removal is finished here. The folder goes, unless adding late lyrics
-\* to the song failed in a way a later try may fix (retry: storage full, a read or write
-\* error) and the download was not removed: then it stays for a later poll.
+\* to the song or writing the .lrc failed in a way a later try may fix (retry: storage full,
+\* a read or write error) and the download was not removed: then it stays for a later poll.
 PlaceEnds(d, retry) ==
   /\ place[d] \in {"wrote", "skipped"}
   /\ LET handOff == DESIGN # "noHandOff" /\ gone[d] # "no"
@@ -184,6 +191,14 @@ PlaceFindsOff(d) ==
   /\ place' = [place EXCEPT ![d] = "idle"]
   /\ gone' = [gone EXCEPT ![d] = "no"]
   /\ UNCHANGED <<st, looking, embed, late, slot, mag, rec, user, userAtStart, lost>>
+
+\* The Lyrics setting is found off outside a write: the tag step (forEmbed) discards the
+\* folder and opens the latch, or the lookup's end keeps nothing.
+OffDiscards(d) ==
+  /\ folder[d] # "none"
+  /\ place[d] = "idle"
+  /\ folder' = [folder EXCEPT ![d] = "none"]
+  /\ UNCHANGED <<st, looking, embed, late, slot, place, gone, mag, rec, user, userAtStart, lost>>
 
 \* You remove the download, keeping its files or not: discard (folder, latch), the
 \* conversion is cancelled, then removePlaced (the recorded .lrc, or a hand-off to a write
@@ -218,7 +233,7 @@ Next ==
        \/ \E f \in BOOLEAN : LookupEnds(d, f) \/ YouRemove(d, f)
        \/ ConversionStarts(d) \/ LyricsRead(d) \/ TenSecondsPass(d) \/ TakesSlot(d) \/ ConversionEnds(d)
        \/ SweepsDeadMarker(d) \/ SweepsAWeekOld(d)
-       \/ PlaceClaims(d) \/ PlaceWrites(d) \/ PlaceFindsOff(d)
+       \/ PlaceClaims(d) \/ PlaceWrites(d) \/ PlaceWriteFails(d) \/ PlaceFindsOff(d) \/ OffDiscards(d)
        \/ \E r \in BOOLEAN : PlaceEnds(d, r)
   \/ AndroidKills
 

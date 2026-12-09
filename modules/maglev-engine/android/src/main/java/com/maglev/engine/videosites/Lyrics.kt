@@ -65,21 +65,40 @@ object Lyrics {
     /** Lyrics found: LRC with a timestamp on each line when [synced], else plain lines. */
     data class Found(val text: String, val synced: Boolean)
 
+    /** A short-video site's name for a clip's own sound ("original sound - name", "som original"): not a song's name. */
+    private val PLACEHOLDER = Regex(
+        """^\s*(original\s+(sound|audio)|sonido\s+original|som\s+original|son\s+original|suono\s+originale|audio\s+original|originalton)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** True when [name] is a placeholder a short-video site gives a clip's own sound, not a song name or an artist. */
+    fun isPlaceholder(name: String?): Boolean = name != null && PLACEHOLDER.containsMatchIn(name)
+
+    /** Splits the performers yt-dlp lists ("A, B", "A feat. B"); the first is the lead artist LRCLIB files the song under. */
+    private val PERFORMERS = Regex("""\s*[,;]\s*|\s+(?:feat\.?|ft\.|featuring)\s+""", RegexOption.IGNORE_CASE)
+
     /**
-     * The questions to ask LRCLIB, best first, at most two: the read's own song name and song artist ([track],
-     * [songArtist], never the uploader), with its album when it names one, then the same without the album. Only what the
-     * site's read gave: a title the person typed or edited is never sent, and without both a song name and a song artist
-     * LRCLIB is not asked at all.
+     * The questions to ask LRCLIB, best first, at most three: the read's own song name and song artist ([track],
+     * [songArtist], never the uploader) with its album when it names one; then the lead performer alone without the album;
+     * then that again without the length. Only what the site's read gave: a title the person typed or edited is never
+     * sent, and without both a song name and a song artist, or with a placeholder for either ([isPlaceholder]), LRCLIB is
+     * not asked at all.
      */
     fun queriesOf(track: String, songArtist: String, album: String, durationSec: Double?): List<Query> {
         val secs = durationSec?.takeIf { it >= 1 && it <= 3600 }?.roundToInt()
         val song = track.trim()
         val who = songArtist.trim()
-        if (song.isEmpty() || who.isEmpty()) return emptyList()
-        val first = Query(song, who, album.trim().ifEmpty { null }, secs)
-        // LRCLIB misses a record whose album is named differently from the site's, so the last try names no album; the
-        // duration stays, as it keeps a live take or a remix from matching.
-        return if (first.album != null) listOf(first, first.copy(album = null)) else listOf(first)
+        if (song.isEmpty() || who.isEmpty() || isPlaceholder(song) || isPlaceholder(who)) return emptyList()
+        val lead = who.split(PERFORMERS).firstOrNull { it.isNotBlank() }?.trim() ?: who
+        // LRCLIB files a song under its lead artist and one album, so a list of performers or an album named differently
+        // from the site's misses; the length stays on that try, as it keeps a live take or a remix from matching. The last
+        // try leaves the length out too, for a site whose length is off by more than LRCLIB's 2 seconds (an intro, a
+        // longer video cut).
+        return linkedSetOf(
+            Query(song, who, album.trim().ifEmpty { null }, secs),
+            Query(song, lead, null, secs),
+            Query(song, lead, null, null),
+        ).toList()
     }
 
     /**

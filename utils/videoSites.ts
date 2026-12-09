@@ -216,7 +216,7 @@ export interface VideoSiteInfo {
   lyricsCaptions?: string | null;
   /** The song's name as the site gives it (yt-dlp's `track`): a music signal for lyrics. Null or absent when it gave none. */
   lyricsTrack?: string | null;
-  /** True when no lyrics service may be asked about it: read with your account, or not public (`lyricsPrivateOf`). */
+  /** True when no lyrics service may be asked about it: read with your account, not public (`lyricsPrivateOf`), or a song name or artist that is a placeholder or the uploader (`lyricsUnnamedOf`). */
   lyricsPrivate?: boolean;
   /** A post with several videos (a carousel, Bilibili parts): how many. Maglev saves the first. Null for one video. */
   postVideos: number | null;
@@ -1144,7 +1144,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     subtitles: subtitlesOf(r),
     lyricsCaptions: lyricsCaptionsOf(r),
     lyricsTrack: typeof r.track === 'string' && r.track.trim() ? r.track.trim() : null,
-    lyricsPrivate: lyricsPrivateOf(r),
+    lyricsPrivate: lyricsPrivateOf(r) || lyricsUnnamedOf(r),
     postVideos: count,
     webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
     photos: photosOf(r),
@@ -1459,17 +1459,45 @@ function isLyricsMusicHost(url: unknown): boolean {
   return LYRICS_MUSIC_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
 }
 
+/** yt-dlp's `availability` values that say a video is not open to everyone, as `VideoSiteInfo.NOT_PUBLIC` in Kotlin. */
+const NOT_PUBLIC = ['private', 'unlisted', 'needs_auth', 'subscriber_only', 'premium_only'];
+
 /**
- * True when the answer came from a read with your account, or yt-dlp says the video is anything but public
- * (`unlisted`, `private`, `needs_auth`, …): the lyrics lookup then asks no outside service. No `availability` counts as
- * public on most sites, which don't say, but as private on a music site (by `webpage_url` or `original_url`), whose
- * unlisted and secret-link tracks read just like public ones. As `VideoSiteInfo.lyricsPrivateOf` in Kotlin.
+ * True when the answer came from a read with your account, or yt-dlp says the video is not open to everyone
+ * (`private`, `unlisted`, `needs_auth`, `subscriber_only`, `premium_only`): the lyrics lookup then asks no outside
+ * service. Only a positive sign counts: most sites, music sites included, give no `availability` for a public page, and
+ * treating that as private would keep LRCLIB from every JioSaavn, SoundCloud or Bandcamp song. As
+ * `VideoSiteInfo.lyricsPrivateOf` in Kotlin.
  */
 export function lyricsPrivateOf(r: Record<string, unknown>): boolean {
   if (r[READ_WITH_ACCOUNT] === true) return true;
   const availability = typeof r.availability === 'string' ? r.availability.trim().toLowerCase() : '';
-  if (availability === '') return isLyricsMusicHost(typeof r.webpage_url === 'string' ? r.webpage_url : r.original_url);
-  return availability !== 'public';
+  return NOT_PUBLIC.includes(availability);
+}
+
+/** A short-video site's name for a clip's own sound ("original sound - name"), as `Lyrics.PLACEHOLDER` in Kotlin. */
+const LYRICS_PLACEHOLDER = /^\s*(original\s+(sound|audio)|sonido\s+original|som\s+original|son\s+original|suono\s+originale|audio\s+original|originalton)\b/i;
+
+/**
+ * True when the read's song name or artist is not a real song's: a short-video site's placeholder for a clip's own sound
+ * ("original sound - name"), or an artist that is just the uploader's name or handle (`uploader`, `uploader_id`,
+ * `channel`) on a site that is neither a music site nor YouTube, where a clip's sound is filed under whoever posted it.
+ * On YouTube an official artist channel shares the artist's name, and on a music site the uploader is the artist, so
+ * those still ask LRCLIB. As `VideoSiteInfo.lyricsUnnamedOf` in Kotlin.
+ */
+export function lyricsUnnamedOf(r: Record<string, unknown>): boolean {
+  const artist = artistOf(r);
+  if ((typeof r.track === 'string' && LYRICS_PLACEHOLDER.test(r.track)) || (artist !== null && LYRICS_PLACEHOLDER.test(artist))) return true;
+  if (artist === null) return false;
+  const page = typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : r.original_url;
+  if (isLyricsMusicHost(page) || (typeof r.extractor_key === 'string' && r.extractor_key.toLowerCase().startsWith('youtube'))) return false;
+  const norm = (s: unknown): string | null => {
+    if (typeof s !== 'string') return null;
+    const n = s.trim().replace(/^@/, '').replace(/\s+/g, '').toLowerCase();
+    return n || null;
+  };
+  const who = norm(artist);
+  return [r.uploader, r.uploader_id, r.channel].some((v) => norm(v) === who);
 }
 
 function subtitlesOf(r: Record<string, unknown>): VideoSiteSubtitle[] {

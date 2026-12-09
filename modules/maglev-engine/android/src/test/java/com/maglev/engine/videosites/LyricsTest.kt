@@ -26,10 +26,10 @@ class LyricsTest {
     }
 
     @Test fun onlyTheReadsOwnTrackArtistAndAlbumAreAsked() {
-        // With an album, a second try without it, duration kept.
+        // With an album, then the lead performer without it (length kept), then without the length.
         assertEquals(
-            listOf(Lyrics.Query("Song", "Band", "Album", 201), Lyrics.Query("Song", "Band", null, 201)),
-            Lyrics.queriesOf(" Song ", "Band", "Album", 201.4),
+            listOf(Lyrics.Query("Song", "Band, Guest", "Album", 201), Lyrics.Query("Song", "Band", null, 201), Lyrics.Query("Song", "Band", null, null)),
+            Lyrics.queriesOf(" Song ", "Band, Guest", "Album", 201.4),
         )
         assertEquals(listOf(Lyrics.Query("Song", "Band", null, null)), Lyrics.queriesOf("Song", "Band", " ", null))
         // No song name or no song artist from the read: LRCLIB is not asked.
@@ -95,10 +95,9 @@ class LyricsTest {
         assertTrue(VideoSiteInfo.lyricsPrivateOf(JSONObject().put(VideoSites.READ_WITH_ACCOUNT, true)))
         assertFalse(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("availability", "public")))
         assertFalse(VideoSiteInfo.lyricsPrivateOf(JSONObject()))
-        // A music site that doesn't say is taken as private: its unlisted and secret-link tracks look the same.
-        assertTrue(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://soundcloud.com/band/song")))
-        assertFalse(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://soundcloud.com/band/song").put("availability", "public")))
-        assertFalse(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://www.youtube.com/watch?v=x")))
+        // Only a positive sign is private: a music site that gives no availability is a public page.
+        assertFalse(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://soundcloud.com/band/song")))
+        assertTrue(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://soundcloud.com/band/song").put("availability", "subscriber_only")))
     }
 
     @Test fun tagOptionsCarryTheLyricsHints() {

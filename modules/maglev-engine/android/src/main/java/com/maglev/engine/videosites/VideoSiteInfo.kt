@@ -50,7 +50,7 @@ object VideoSiteInfo {
         val lyricsCaptions: String? = null,
         /** The song's name as the site gives it (yt-dlp's `track`): a music signal, and LRCLIB's first question. Null when it gave none. */
         val track: String? = null,
-        /** True when the lyrics lookup must not ask LRCLIB: the read used your account, or the video is not public (see [lyricsPrivateOf]). */
+        /** True when the lyrics lookup must not ask LRCLIB: the read used your account, the video is not public ([lyricsPrivateOf]), or its song name or artist is a placeholder or the uploader ([lyricsUnnamedOf]). */
         val lyricsPrivate: Boolean = false,
     ) {
         /** A post with both photos and videos: the switch then also offers All, and starts on it. */
@@ -536,22 +536,42 @@ object VideoSiteInfo {
             trackNumberOf(r),
             lyricsCaptionsOf(r),
             str(r, "track")?.trim()?.ifEmpty { null },
-            lyricsPrivateOf(r),
+            lyricsPrivateOf(r) || lyricsUnnamedOf(r),
         )
     }
 
+    /** yt-dlp's `availability` values that say a video is not open to everyone. */
+    private val NOT_PUBLIC = setOf("private", "unlisted", "needs_auth", "subscriber_only", "premium_only")
+
     /**
      * True when the answer came from a read with your account ([VideoSites.READ_WITH_ACCOUNT]) or yt-dlp says the video
-     * is anything but public (`unlisted`, `private`, `needs_auth`, …). No `availability` counts as public on most
-     * sites, which don't say, but as private on a music site ([Lyrics.isMusicHost], by `webpage_url` or
-     * `original_url`): SoundCloud, Bandcamp and the like have unlisted and secret-link tracks that read just like public
-     * ones. As `lyricsPrivateOf` in utils/videoSites.ts.
+     * is not open to everyone (`private`, `unlisted`, `needs_auth`, `subscriber_only`, `premium_only`). Only a
+     * positive sign counts: most sites, music sites included, give no `availability` for a public page, and treating
+     * that as private would keep LRCLIB from every JioSaavn, SoundCloud or Bandcamp song. As `lyricsPrivateOf` in
+     * utils/videoSites.ts.
      */
     internal fun lyricsPrivateOf(r: JSONObject): Boolean {
         if (r.optBoolean(VideoSites.READ_WITH_ACCOUNT, false)) return true
-        val availability = str(r, "availability")?.trim()?.lowercase().orEmpty()
-        if (availability.isEmpty()) return Lyrics.isMusicHost(str(r, "webpage_url")?.ifEmpty { null } ?: str(r, "original_url"))
-        return availability != "public"
+        val availability = str(r, "availability")?.trim()?.lowercase() ?: return false
+        return availability in NOT_PUBLIC
+    }
+
+    /**
+     * True when the read's song name or artist is not a real song's: a short-video site's placeholder for a clip's own
+     * sound ([Lyrics.isPlaceholder], "original sound - name"), or an artist that is just the uploader's name or handle
+     * (`uploader`, `uploader_id`, `channel`) on a site that is neither a music site nor YouTube, where a clip's
+     * sound is filed under whoever posted it. On YouTube an official artist channel shares the artist's name, and on a
+     * music site the uploader is the artist, so those still ask LRCLIB. As `lyricsUnnamedOf` in utils/videoSites.ts.
+     */
+    internal fun lyricsUnnamedOf(r: JSONObject): Boolean {
+        val artist = artistOf(r)
+        if (Lyrics.isPlaceholder(str(r, "track")) || Lyrics.isPlaceholder(artist)) return true
+        if (artist == null) return false
+        val page = str(r, "webpage_url")?.ifEmpty { null } ?: str(r, "original_url")
+        if (Lyrics.isMusicHost(page) || (str(r, "extractor_key") ?: "").startsWith("Youtube", ignoreCase = true)) return false
+        fun norm(s: String?) = s?.trim()?.removePrefix("@")?.replace(Regex("""\s+"""), "")?.lowercase()?.ifEmpty { null }
+        val who = norm(artist)
+        return listOf("uploader", "uploader_id", "channel").any { norm(str(r, it)) == who }
     }
 
     /**

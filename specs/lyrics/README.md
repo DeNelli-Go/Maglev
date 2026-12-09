@@ -1,6 +1,6 @@
 # Lyrics for audio saves
 
-With the Lyrics setting on, an MP3, Opus or M4A save of a song gets its words: a lookup starts when the download is added (the site's subtitles first, LRCLIB only when they give none), the conversion writes them into the file as plain text, and synced lyrics are written next to the song as `<name>.lrc` once it is finished. Lyrics that come after the conversion's 10 second wait are added to the finished file in the same step that writes the `.lrc`; when that fails in a way a later try may fix, the folder stays for a later poll. The lookup's result waits in a staging folder (`files/lyrics-staging/<id>/`) that a `.fetching` marker on disk and a latch in memory describe. Android can kill Maglev at any moment, the user can remove the download while its `.lrc` is being written into a picked folder, and two downloads share one conversion slot. The model checks that none of this makes a conversion wait too long, holds up another download, or deletes a file that isn't the removed download's own.
+With the Lyrics setting on, an MP3, Opus or M4A save of a song gets its words: a lookup starts when the download is added (the site's subtitles first, LRCLIB only when they give none), the conversion writes them into the file as plain text, and synced lyrics are written next to the song as `<name>.lrc` once it is finished. Lyrics that come after the conversion's 10 second wait are added to the finished file in the same step that writes the `.lrc`; when either fails in a way a later try may fix, the folder stays for a later poll. Turning the Lyrics setting off discards the folder at the next check: the conversion's, the lookup's end, or the write's. The lookup's result waits in a staging folder (`files/lyrics-staging/<id>/`) that a `.fetching` marker on disk and a latch in memory describe. Android can kill Maglev at any moment, the user can remove the download while its `.lrc` is being written into a picked folder, and two downloads share one conversion slot. The model checks that none of this makes a conversion wait too long, holds up another download, or deletes a file that isn't the removed download's own.
 
 Check it:
 
@@ -25,9 +25,11 @@ stateDiagram-v2
   Found --> Writing: the download is finished, a poll claims it
   Writing --> None: written and recorded, or handed to the removal
   Writing --> Found: Android kills Maglev; a later poll tries again
-  Writing --> Found: adding late lyrics failed (storage full, a read or write error); a later poll tries again
+  Writing --> Found: adding late lyrics or writing the .lrc failed (storage full, a read or write error); a later poll tries again
   Writing --> None: the Lyrics setting was turned off; nothing is written
   Found --> None: a week old and the download not finished
+  Fetching --> None: the Lyrics setting is off when the conversion reads it or the lookup ends
+  Found --> None: the Lyrics setting is off when the conversion reads it
   Fetching --> None: you remove the download
   Found --> None: you remove the download
 ```
@@ -53,7 +55,7 @@ The conversion of the same download reads the folder before it takes the convers
 | `SlotFirst.cfg` | The conversion takes the slot, then waits up to 10 seconds for the lookup. | `SlotNeverWaitsOnLyrics` breaks in 2 steps: you add a song and its conversion starts while the lookup runs. |
 | `NoHandOff.cfg` | The `.lrc` is written outside the lock and always recorded afterwards. | `RecordIsOwn` breaks in 10 steps: a poll claims a finished song, you remove it, the write finishes and records a file for a download that is gone. |
 | `ByName.cfg` | Removing a download with its files deletes the `.lrc` named after the song. | `UserLrcKept` breaks in 2 steps: the user's own `.lrc` sat beside the song. |
-| `Lyrics.cfg` | Lyrics read before the slot; the `.lrc` written outside the lock, recorded under the download's id in the same lock step that ends placing; a removal during the write is handed to the write (`removedWhilePlacing`), which deletes or keeps the new file; a failed late tag keeps the folder only when no removal came. | All rules hold in all 15,680 reachable states. |
+| `Lyrics.cfg` | Lyrics read before the slot; the `.lrc` written outside the lock, recorded under the download's id in the same lock step that ends placing; a removal during the write is handed to the write (`removedWhilePlacing`), which deletes or keeps the new file; a failed late tag or `.lrc` write keeps the folder only when no removal came. | All rules hold in all 20,992 reachable states. |
 
 ## Actions and the code they stand for
 
@@ -66,8 +68,9 @@ All in `modules/maglev-engine/android/src/main/java/com/maglev/engine/`.
 | `ConversionStarts`, `LyricsRead`, `TenSecondsPass` | `EngineHost.kt` the `convert` lambda and `saveM4a`, calling `LyricsStaging.forEmbed` |
 | `TakesSlot`, `ConversionEnds` | `EngineHost.kt` `mp3Slot` in the `convert` lambda |
 | `SweepsDeadMarker`, `SweepsAWeekOld`, `PlaceClaims` | `LyricsStaging.place` |
-| `PlaceWrites`, `PlaceEnds` | `LyricsStaging.placeOne` (with `LyricsStaging.retag` for lyrics that came late, and `keepForRetry` for a try that may work later) |
+| `PlaceWrites`, `PlaceWriteFails`, `PlaceEnds` | `LyricsStaging.placeOne` (with `LyricsStaging.retag` for lyrics that came late, and `keepForRetry` for a try that may work later) |
 | `PlaceFindsOff` | `LyricsStaging.placeOne`, the Lyrics setting check that calls `discard` |
+| `OffDiscards` | `LyricsStaging.forEmbed` (the Lyrics setting check that calls `discard`) and the lock at the end of `LyricsStaging.start`'s IO job |
 | `YouRemove` | `EngineHost.kt` remove, calling `LyricsStaging.discard` and `LyricsStaging.removePlaced` |
 | `AndroidKills` | Android does this. No Maglev code runs. |
 

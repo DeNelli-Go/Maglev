@@ -951,6 +951,8 @@ object EngineHost {
         copyStagedDownloads(downloads)
         noteFolderErrors(downloads, torrents)
         placeVideoSubtitles(downloads)
+        // An answer without the key says nothing about the downloads: the sweep waits for a list it can trust.
+        if (!lyricsTempSwept && res.containsKey("downloads")) ctx?.let { c -> sweepLyricsTemp(c, downloads) }
         ctx?.let { c -> com.maglev.engine.videosites.LyricsStaging.place(c, downloads) { StorageManager.copiedUri(c, DL_PREFIX + it) } }
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
@@ -2852,6 +2854,29 @@ object EngineHost {
     /** Leftover join files are cleared once per process (see [runPendingMuxes]). Read and set under the poll lock. */
     private var joinWorkSwept = false
 
+    /** The lyrics copies an earlier run left are cleared once per process (see [sweepLyricsTemp]). Under the poll lock. */
+    private var lyricsTempSwept = false
+
+    /**
+     * Deletes the `.<id>.lyrics.tmp` copies an app that died mid-way left beside songs: in every listed download's folder,
+     * and in the default save folder and the type folders inside it, where a removed download's song may have been. Runs
+     * on the first poll with a downloads list, before any lyrics of this process are placed, so no copy being written is
+     * touched.
+     */
+    private fun sweepLyricsTemp(c: Context, downloads: List<Map<String, Any?>>) {
+        lyricsTempSwept = true
+        try {
+            val folders = downloads.mapNotNull { (it["folder"] as? String)?.let { f -> java.io.File(f) } }.toMutableList()
+            val home = StorageManager.resolveDefaultDownloadDir(c).first
+            folders += home
+            home.listFiles()?.filter { it.isDirectory }?.let { folders += it }
+            val n = com.maglev.engine.videosites.LyricsStaging.sweepTemp(folders)
+            if (n > 0) Log.i(TAG, "lyrics: removed $n leftover file(s) from an earlier run")
+        } catch (t: Throwable) {
+            Log.w(TAG, "lyrics: couldn't clear leftovers (${t.javaClass.simpleName})")
+        }
+    }
+
     /** Lets one MP3 conversion run at a time (see [runPendingMuxes]). */
     private val mp3Slot = java.util.concurrent.Semaphore(1)
 
@@ -2873,8 +2898,7 @@ object EngineHost {
             joinWorkSwept = true
             try {
                 val folders = downloads.mapNotNull { (it["folder"] as? String)?.let { f -> java.io.File(f) } }
-                // Lyrics are placed after this in the same poll, so no copy of theirs is being written yet.
-                val n = StreamMuxer.sweepWork(c) + StreamMuxer.sweepTemp(folders) + com.maglev.engine.videosites.LyricsStaging.sweepTemp(folders)
+                val n = StreamMuxer.sweepWork(c) + StreamMuxer.sweepTemp(folders)
                 if (n > 0) Log.i(TAG, "join: removed $n leftover file(s) from an earlier run")
             } catch (t: Throwable) {
                 Log.w(TAG, "join: couldn't clear leftovers (${t.javaClass.simpleName})")
