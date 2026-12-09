@@ -29,7 +29,7 @@ export const SORT_LABELS: Record<SortKey, string> = {
   eta: 'ETA',
   size: 'Size',
   added: 'Date added',
-  recent: 'Newest first',
+  recent: 'Recent activity',
   ratio: 'Ratio',
 };
 

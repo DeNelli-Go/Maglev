@@ -6,6 +6,7 @@ import {
   MaglevBrowser,
   type BrowserBlockedCountEvent,
   type BrowserBlockedPageEvent,
+  type BrowserLoadErrorEvent,
   type BrowserDownloadRequestEvent,
   type BrowserFindResultEvent,
   type BrowserFoundEvent,
@@ -47,6 +48,7 @@ export type TabHandlers = {
   onFindResult(id: string, e: BrowserFindResultEvent): void;
   onMediaHit(id: string, e: BrowserMediaHitEvent): void;
   onBlockedPage(id: string, e: BrowserBlockedPageEvent): void;
+  onLoadError(id: string, e: BrowserLoadErrorEvent): void;
   onReloadState(id: string, e: BrowserReloadStateEvent): void;
 };
 
@@ -201,6 +203,7 @@ export function TabWebView({ id, url, urlSource, active, slot, offset, pageWidth
       onFindResult={(e) => h.onFindResult(id, e)}
       onMediaHit={(e) => h.onMediaHit(id, e)}
       onBlockedPage={(e) => h.onBlockedPage(id, e)}
+      onLoadError={(e) => h.onLoadError(id, e)}
       onReloadState={(e) => h.onReloadState(id, e)}
     />
     </PageSlot>

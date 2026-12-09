@@ -810,7 +810,8 @@ class QuickShareActivity : Activity() {
 
     /** No card: send the magnet to the service now, say so with a Toast, close. A failure opens Add torrent instead. */
     private fun sendToService(service: DebridService) {
-        val source = cls.source ?: run { finish(); return }
+        // A share that closes must say something: with no link to send, the toast says it couldn't be added.
+        val source = cls.source ?: run { toast(QuickShareText.COULD_NOT_ADD); finish(); return }
         val app = applicationContext
         worker.execute {
             val out = ShareDebrid.send(app, source, service)
