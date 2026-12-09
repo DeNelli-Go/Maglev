@@ -20,6 +20,37 @@ impl Downloads {
         top_block(&self.blocked.lock()).cloned()
     }
 
+    /// Free and total bytes of the volume holding `folder` (`space_at`).
+    pub(super) fn space_of(&self, folder: &Path) -> Option<Space> {
+        #[cfg(test)]
+        if let Some(s) = *self.space_test.lock() {
+            return Some(s);
+        }
+        space_at(folder)
+    }
+
+    /// Total bytes of the volume a stream's size estimate is checked against (`plan::usable_est`): the download folder
+    /// Kotlin hands Rust (the default folder, a direct SAF path, or staging), which is the folder the app's
+    /// `getFreeSpace` reads its `totalBytes` from, so the app's `usableEstimate` and the engine drop the same
+    /// estimates. In staging mode that is the staging volume: Rust never sees the SAF target. Read off the async
+    /// workers (`block_in_place`), since statvfs can wait on a slow card.
+    pub(super) fn estimate_volume_total(&self) -> Option<u64> {
+        tokio::task::block_in_place(|| self.space_of(&self.default_dir)).map(|s| s.total)
+    }
+
+    /// Resume admission for one download (`rules::resume_fits_space`): what it still has to write must leave the
+    /// storage guard's reserve free on its folder's volume, the one the guard reads too. While the guard's
+    /// `storage_full` tag holds, the guard's release level counts instead, so the two agree.
+    pub(super) fn resume_has_room(&self, id: &str) -> bool {
+        let Some((folder, size, held)) =
+            self.inner.lock().records.get(id).map(|r| (PathBuf::from(&r.folder), r.size, r.held))
+        else {
+            return true;
+        };
+        let guard = self.blocked.lock().iter().any(|t| t == crate::scheduler::TAG_STORAGE_FULL);
+        resume_fits_space(size, held, self.space_of(&folder), guard)
+    }
+
     pub(super) fn is_offline(&self) -> bool {
         self.blocked.lock().iter().any(|t| t == OFFLINE_TAG)
     }

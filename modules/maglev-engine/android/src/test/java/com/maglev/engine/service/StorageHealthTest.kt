@@ -18,15 +18,33 @@ class StorageHealthTest {
         state: String? = "DOWNLOADING",
     ) = HealthTorrent(id, "n$id", state, health, pausedBy, folder, included, progress)
 
-    @Test fun roomNeedsRemainingPlusMargin() {
-        // remaining 600 MB + 200 MB margin
-        assertTrue(StorageHealth.hasRoom(800 * mb, 1000 * mb, 400 * mb))
-        assertFalse(StorageHealth.hasRoom(800 * mb - 1, 1000 * mb, 400 * mb))
+    private val gb = 1024 * mb
+    // A 16 GiB volume: reserve 500 MiB, released by the guard at 700 MiB.
+    private val small = 16 * gb
+
+    @Test fun roomNeedsRemainingPlusTheReserve() {
+        // remaining 600 MB + 500 MiB reserve
+        assertTrue(StorageHealth.hasRoom(1100 * mb, small, 1000 * mb, 400 * mb))
+        assertFalse(StorageHealth.hasRoom(1100 * mb - 1, small, 1000 * mb, 400 * mb))
     }
 
-    @Test fun finishedTorrentNeedsOnlyTheMargin() {
+    @Test fun theBandBetweenTheEngineFloorAndTheReserveIsNotRoom() {
+        // 1.5 GiB free on a 64 GiB volume (reserve 1 GiB), 924 MiB left: 612 MiB would stay free, over the engine's
+        // 200 MB floor but under the reserve, where the guard would pause the torrent again.
+        assertFalse(StorageHealth.hasRoom(1536 * mb, 64 * gb, 1024 * mb, 100 * mb))
+        assertTrue(StorageHealth.hasRoom(2048 * mb, 64 * gb, 1024 * mb, 100 * mb))
+    }
+
+    @Test fun whileTheGuardHoldsRoomIsItsReleaseLevel() {
+        // remaining 300 MB leaves 600 MiB: enough over the reserve, short of the guard's 700 MiB release level.
+        assertTrue(StorageHealth.hasRoom(900 * mb, small, 1000 * mb, 700 * mb, guardBlocked = false))
+        assertFalse(StorageHealth.hasRoom(900 * mb, small, 1000 * mb, 700 * mb, guardBlocked = true))
+    }
+
+    @Test fun finishedTorrentNeedsOnlyTheReserve() {
         assertEquals(0L, StorageHealth.remainingNeed(1000 * mb, 1200 * mb))
-        assertTrue(StorageHealth.hasRoom(200 * mb, 1000 * mb, 1000 * mb))
+        assertTrue(StorageHealth.hasRoom(500 * mb, small, 1000 * mb, 1000 * mb))
+        assertFalse(StorageHealth.hasRoom(500 * mb - 1, small, 1000 * mb, 1000 * mb))
     }
 
     @Test fun volumeMatchComparesWholeSegments() {
@@ -66,8 +84,9 @@ class StorageHealthTest {
             t("c", health = StorageHealth.FULL, folder = "/data/unknown"),
             t("d", folder = "/data/a"),
         )
-        val free = mapOf("/data/a" to 900 * mb, "/data/b" to 700 * mb)
-        assertEquals(listOf("a"), StorageHealth.recoveryTargets(list) { free[it] })
+        // 600 MB left each: a leaves 1.1 GB free (over the 500 MiB reserve), b only 400 MB.
+        val free = mapOf("/data/a" to 1700 * mb, "/data/b" to 1000 * mb)
+        assertEquals(listOf("a"), StorageHealth.recoveryTargets(list) { f -> free[f]?.let { it to small } })
     }
 
     @Test fun userPausedTorrentIsNotCountedAsPausedByUs() {

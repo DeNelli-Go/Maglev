@@ -63,10 +63,12 @@ impl Downloads {
                         self.dispatch(&f.id, Event::Transient { attempts: MAX_ATTEMPTS });
                     }
                 }
-                // Storage pauses clear on their own once the governance tag is gone and the space is back.
+                // Storage pauses clear on their own once the governance tag is gone and the space is back: the same room
+                // a resume asks for (`resume_fits_space`), not the engine's 200 MB floor, or the download would write
+                // into the band under the reserve until the guard paused it again.
                 State::Paused(PauseReason::Storage) => {
                     let tagged = blocked.iter().any(|t| reason_for_tag(t) == PauseReason::Storage);
-                    if !tagged && fits(f.size, f.held, free_space(Path::new(&f.folder))) {
+                    if !tagged && resume_fits_space(f.size, f.held, self.space_of(Path::new(&f.folder)), false) {
                         self.dispatch(&f.id, Event::GovClear(PauseReason::Storage));
                     }
                 }

@@ -152,7 +152,11 @@ object StorageHealthDriver {
         }
     }
 
-    /** Every 60 s while any torrent is storage_full: clear the tag where the folder has room again. */
+    /**
+     * Every 60 s while any torrent is storage_full: clear the tag where the folder has room again, by the engine's
+     * resume rule (the reserve left over after the torrent, [StorageHealth.hasRoom]), so a torrent let go here is
+     * not paused again by the guard, and one whose Resume was refused for room goes on once that room is back.
+     */
     private fun pollFreeSpace(torrents: List<HealthTorrent>) {
         if (torrents.none { it.health == StorageHealth.FULL }) return
         val now = android.os.SystemClock.elapsedRealtime()
@@ -161,7 +165,7 @@ object StorageHealthDriver {
             lastFreePollAt = now
         }
         EngineHost.ioScope.launch {
-            val ids = StorageHealth.recoveryTargets(torrents, ::freeBytes)
+            val ids = StorageHealth.recoveryTargets(torrents, reserveBlocked, ::spaceOf)
             if (ids.isNotEmpty()) EngineHost.scope.launch { ids.forEach { EngineHost.setHealth(it, "") } }
         }
     }
@@ -195,17 +199,20 @@ object StorageHealthDriver {
         false
     }
 
-    /** True when [folder] has room for what is left of the torrent plus the margin. False when unknown. */
+    /**
+     * True when what is left of the torrent leaves the storage guard's reserve free on [folder]'s volume
+     * ([StorageHealth.hasRoom], the engine's resume rule). False when unknown.
+     */
     fun hasRoomFor(folder: String?, includedBytes: Long, progressBytes: Long): Boolean {
-        val free = folder?.let(::freeBytes) ?: return false
-        return StorageHealth.hasRoom(free, includedBytes, progressBytes)
+        val (free, total) = folder?.let(::spaceOf) ?: return false
+        return StorageHealth.hasRoom(free, total, includedBytes, progressBytes, reserveBlocked)
     }
 
-    /** Free bytes of the nearest existing parent of [folder], or null when it cannot be read. */
-    private fun freeBytes(folder: String): Long? = try {
+    /** Free and total bytes of the nearest existing parent of [folder], or null when they cannot be read. */
+    private fun spaceOf(folder: String): Pair<Long, Long>? = try {
         var f: File? = File(folder)
         while (f != null && !f.exists()) f = f.parentFile
-        f?.let { StatFs(it.path).availableBytes }
+        f?.let { StatFs(it.path).let { st -> st.availableBytes to st.totalBytes } }
     } catch (_: Exception) {
         null
     }

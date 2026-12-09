@@ -241,8 +241,18 @@ impl Downloads {
             }
         }
         if matches!(self.state_of(id), Some(State::Paused(_))) {
-            self.dispatch(id, Event::UserResume);
-            self.pump();
+            if self.resume_has_room(id) {
+                self.dispatch(id, Event::UserResume);
+                self.pump();
+            } else {
+                // No room above the storage reserve: it stays paused, now as Storage full, and writes nothing. It goes on
+                // by itself once the governance pass finds that room (`govern`), like any storage pause.
+                self.dispatch_tagged(
+                    id,
+                    Event::UserResumeBlocked(PauseReason::Storage),
+                    Some(crate::scheduler::TAG_STORAGE_FULL),
+                );
+            }
         }
         Ok(())
     }

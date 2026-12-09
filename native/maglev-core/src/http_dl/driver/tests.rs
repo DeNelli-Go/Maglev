@@ -855,6 +855,71 @@ fn resume_while_blocked_pauses_again_for_the_block() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+const MIB: u64 = 1024 * 1024;
+const GIB: u64 = 1024 * MIB;
+
+#[test]
+fn a_resume_in_the_band_under_the_reserve_stays_paused_as_storage_full_and_writes_nothing() {
+    let (rt, dir) = (rt(), tmp("resume_band"));
+    let d = manager(&rt, &dir, &[]);
+    // A 64 GiB volume keeps the 1 GiB cap as its reserve. 1.5 GiB free, 924 MiB still to write: 612 MiB would be left,
+    // over the engine's 200 MB floor but under the reserve, where the guard would pause it again within 15 s.
+    *d.space_test.lock() = Some(Space { free: 1536 * MIB, total: 64 * GIB });
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+        r.paused_tag = Some("user".into());
+        r.name = "a.bin".into();
+        r.size = Some(GIB);
+        r.held = 100 * MIB;
+    });
+    assert!(fits(Some(GIB), 100 * MIB, Some(1536 * MIB)), "the floor alone would let it write");
+    d.resume("dl_a").unwrap();
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_a").as_deref(), Some("storage_full"));
+    // Nothing started: no task, no part file, the bytes held are the same.
+    assert!(d.inner.lock().live.get("dl_a").map(|l| l.task.is_none()).unwrap_or(true));
+    assert!(!part_path(&dir, "a.bin").exists());
+    assert_eq!(d.update("dl_a", |r, _| r.held), Some(100 * MIB));
+    // A governance pass leaves it while the room is short.
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+    // With the reserve free after it, the storage pause clears (Wi-Fi only holds it here, so nothing downloads).
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    d.set_blocked(&tags(&["wifi_only"]));
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Network)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_resume_with_the_reserve_left_over_goes_on() {
+    let (rt, dir) = (rt(), tmp("resume_room"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+        r.paused_tag = Some("user".into());
+        r.size = Some(GIB);
+    });
+    d.resume("dl_a").unwrap();
+    // Past the space check: only the Wi-Fi rule holds it now.
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Network)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn while_the_guard_holds_a_resume_needs_the_guard_release_level() {
+    let (rt, dir) = (rt(), tmp("resume_guard"));
+    let d = manager(&rt, &dir, &["storage_full"]);
+    // 16 GiB volume: reserve 500 MiB, the guard lets go at 700 MiB. 600 MiB would be left.
+    *d.space_test.lock() = Some(Space { free: 1000 * MIB, total: 16 * GIB });
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+        r.paused_tag = Some("user".into());
+        r.size = Some(400 * MIB);
+    });
+    assert!(!d.resume_has_room("dl_a"));
+    d.set_blocked(&[]);
+    assert!(d.resume_has_room("dl_a"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn pause_all_holds_a_probing_download_and_a_governance_paused_one() {
     let (rt, dir) = (rt(), tmp("pauseall"));

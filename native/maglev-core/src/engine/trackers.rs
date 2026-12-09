@@ -61,7 +61,7 @@ impl MaglevEngine {
             let (code, message) = classify_runtime_error(&format!("{e:#}"));
             return Err(EngineError::new(code, message));
         }
-        self.repause_if_user_paused(id, h).await;
+        self.repause_if_held(id, h).await;
         Ok(())
     }
 

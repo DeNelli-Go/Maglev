@@ -109,15 +109,17 @@ impl MaglevEngine {
     /// Call after unpausing a torrent. `pause` doesn't take the tick lock, and `ensure_paused` does
     /// nothing to a torrent that isn't running, so a pause tapped while the torrent was briefly
     /// paused (or in error) by the engine left librqbit alone; the unpause has started it since.
-    /// Stop it again. A pause tapped after this read sees it running and pauses it itself.
-    pub(super) async fn repause_if_user_paused(&self, id: &str, h: &Handle20) {
-        let user_paused = self
+    /// Stop it again. A pause tapped after this read sees it running and pauses it itself. A resume that
+    /// found no room above the storage reserve leaves the same trace (`hold_for_room`: a `storage_full` tag),
+    /// and is stopped again too (specs/transfer-rules, `ResumeNeedsRoom`).
+    pub(super) async fn repause_if_held(&self, id: &str, h: &Handle20) {
+        let held = self
             .meta
             .lock()
             .get(id)
-            .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER))
+            .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER) || m.health.as_deref() == Some(HEALTH_STORAGE_FULL))
             .unwrap_or(false);
-        if user_paused {
+        if held {
             self.ensure_paused(h).await;
         }
     }
@@ -204,7 +206,7 @@ impl MaglevEngine {
                         return;
                     }
                     self.ensure_running(&id, h).await;
-                    self.repause_if_user_paused(&id, h).await;
+                    self.repause_if_held(&id, h).await;
                 }
             }
         }

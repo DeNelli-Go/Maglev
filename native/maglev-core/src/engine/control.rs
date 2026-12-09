@@ -69,13 +69,11 @@ impl MaglevEngine {
             self.reject_if_moving(&id)?;
         }
         // A health tag keeps a torrent stopped. Resume does not override it, except a
-        // full disk: the user freed space, and a new write error puts the tag back.
+        // full disk: it goes below once the room check passes, and a new write error puts the tag back.
         let health = self.meta.lock().get(&id).and_then(|m| m.health.clone());
         match health.as_deref() {
             None => {}
-            Some(HEALTH_STORAGE_FULL) => {
-                self.meta.lock().update(&id, |m| m.health = None);
-            }
+            Some(HEALTH_STORAGE_FULL) => {}
             Some(HEALTH_FILES_MISSING) => {
                 return Err(EngineError::new(
                     ErrorCode::FilesMissing,
@@ -129,6 +127,8 @@ impl MaglevEngine {
                 ));
             }
         }
+        // Resume admission: what the torrent still has to write must leave the storage guard's reserve free.
+        let room = h.as_ref().map(|hh| self.torrent_resume_has_room(hh)).unwrap_or(true);
         {
             let mut meta = self.meta.lock();
             if let Some(hh) = &h {
@@ -142,6 +142,13 @@ impl MaglevEngine {
                     if allow {
                         m.allowed_anyway = true;
                         m.allowed_anyway_seeding = finished_now;
+                    }
+                    if !room {
+                        hold_for_room(m);
+                        return;
+                    }
+                    if m.health.as_deref() == Some(HEALTH_STORAGE_FULL) {
+                        m.health = None;
                     }
                     if m.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) {
                         m.limits_waived = true;
@@ -158,6 +165,16 @@ impl MaglevEngine {
             }
         }
         self.save_meta();
+        if !room {
+            // Held, not started: no restart, nothing written. Kotlin's free-space poll clears the tag once the room is
+            // back (StorageHealth.hasRoom, the same rule) and the planner starts it then.
+            drop(restart_lock);
+            if let Some(hh) = &h {
+                self.run(OP_TIMEOUT, self.ensure_paused(hh))?;
+            }
+            let _ = self.run(OP_TIMEOUT, self.tick_soon());
+            return Ok(());
+        }
         if let Some(h) = h {
             self.run(OP_TIMEOUT, async {
                 // A torrent in librqbit's error state needs a restart before the planner can see it as paused.
@@ -167,7 +184,7 @@ impl MaglevEngine {
                         let (code, message) = classify_runtime_error(&format!("{e:#}"));
                         return Err(EngineError::new(code, message));
                     }
-                    self.repause_if_user_paused(&id, &h).await;
+                    self.repause_if_held(&id, &h).await;
                 }
                 Ok(())
             })??;
@@ -176,6 +193,38 @@ impl MaglevEngine {
             self.run(OP_TIMEOUT, self.tick_soon())?;
         }
         Ok(())
+    }
+
+    /// Resume admission for a torrent (`rules::resume_fits_space`): the bytes its included files still need must leave
+    /// the storage guard's reserve free on its folder's volume, with the guard's release level while the guard's
+    /// `storage_full` tag holds. A finished torrent writes nothing, and one already running is not started by this
+    /// resume, so both pass. The bytes are counted per file, as the snapshot counts them.
+    fn torrent_resume_has_room(&self, h: &Handle20) -> bool {
+        let stats = h.stats();
+        if real_finished(h, &stats) || is_running(rq_state(&stats)) {
+            return true;
+        }
+        let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
+        let exact = if stats.file_progress.is_empty() {
+            None
+        } else {
+            h.with_metadata(|md| {
+                torrent_bytes(md.file_infos.iter().enumerate().map(|(i, fi)| FileBytes {
+                    len: fi.len,
+                    padding: fi.attrs.padding,
+                    included: only.as_ref().map(|o| o.contains(&i)).unwrap_or(true),
+                    have: stats.file_progress.get(i).copied().unwrap_or(0),
+                }))
+            })
+            .ok()
+        };
+        let (total, progress) = match exact {
+            Some(b) => (b.total, b.progress),
+            None => (stats.total_bytes, stats.progress_bytes.min(stats.total_bytes)),
+        };
+        let guard = self.blocked.lock().iter().any(|t| t == crate::scheduler::TAG_STORAGE_FULL);
+        let space = crate::http_dl::driver::space_at(h.output_folder());
+        crate::http_dl::rules::resume_fits_space(Some(total), progress, space, guard)
     }
 
     /// Adds a torrent back (paused, reusing the files on disk) after a forget, and gives the new handle
@@ -592,7 +641,7 @@ impl MaglevEngine {
                         }
                     });
                 } else {
-                    self.repause_if_user_paused(&id, &h).await;
+                    self.repause_if_held(&id, &h).await;
                 }
             }
             removed.map_err(|e| {
@@ -632,4 +681,15 @@ impl MaglevEngine {
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
         Ok(serde_json::json!({ "freed_bytes": freed.max(on_disk) }))
     }
+}
+
+/// A resume that found no room above the storage reserve: the torrent stays stopped as Storage full, held by its health
+/// tag (the planner never starts a torrent with one), and writes nothing. `user_gen` moves on, so a tick planned before
+/// this tap doesn't apply its old plan.
+pub(super) fn hold_for_room(m: &mut TorrentMeta) {
+    m.health = Some(HEALTH_STORAGE_FULL.to_string());
+    m.paused_by = Some(HEALTH_STORAGE_FULL.to_string());
+    m.last_error = None;
+    m.queued = false;
+    m.user_gen = m.user_gen.wrapping_add(1);
 }

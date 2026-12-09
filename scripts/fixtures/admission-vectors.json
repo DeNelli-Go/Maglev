@@ -342,7 +342,7 @@
     "expect": "DoesntFit"
   },
   {
-    "name": "torrent paused by the user still holds its bytes (its resume has no space check)",
+    "name": "torrent paused by the user holds nothing (the engine checks its resume for space)",
     "freeBytes": 10737418240,
     "torrents": [
       {
@@ -355,8 +355,8 @@
     "downloads": [],
     "stagingFactor": 1,
     "selectionBytes": 5368709120,
-    "expectPendingNeed": 7516192768,
-    "expect": "DoesntFit"
+    "expectPendingNeed": 0,
+    "expect": "Fits"
   },
   {
     "name": "torrent paused by the storage rule still holds its bytes",

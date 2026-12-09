@@ -250,8 +250,7 @@ impl Downloads {
         let wanted = sanitize_filename(&plan::output_name(&base, resolved.height, ext));
         let total_items = resolved.total_items();
         // An estimate larger than the whole volume is no size at all: it is not stored, so no space check refuses on it.
-        let folder_now = self.update(id, |r, _| PathBuf::from(&r.folder)).unwrap_or_default();
-        let est = plan::usable_est(resolved.est_bytes, space_at(&folder_now).map(|s| s.total));
+        let est = plan::usable_est(resolved.est_bytes, self.estimate_volume_total());
         self.finalize_pending_sort(id, &wanted, None)?;
         // Maglev's own parts or finished file of this same video, when the add came from a site read.
         let shape: Vec<(String, usize)> = resolved
@@ -655,19 +654,16 @@ impl Downloads {
         };
 
         let n_items = resolved.total_items();
-        // An estimate larger than the whole volume is no size at all (`plan::usable_est`): it replaces an older stored
-        // one with unknown, so neither the start check below nor a storage pause clearing refuses on it.
-        let folder_now = self.update(&id, |r, _| PathBuf::from(&r.folder)).unwrap_or_default();
-        let total = tokio::task::block_in_place(|| space_at(&folder_now)).map(|s| s.total);
-        let est = plan::usable_est(resolved.est_bytes, total);
+        // The size is what this resolve says, every time: an estimate larger than the whole volume (`plan::usable_est`)
+        // or none at all replaces an older stored one with unknown, so neither the start check below nor a storage pause
+        // clearing refuses on a size from an earlier, different playlist.
+        let est = plan::usable_est(resolved.est_bytes, self.estimate_volume_total());
         let (folder, name) = self
             .update(&id, |r, _| {
                 if let Some(s) = r.stream.as_mut() {
                     s.segments_total = n_items;
                 }
-                if resolved.est_bytes.is_some() {
-                    r.size = est;
-                }
+                r.size = est;
                 (PathBuf::from(&r.folder), r.name.clone())
             })
             .unwrap_or_default();

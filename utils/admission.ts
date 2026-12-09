@@ -10,7 +10,7 @@
  * Kotlin port `Admission.kt` must match `scripts/fixtures/admission-vectors.json`.
  */
 
-import { reserveBytes } from '../components/transfers/freeSpace.ts';
+import { guardReserveOf } from '../components/transfers/freeSpace.ts';
 
 /** The part of the storage reserve `admit` keeps itself; `admissionFree` takes off the rest. */
 export const ADMISSION_RESERVE_BYTES = 200 * 1024 * 1024;
@@ -25,7 +25,7 @@ const ADMISSION_TIGHT_BAND_BYTES = 1024 * 1024 * 1024;
  */
 export function admissionFree(fs: { freeBytes: number; totalBytes?: number; targetFreeBytes?: number | null }): number {
   const free = Math.min(fs.freeBytes, fs.targetFreeBytes ?? fs.freeBytes);
-  const extra = Math.max(0, reserveBytes(fs.totalBytes ?? 0) - ADMISSION_RESERVE_BYTES);
+  const extra = Math.max(0, guardReserveOf(fs) - ADMISSION_RESERVE_BYTES);
   return Math.max(0, free - extra);
 }
 
@@ -57,6 +57,10 @@ export interface PendingTorrent {
   id?: string;
   name?: string;
   finished?: boolean;
+  /** `user` when the person paused it: it holds no space, since the engine checks its resume for space again. */
+  pausedBy?: string | null;
+  /** The engine's state (`DOWNLOADING`, `QUEUED`...): whether a Pause would stop it. */
+  state?: string;
   includedBytes?: number;
   downloadedBytes: number;
 }
@@ -66,10 +70,7 @@ export interface PendingDownload {
   id?: string;
   name?: string;
   state: string;
-  /**
-   * `user` when the person paused it: it holds no space until they resume it, since that resume is checked for space
-   * again. Only for link downloads: a torrent's resume has no space check, so a paused torrent still holds its bytes.
-   */
+  /** `user` when the person paused it: it holds no space until they resume it, since that resume is checked for space. */
   pausedBy?: string | null;
   /** Bytes, or null/0 while the server has not said. A stream's size is an estimate. */
   size: number | null;
@@ -83,8 +84,9 @@ const RETRYABLE_STATUSES = [408, 429, 500, 502, 503, 504];
 /**
  * Will this link download write bytes without the person doing anything? queued, resolving, downloading, and paused
  * by a rule (storage, Wi-Fi, schedule, battery; or no reason given) will: the rule lifts and it goes on by itself.
- * Paused by the user will not: pausing is how someone makes room for something else, and a resume is checked for
- * space again by the engine (rules.rs `fits`), which pauses it as Storage full when the room is gone.
+ * Paused by the user will not: pausing is how someone makes room for something else, and the engine checks a resume
+ * for space (`storage_guard::resume_fits`: what is left to write must leave the storage reserve free), holding it as
+ * Storage full without that room.
  * `error` will only when auto-retry would retry it. `finished`, `verifying` (everything is written),
  * `needs_link` (waits for the user) and any other error will not.
  */
@@ -107,11 +109,12 @@ function downloadStillWrites(d: Pick<PendingDownload, 'state' | 'error' | 'pause
 }
 
 /**
- * What one torrent still has to write: included minus downloaded, 0 when finished. A torrent the user paused still
- * counts: resuming it has no space check, so the room it needs must stay free for it.
+ * What one torrent still has to write: included minus downloaded, 0 when finished. A torrent the user paused counts
+ * as 0, like a link download: the engine checks its resume for space and holds it as Storage full without room, so
+ * pausing it really frees its room. A torrent held by a rule (storage, Wi-Fi...) still counts: it goes on by itself.
  */
 export function torrentNeedOf(t: PendingTorrent): number {
-  if (t.finished) return 0;
+  if (t.finished || t.pausedBy === 'user') return 0;
   return Math.max(0, (t.includedBytes ?? 0) - t.downloadedBytes);
 }
 
@@ -124,7 +127,7 @@ export function downloadNeedOf(d: PendingDownload): number {
 /**
  * pendingNeed: sum of max(0, includedBytes - progressBytes) over unfinished torrents, plus
  * max(0, size - downloaded) over link downloads that will still write and have a known size.
- * A link download the user paused counts as 0 (see `downloadStillWrites`); a torrent the user paused still counts.
+ * A torrent or link download the user paused counts as 0 (see `torrentNeedOf`, `downloadStillWrites`).
  * Streams count with their estimated size, and an unknown size counts as 0.
  * Both lists are required: leaving the downloads out lets two big links be admitted against the same free space.
  * No staging factor here, for either kind: only the new selection is doubled.
@@ -147,10 +150,14 @@ export interface PendingHolder {
   count: number;
   /**
    * The person can pause it, and pausing it gives its room back: a link download that is queued, resolving or
-   * downloading. Not a torrent (a paused torrent still holds its room) and not one already paused or in an error.
+   * downloading, or a torrent that is queued, starting, checking or downloading. Not one already paused, in an error,
+   * or moving.
    */
   pausable: boolean;
 }
+
+/** Torrent states a Pause stops, so the room the torrent still needs is given back (`torrentNeedOf`). */
+const TORRENT_PAUSABLE: ReadonlySet<string> = new Set(['QUEUED', 'INITIALIZING', 'CHECKING', 'DOWNLOADING']);
 
 /** The download with the largest pending need (the same count as `pendingNeedOf`), or null when none holds any. */
 export function biggestPending(torrents: readonly PendingTorrent[], downloads: readonly PendingDownload[]): PendingHolder | null {
@@ -161,7 +168,7 @@ export function biggestPending(torrents: readonly PendingTorrent[], downloads: r
     count++;
     if (id && (!best || remaining > best.remaining)) best = { kind, id, name: name || 'Unnamed download', remaining, count: 0, pausable };
   };
-  for (const t of torrents) consider('torrent', t.id, t.name, torrentNeedOf(t), false);
+  for (const t of torrents) consider('torrent', t.id, t.name, torrentNeedOf(t), TORRENT_PAUSABLE.has(t.state ?? ''));
   for (const d of downloads) consider('download', d.id, d.name, downloadNeedOf(d), d.state === 'queued' || d.state === 'resolving' || d.state === 'downloading');
   const found = best as PendingHolder | null;
   return found ? { ...found, count } : null;

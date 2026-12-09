@@ -1746,7 +1746,8 @@ object EngineHost {
                     // The card may have come back while no receiver listened: clear the tag, then resume.
                     "storage_unavailable" -> folder != null && StorageHealthDriver.folderMounted(folder) &&
                         isOk(call { NativeCore.nativeSetHealth(id, "") })
-                    // Resume takes a full disk as freed, so it is right only when there is room again.
+                    // Resume checks the room itself and holds the torrent as Storage full without it; asking first keeps
+                    // that hold on the tag, so it still starts by itself once the space is back.
                     "storage_full" -> StorageHealthDriver.hasRoomFor(
                         folder, Json.long(t["included_bytes"]), Json.long(t["progress_bytes"]),
                     )

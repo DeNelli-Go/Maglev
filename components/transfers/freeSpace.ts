@@ -13,6 +13,16 @@ export function reserveBytes(total: number): number {
   return Math.min(RESERVE_CAP_BYTES, Math.max(RESERVE_FLOOR_BYTES, Math.floor(total / 50)));
 }
 
+/**
+ * The reserve the storage guard keeps on the volume `getFreeSpace` describes: `reserveBytes` of its `totalBytes`,
+ * the same total StorageHealthDriver.guardReserve reads (the folder Rust writes into). A missing total gives the floor,
+ * never NaN.
+ */
+export function guardReserveOf(fs: { totalBytes?: number | null } | null | undefined): number {
+  const total = fs?.totalBytes;
+  return reserveBytes(typeof total === 'number' && Number.isFinite(total) && total > 0 ? total : 0);
+}
+
 /** Not blocked: block under the reserve. Blocked: stay blocked until the reserve plus 200 MiB is free. */
 export function nextBlocked(blocked: boolean, free: number, total: number): boolean {
   const r = reserveBytes(total);

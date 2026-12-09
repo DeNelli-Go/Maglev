@@ -36,8 +36,12 @@ export function NoSpaceBanner({ admission, leave, stay = false }: Props) {
   }, []);
   const checkAgain = useCallback(async () => {
     setChecking(true);
-    await recheck();
-    if (alive.current) setChecking(false);
+    try {
+      await recheck();
+    } finally {
+      // A read that throws must not leave the button spinning.
+      if (alive.current) setChecking(false);
+    }
   }, [recheck]);
   const go = useCallback((fn: () => void) => (leave ? leave(fn) : fn()), [leave]);
   if (!doesntFit) return null;

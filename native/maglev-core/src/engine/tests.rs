@@ -1554,3 +1554,20 @@ fn use_same_folder_under_a_seed_limit_stop_downloads_the_missing_file() {
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn a_resume_without_room_holds_the_torrent_as_storage_full() {
+    let mut m = TorrentMeta::default();
+    m.paused_by = Some(PAUSED_BY_USER.to_string());
+    m.queued = true;
+    let gen = m.user_gen;
+    control::hold_for_room(&mut m);
+    // A health tag: the planner keeps the torrent stopped until Kotlin's poll finds the room and clears it.
+    assert_eq!(m.health.as_deref(), Some(HEALTH_STORAGE_FULL));
+    assert!(crate::scheduler::is_health_tag(HEALTH_STORAGE_FULL));
+    // Shown as Storage full, not as paused by the user, and no longer queued to start.
+    assert_eq!(m.paused_by.as_deref(), Some(HEALTH_STORAGE_FULL));
+    assert!(!m.queued);
+    // A tick planned before the tap doesn't apply its old plan.
+    assert_ne!(m.user_gen, gen);
+}

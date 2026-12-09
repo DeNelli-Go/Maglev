@@ -292,13 +292,26 @@ pub struct Space {
 pub const RESERVE_BYTES: u64 = 200 * 1024 * 1024;
 
 /// Does the rest of the file fit with the 200 MB floor left over? `free` of `None` (unknown) says yes.
-/// With an unknown `size` only the floor is checked.
+/// With an unknown `size` only the floor is checked. Only for writes already under way (the size becoming known,
+/// preallocating, flushing an unknown size): starting again after a pause goes through [`resume_fits_space`].
 pub fn fits(size: Option<u64>, held: u64, free: Option<u64>) -> bool {
     let Some(free) = free else {
         return true;
     };
     let need = size.map(|s| s.saturating_sub(held)).unwrap_or(0);
     need <= free.saturating_sub(RESERVE_BYTES) && (size.is_some() || free >= RESERVE_BYTES)
+}
+
+/// Resume admission for a paused download or torrent (`storage_guard::resume_fits`): what is still to write (`size`
+/// less `held`; an unknown size counts as nothing) must leave the storage guard's reserve free on `space`, the
+/// volume it writes to, with the guard's hysteresis while the guard's `storage_full` tag holds. Unknown free space
+/// lets it go, like [`fits`]. See handbook/engine-boundary.md, "Free space and admission".
+pub fn resume_fits_space(size: Option<u64>, held: u64, space: Option<Space>, guard_blocked: bool) -> bool {
+    let Some(s) = space else {
+        return true;
+    };
+    let need = size.map(|z| z.saturating_sub(held)).unwrap_or(0);
+    crate::storage_guard::resume_fits(need, s.free, s.total, guard_blocked)
 }
 
 fn v4_is_local(a: Ipv4Addr) -> bool {
@@ -1055,6 +1068,23 @@ mod tests {
         assert!(!fits(None, 0, Some(RESERVE_BYTES - 1)));
         // Unknown free space does not block.
         assert!(fits(Some(gb), 0, None));
+    }
+
+    #[test]
+    fn a_resume_in_the_band_between_the_floor_and_the_reserve_is_refused() {
+        let mib = 1024 * 1024u64;
+        let gib = 1024 * mib;
+        // 64 GiB volume: the reserve is the 1 GiB cap. 1.5 GiB free, 800 MiB still to write: 736 MiB left over.
+        let space = Some(Space { free: 1536 * mib, total: 64 * gib });
+        assert!(fits(Some(800 * mib), 0, space.map(|s| s.free)), "the engine floor alone would let it write");
+        assert!(!resume_fits_space(Some(800 * mib), 0, space, false));
+        // Bytes already held count: 300 MiB left to write leaves 1.2 GiB, over the reserve.
+        assert!(resume_fits_space(Some(800 * mib), 500 * mib, space, false));
+        // Unknown size: only the reserve itself must be free.
+        assert!(resume_fits_space(None, 0, space, false));
+        assert!(!resume_fits_space(None, 0, Some(Space { free: gib - 1, total: 64 * gib }), false));
+        // Unknown free space lets it go.
+        assert!(resume_fits_space(Some(800 * mib), 0, None, true));
     }
 
     // ---- redirects to the local network ----

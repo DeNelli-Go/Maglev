@@ -419,7 +419,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     const torrents = listRes.ok ? listRes.torrents : [];
     const downloads = listRes.ok ? (listRes.downloads ?? []) : [];
     const pendingNeed = pendingNeedOf(
-      torrents.map((t) => ({ finished: t.finished, includedBytes: t.includedBytes, downloadedBytes: t.progressBytes })),
+      torrents.map((t) => ({ finished: t.finished, pausedBy: t.pausedBy, includedBytes: t.includedBytes, downloadedBytes: t.progressBytes })),
       downloads,
     );
     const unfinished = torrents.filter((t) => !t.finished).length;

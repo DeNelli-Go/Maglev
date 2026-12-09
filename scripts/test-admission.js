@@ -125,15 +125,21 @@ async function main() {
     ],
   );
   check('biggestPending names the largest holder, skipping a user-paused link', holders?.id === 't1' && holders.remaining === 2 * GiB - 100 * MB && holders.count === 2, JSON.stringify(holders));
-  // A torrent the user paused still holds its room: its resume has no space check.
-  const pausedTorrent = biggestPending([{ id: 't9', name: 'Paused torrent', finished: false, includedBytes: 3 * GiB, downloadedBytes: 0 }], []);
-  check('a torrent holder is never offered as "Pause it"', pausedTorrent?.id === 't9' && pausedTorrent.pausable === false, JSON.stringify(pausedTorrent));
+  // A torrent the user paused holds nothing: the engine checks its resume for space and holds it as Storage full.
+  const pausedTorrent = biggestPending([{ id: 't9', name: 'Paused torrent', finished: false, pausedBy: 'user', state: 'PAUSED', includedBytes: 3 * GiB, downloadedBytes: 0 }], []);
+  check('a torrent the user paused holds no space', pausedTorrent === null, JSON.stringify(pausedTorrent));
+  // Held by a rule it goes on by itself, so it still holds its room, and a Pause is not offered (it is not running).
+  const ruleHeld = biggestPending([{ id: 't8', name: 'Held torrent', finished: false, pausedBy: 'storage_full', state: 'PAUSED', includedBytes: 3 * GiB, downloadedBytes: 0 }], []);
+  check('a torrent held by a rule still holds its room and is not offered as "Pause it"', ruleHeld?.id === 't8' && ruleHeld.pausable === false, JSON.stringify(ruleHeld));
+  // A running torrent can be paused, and pausing it gives its room back.
+  const runningTorrent = biggestPending([{ id: 't7', name: 'Running torrent', finished: false, state: 'DOWNLOADING', includedBytes: 3 * GiB, downloadedBytes: 0 }], []);
+  check('a running torrent holder can be paused', runningTorrent?.id === 't7' && runningTorrent.pausable === true, JSON.stringify(runningTorrent));
   check('biggestPending is null with nothing pending', biggestPending([], [{ id: 'd', name: 'x', state: 'finished', size: 5, downloaded: 5 }]) === null);
   const pend = 2 * GiB - 100 * MB + 300 * MB;
   const blocked = admit({ freeBytes: 2 * GiB, pendingNeed: pend, stagingFactor: 1, selectionBytes: 100 * MB });
   const named = noSpaceBody(blocked, pend, holders);
   check('no-space body names the holder and the others', /Fedora ISO needs 1\.9 GB more, and 1 other download needs 300 MB\./.test(named), named);
-  check('no "Pause it" for a torrent holder (pausing it frees nothing)', !/Pause it/.test(named), named);
+  check('no "Pause it" for a holder whose state does not say a Pause would stop it', !/Pause it/.test(named), named);
   const runningLink = { ...holders, kind: 'download', pausable: true };
   const namedLink = noSpaceBody(blocked, pend, runningLink);
   check('no-space body says pausing the holder makes room when it can be paused and that is enough', /Pause it to download this first\./.test(namedLink), namedLink);

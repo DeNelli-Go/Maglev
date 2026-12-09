@@ -39,7 +39,7 @@ use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, M
 use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
-    Space, StallClock, SPEED_QUIET,
+    resume_fits_space, Space, StallClock, SPEED_QUIET,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};
@@ -1502,6 +1502,9 @@ pub struct Downloads {
     /// Tests share the process-wide Boost switch, so only a manager that opts in takes part in Boost.
     #[cfg(test)]
     boost_test: AtomicBool,
+    /// Free and total bytes the space checks read instead of the disk, so a test can put a volume in any state.
+    #[cfg(test)]
+    space_test: Mutex<Option<Space>>,
 }
 
 impl Downloads {

@@ -39,6 +39,8 @@ impl Downloads {
             sort_config: Mutex::new(crate::config::SortByTypeConfig::default()),
             #[cfg(test)]
             boost_test: AtomicBool::new(false),
+            #[cfg(test)]
+            space_test: Mutex::new(None),
         });
         me.restore();
         me

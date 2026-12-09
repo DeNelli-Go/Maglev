@@ -35,7 +35,7 @@ import { Button, EmptyBlock, IconButton, TextField } from '../../components/ui/i
 import { ProgressMotionContext, type ProgressMotion } from '../../components/ui/ProgressBar';
 import { steadyResolvingSecs } from '../../components/transfers/snapshots';
 import { lowSpaceWarning, usableFreeOf, type LowSpaceWarning } from '../../components/transfers/lowSpace';
-import { reserveBytes } from '../../components/transfers/freeSpace';
+import { guardReserveOf } from '../../components/transfers/freeSpace';
 import { MessageBar, type Arrival } from '../../components/transfers/MessageBar';
 import { useMessageBar } from '../../components/transfers/useMessageBar';
 import { batchCanUndo, useVideoWork } from '../../components/transfers/useVideoWork';
@@ -357,8 +357,8 @@ export default function TransfersScreen() {
       void getFreeSpace()
         .then((res) => {
           if (!alive) return;
-          // The line named is the storage guard's own reserve for this volume, the one it pauses downloads under.
-          setLowSpace(res.ok ? lowSpaceWarning(usableFreeOf(res), allRef.current, downloadsRef.current, reserveBytes(res.totalBytes)) : null);
+          // The line named is the storage guard's own reserve, from the total of the volume the guard reads.
+          setLowSpace(res.ok ? lowSpaceWarning(usableFreeOf(res), allRef.current, downloadsRef.current, guardReserveOf(res)) : null);
         })
         .catch(() => {
           if (alive) setLowSpace(null);

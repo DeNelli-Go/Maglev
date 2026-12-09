@@ -173,6 +173,9 @@ pub enum Event {
     SecretsLost,
     /// Extra: `UserRetry` while governance blocks. Goes to the pause instead of the network.
     UserRetryBlocked(PauseReason),
+    /// Extra: `UserResume` refused before anything is written (no room above the storage reserve). Stays paused, for
+    /// that reason.
+    UserResumeBlocked(PauseReason),
     /// Extra (streams): the playlist can't be saved (protected, live or unsupported). Probe or transfer.
     StreamRefused(DlError),
     /// Extra (streams): Kotlin could not join the video and audio parts.
@@ -301,6 +304,7 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
         (S::Paused(PauseReason::User), E::GovClear(_)) => (S::Paused(PauseReason::User), vec![]),
         (S::Paused(r), E::GovClear(r2)) if r == r2 => (S::Queued, vec![]),
         (S::Paused(_), E::UserResume) => (S::Queued, vec![]),
+        (S::Paused(_), E::UserResumeBlocked(r)) => (S::Paused(r), vec![]),
 
         (S::Downloading, E::Transient { attempts }) => {
             if attempts < MAX_ATTEMPTS {
@@ -670,6 +674,17 @@ mod tests {
             step(S::Paused(PauseReason::User), E::NewLink { matches: false }),
             (S::Paused(PauseReason::User), vec![])
         );
+    }
+
+    #[test]
+    fn a_resume_without_room_stays_paused_and_starts_nothing() {
+        for r in [PauseReason::User, PauseReason::Network, PauseReason::Storage] {
+            assert_eq!(step(S::Paused(r), E::UserResumeBlocked(PauseReason::Storage)), (S::Paused(PauseReason::Storage), vec![]));
+        }
+        // Only a paused download is resumed.
+        for s in [S::Queued, S::Downloading, S::Resolving, S::Finished] {
+            assert_eq!(step(s, E::UserResumeBlocked(PauseReason::Storage)), (s, vec![]));
+        }
     }
 
     #[test]

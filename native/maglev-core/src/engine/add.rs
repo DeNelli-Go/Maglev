@@ -960,7 +960,7 @@ impl MaglevEngine {
                     }
                 });
             } else {
-                self.repause_if_user_paused(id, h).await;
+                self.repause_if_held(id, h).await;
             }
         }
         result.map_err(|e| {

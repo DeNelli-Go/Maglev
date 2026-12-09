@@ -504,7 +504,7 @@ impl MaglevEngine {
         let restarted = self.run(OP_TIMEOUT, async {
             let r = self.session.unpause(h).await;
             if r.is_ok() {
-                self.repause_if_user_paused(id, h).await;
+                self.repause_if_held(id, h).await;
             }
             r
         })?;

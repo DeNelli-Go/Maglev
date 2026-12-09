@@ -46,7 +46,7 @@ export function admissionCaption(out: AdmissionOutcome, pendingNeed: number, res
 /**
  * The body of the "Not enough space" banner on the link sheets: the space to free, and why when other downloads hold
  * it. With the biggest holder known it is named with what it still needs ("Fedora ISO needs 1.9 GB more"), and when
- * pausing it alone would make room and it can be paused (`pausable`: a running link download, since a link download
+ * pausing it alone would make room and it can be paused (`pausable`: a running torrent or link download, since one
  * the user paused holds no space; see admission.ts) the line says so. A long name is cut so the sentence stays short.
  */
 export function noSpaceBody(out: AdmissionOutcome, pendingNeed: number, holder?: PendingHolder | null): string {
