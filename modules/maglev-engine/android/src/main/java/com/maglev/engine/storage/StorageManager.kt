@@ -174,7 +174,8 @@ object StorageManager {
     /**
      * A finished torrent whose staged copy was freed when it stopped sharing (a seed limit or Stop when done). Its
      * files are only in the user's folder now, which librqbit can't read, so it can never share again: Resume says so
-     * instead of finding the files missing. Cleared when the torrent is removed.
+     * instead of finding the files missing. Set before the free starts and taken back when nothing was freed; cleared
+     * when the torrent is removed, and by Resume once the torrent has left that stop or its staged files are back.
      */
     fun markFreedAtStop(context: Context, id: String) {
         val p = prefs(context)

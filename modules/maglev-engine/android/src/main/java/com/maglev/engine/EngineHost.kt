@@ -210,6 +210,8 @@ object EngineHost {
     private val deleteCopyTargets = ConcurrentHashMap.newKeySet<String>()
     /** Torrents whose staged copy was freed at the seed limit in this process. */
     private val seedLimitFreed = ConcurrentHashMap.newKeySet<String>()
+    // Torrents whose staged copy is being freed right now (see freeStagedAtSeedLimit): Resume answers them as freed.
+    private val freeingAtStop = ConcurrentHashMap.newKeySet<String>()
     private var sawDownloading = false
     /** Per torrent: seen DOWNLOADING since it was last unfinished. Guarded by [prevFinished]. */
     private val sawDownloadingById = HashMap<String, Boolean>()
@@ -1923,14 +1925,22 @@ object EngineHost {
             val folder = t["output_folder"] as? String ?: continue
             if (!StorageManager.isStagingPath(c, folder) || !StorageManager.isCopied(c, id, folder, treeStr)) continue
             if (!seedLimitFreed.add(id)) continue
+            // Marked before the free starts, so a Resume tapped while files are being deleted is already answered;
+            // taken back when nothing was freed.
+            freeingAtStop.add(id)
+            StorageManager.markFreedAtStop(c, id)
             ioScope.launch {
+                var freed = 0L
                 try {
                     val detail = call { NativeCore.nativeGetDetail(id) }
                     if (!isOk(detail)) { seedLimitFreed.remove(id); return@launch }
                     val rels = Json.list(detail["files"]).mapNotNull { it["path"] as? String }
-                    if (StorageManager.freeStagedFiles(c, folder, rels, id) > 0) StorageManager.markFreedAtStop(c, id)
+                    freed = StorageManager.freeStagedFiles(c, folder, rels, id)
                 } catch (e: Throwable) {
                     Log.w(TAG, "could not free staged files at the seed limit", e)
+                } finally {
+                    if (freed <= 0L) StorageManager.clearFreedAtStop(c, id)
+                    freeingAtStop.remove(id)
                 }
             }
         }
@@ -3009,11 +3019,34 @@ object EngineHost {
     private fun freedAtStopRefusal(id: String): Map<String, Any?>? {
         val c = ctx ?: return null
         if (!StorageManager.freedAtStop(c, id)) return null
+        if (id !in freeingAtStop && !stillFreedAtStop(c, id)) {
+            // A recheck, a move, a new folder or a file ticked since: the mark no longer says anything.
+            StorageManager.clearFreedAtStop(c, id)
+            return null
+        }
         return linkedMapOf(
             "ok" to false,
             "code" to "FILES_MISSING",
             "message" to "Its files were moved to your folder when it finished, so it can't share any more.",
         )
+    }
+
+    /**
+     * The mark still holds while the torrent is the finished stop in the staging folder and a file it downloaded is
+     * gone from there. Anything else (it left the stop, it was moved, the files came back) means the torrent moved on,
+     * and the engine's own file checks answer it.
+     */
+    private fun stillFreedAtStop(c: Context, id: String): Boolean {
+        val detail = call { NativeCore.nativeGetDetail(id) }
+        if (!isOk(detail)) return false
+        val snap = detail["snapshot"] as? Map<*, *> ?: return false
+        if (snap["paused_by"] != "seed_limit") return false
+        val folder = snap["output_folder"] as? String ?: return false
+        if (!StorageManager.isStagingPath(c, folder)) return false
+        return Json.list(detail["files"]).any { f ->
+            val rel = f["path"] as? String
+            f["included"] == true && rel != null && !File(folder, rel).isFile
+        }
     }
 
     /** Resume one torrent by hand. */
