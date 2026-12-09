@@ -1152,6 +1152,8 @@ export interface DownloadOptions {
   lyricsTrack?: string;
   /** The song's performers as the read names them (never the uploader): a music signal for lyrics. Kotlin only. */
   lyricsArtist?: string;
+  /** The lead performer (the first of yt-dlp's `artists`, else `artist` up to "feat."): LRCLIB's second and third question. Kotlin only. */
+  lyricsLead?: string;
   /** True for a read with your account, a video that is not public, or a placeholder song name or artist (`lyricsUnnamedOf`): no lyrics service is asked. Kotlin only. */
   lyricsPrivate?: boolean;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */

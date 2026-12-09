@@ -951,8 +951,9 @@ object EngineHost {
         copyStagedDownloads(downloads)
         noteFolderErrors(downloads, torrents)
         placeVideoSubtitles(downloads)
-        // An answer without the key says nothing about the downloads: the sweep waits for a list it can trust.
-        if (!lyricsTempSwept && res.containsKey("downloads")) ctx?.let { c -> sweepLyricsTemp(c, downloads) }
+        // An answer without the key, or an empty list (the engine may answer before its saved downloads are loaded), says
+        // nothing about where songs are: the sweep waits for a list with downloads in it.
+        if (!lyricsTempSwept && res.containsKey("downloads") && downloads.isNotEmpty()) ctx?.let { c -> sweepLyricsTemp(c, downloads) }
         ctx?.let { c -> com.maglev.engine.videosites.LyricsStaging.place(c, downloads) { StorageManager.copiedUri(c, DL_PREFIX + it) } }
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
@@ -2860,8 +2861,8 @@ object EngineHost {
     /**
      * Deletes the `.<id>.lyrics.tmp` copies an app that died mid-way left beside songs: in every listed download's folder,
      * and in the default save folder and the type folders inside it, where a removed download's song may have been. Runs
-     * on the first poll with a downloads list, before any lyrics of this process are placed, so no copy being written is
-     * touched.
+     * on the first poll whose downloads list is not empty, before any lyrics of this process are placed (nothing is
+     * placed without a finished download in the list), so no copy being written is touched.
      */
     private fun sweepLyricsTemp(c: Context, downloads: List<Map<String, Any?>>) {
         lyricsTempSwept = true

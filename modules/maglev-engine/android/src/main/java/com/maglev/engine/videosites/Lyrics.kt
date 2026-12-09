@@ -6,6 +6,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -59,45 +60,65 @@ object Lyrics {
     fun isMusic(track: String?, artist: String?, album: String?, pageUrl: String?): Boolean =
         !track.isNullOrBlank() || !artist.isNullOrBlank() || !album.isNullOrBlank() || isMusicHost(pageUrl)
 
-    /** What to ask for. [durationSec] is whole seconds, null when unknown. */
-    data class Query(val track: String, val artist: String, val album: String?, val durationSec: Int?)
+    /**
+     * What to ask for. [durationSec] is whole seconds, null when unknown. [nearSec], when set, is the read's own length: a
+     * record whose `duration` is more than [MAX_OFF_SEC] from it is not this song (a query without a length has no
+     * other check).
+     */
+    data class Query(val track: String, val artist: String, val album: String?, val durationSec: Int?, val nearSec: Int? = null)
+
+    /** How far a record's length may be from the read's when the query sent none. */
+    const val MAX_OFF_SEC = 3.0
 
     /** Lyrics found: LRC with a timestamp on each line when [synced], else plain lines. */
     data class Found(val text: String, val synced: Boolean)
 
-    /** A short-video site's name for a clip's own sound ("original sound - name", "som original"): not a song's name. */
+    /**
+     * A short-video site's name for a clip's own sound ("original sound - name", "som original"): the whole name is the
+     * placeholder, optionally followed by " - " and the poster's handle. A song that only starts with these words
+     * ("Original Sound of the Night") is a real name.
+     */
     private val PLACEHOLDER = Regex(
-        """^\s*(original\s+(sound|audio)|sonido\s+original|som\s+original|son\s+original|suono\s+originale|audio\s+original|originalton)\b""",
+        """^\s*(?:original\s+(?:sound|audio)|sonido\s+original|som\s+original|son\s+original|suono\s+originale|audio\s+original|originalton)(?:\s*[-–—]\s*\S.*)?\s*$""",
         RegexOption.IGNORE_CASE,
     )
 
     /** True when [name] is a placeholder a short-video site gives a clip's own sound, not a song name or an artist. */
-    fun isPlaceholder(name: String?): Boolean = name != null && PLACEHOLDER.containsMatchIn(name)
+    fun isPlaceholder(name: String?): Boolean = name != null && PLACEHOLDER.matches(name)
 
-    /** Splits the performers yt-dlp lists ("A, B", "A feat. B"); the first is the lead artist LRCLIB files the song under. */
-    private val PERFORMERS = Regex("""\s*[,;]\s*|\s+(?:feat\.?|ft\.|featuring)\s+""", RegexOption.IGNORE_CASE)
+    /**
+     * Where a featured performer starts in one artist text ("A feat. B", "A ft. B", "A (featuring B)"). Commas and "&" are
+     * not cut: they are part of names such as "Tyler, The Creator" or "Simon & Garfunkel". A real list comes from
+     * yt-dlp's `artists` ([VideoSiteInfo.leadArtistOf]).
+     */
+    private val FEATURING = Regex("""\s*[(\[]?\s*\b(?:feat\.?|ft\.|featuring)\s+""", RegexOption.IGNORE_CASE)
+
+    /** The lead performer of one artist text: what comes before "feat.", "ft." or "featuring", else the whole text. */
+    fun leadOf(artist: String): String = artist.split(FEATURING).firstOrNull { it.isNotBlank() }?.trim() ?: artist.trim()
 
     /**
      * The questions to ask LRCLIB, best first, at most three: the read's own song name and song artist ([track],
-     * [songArtist], never the uploader) with its album when it names one; then the lead performer alone without the album;
-     * then that again without the length. Only what the site's read gave: a title the person typed or edited is never
-     * sent, and without both a song name and a song artist, or with a placeholder for either ([isPlaceholder]), LRCLIB is
-     * not asked at all.
+     * [songArtist], never the uploader) with its album when it names one; then the lead performer ([lead], the first of
+     * yt-dlp's `artists`; [songArtist] cut at "feat." when blank) without the album; then that again without the length,
+     * kept only when the record's length is within [MAX_OFF_SEC] of the read's. Only what the site's read gave: a title
+     * the person typed or edited is never sent, and without both a song name and a song artist, or with a placeholder for
+     * either ([isPlaceholder]), LRCLIB is not asked at all.
      */
-    fun queriesOf(track: String, songArtist: String, album: String, durationSec: Double?): List<Query> {
+    fun queriesOf(track: String, songArtist: String, lead: String, album: String, durationSec: Double?): List<Query> {
         val secs = durationSec?.takeIf { it >= 1 && it <= 3600 }?.roundToInt()
         val song = track.trim()
         val who = songArtist.trim()
         if (song.isEmpty() || who.isEmpty() || isPlaceholder(song) || isPlaceholder(who)) return emptyList()
-        val lead = who.split(PERFORMERS).firstOrNull { it.isNotBlank() }?.trim() ?: who
+        val first = lead.trim().ifEmpty { leadOf(who) }
         // LRCLIB files a song under its lead artist and one album, so a list of performers or an album named differently
         // from the site's misses; the length stays on that try, as it keeps a live take or a remix from matching. The last
-        // try leaves the length out too, for a site whose length is off by more than LRCLIB's 2 seconds (an intro, a
-        // longer video cut).
+        // try sends no length, for a site whose length is a little off LRCLIB's 2 seconds (an intro), and takes the
+        // answer only within 3 seconds of the read's length, so a live take or a long video cut is still not matched.
+        // Without a length the last two are the same question, asked once.
         return linkedSetOf(
             Query(song, who, album.trim().ifEmpty { null }, secs),
-            Query(song, lead, null, secs),
-            Query(song, lead, null, null),
+            Query(song, first, null, secs),
+            Query(song, first, null, null, secs),
         ).toList()
     }
 
@@ -112,7 +133,7 @@ object Lyrics {
             if (isCancelled()) return null
             if (deadline - now() < MIN_REQUEST_MS) return null
             val body = get(urlOf(q), deadline, now) ?: continue
-            val r = parse(body)
+            val r = parse(body, q.nearSec)
             if (r === INSTRUMENTAL) return null
             if (r != null) return r
         }
@@ -132,9 +153,16 @@ object Lyrics {
 
     private val INSTRUMENTAL = Found("", false)
 
-    /** One LRCLIB record: its synced lyrics, else its plain ones. Null when it has neither or can't be read. */
-    internal fun parse(body: String): Found? {
+    /**
+     * One LRCLIB record: its synced lyrics, else its plain ones. Null when it has neither, can't be read, or [nearSec] is
+     * set and its `duration` is missing or more than [MAX_OFF_SEC] from it.
+     */
+    internal fun parse(body: String, nearSec: Int? = null): Found? {
         val o = try { JSONObject(body) } catch (_: Exception) { return null }
+        if (nearSec != null) {
+            val d = o.optDouble("duration", Double.NaN)
+            if (d.isNaN() || abs(d - nearSec) > MAX_OFF_SEC) return null
+        }
         if (o.optBoolean("instrumental", false)) return INSTRUMENTAL
         fun text(key: String) = if (o.isNull(key)) null else o.optString(key, "").trim().takeIf { it.isNotEmpty() && it.toByteArray().size <= MAX_BYTES }
         text("syncedLyrics")?.let { return Found(it, true) }

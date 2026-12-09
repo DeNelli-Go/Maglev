@@ -216,6 +216,8 @@ export interface VideoSiteInfo {
   lyricsCaptions?: string | null;
   /** The song's name as the site gives it (yt-dlp's `track`): a music signal for lyrics. Null or absent when it gave none. */
   lyricsTrack?: string | null;
+  /** The lead performer LRCLIB files the song under (`leadArtistOf`). Null or absent when the site named no artist. */
+  lyricsLead?: string | null;
   /** True when no lyrics service may be asked about it: read with your account, not public (`lyricsPrivateOf`), or a song name or artist that is a placeholder or the uploader (`lyricsUnnamedOf`). */
   lyricsPrivate?: boolean;
   /** A post with several videos (a carousel, Bilibili parts): how many. Maglev saves the first. Null for one video. */
@@ -839,6 +841,26 @@ function pickSmallestSingle(list: ExtractableSingle[]): ExtractableSingle | null
   return picked;
 }
 
+/**
+ * Where a featured performer starts in one artist text ("A feat. B", "A ft. B", "A (featuring B)"), as `Lyrics.FEATURING`
+ * in Kotlin. Commas and "&" are not cut: they are part of names such as "Tyler, The Creator" or "Simon & Garfunkel".
+ */
+const FEATURING = /\s*[([]?\s*\b(?:feat\.?|ft\.|featuring)\s+/i;
+
+/**
+ * The lead performer: the first name in yt-dlp's `artists` list, else its `artist` text up to "feat." (commas stay, as
+ * in "Tyler, The Creator"). Null when it names no artist. As `VideoSiteInfo.leadArtistOf` in Kotlin.
+ */
+export function leadArtistOf(r: Record<string, unknown>): string | null {
+  if (Array.isArray(r.artists)) {
+    const first = r.artists.find((a): a is string => typeof a === 'string' && a.trim() !== '');
+    if (first) return first.trim();
+  }
+  if (typeof r.artist !== 'string' || !r.artist.trim()) return null;
+  const lead = r.artist.split(FEATURING).find((s) => s.trim() !== '');
+  return (lead ?? r.artist).trim() || null;
+}
+
 /** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in VideoSiteInfo.kt. */
 export function artistOf(r: Record<string, unknown>): string | null {
   if (Array.isArray(r.artists)) {
@@ -1144,6 +1166,7 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     subtitles: subtitlesOf(r),
     lyricsCaptions: lyricsCaptionsOf(r),
     lyricsTrack: typeof r.track === 'string' && r.track.trim() ? r.track.trim() : null,
+    lyricsLead: leadArtistOf(r),
     lyricsPrivate: lyricsPrivateOf(r) || lyricsUnnamedOf(r),
     postVideos: count,
     webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
@@ -1442,23 +1465,6 @@ export function lyricsCaptionsOf(r: Record<string, unknown>): string | null {
 /** The key Kotlin adds to an answer read with your account (`VideoSites.READ_WITH_ACCOUNT`). yt-dlp has no such key. */
 export const READ_WITH_ACCOUNT = 'maglev_read_with_account';
 
-/** Sites whose pages are songs, as `Lyrics.MUSIC_HOSTS` in Kotlin. A host matches itself and its subdomains. */
-const LYRICS_MUSIC_HOSTS = [
-  'music.youtube.com', 'jiosaavn.com', 'saavn.com', 'soundcloud.com', 'bandcamp.com', 'audiomack.com',
-  'mixcloud.com', 'deezer.com', 'music.apple.com', 'tidal.com', 'music.amazon.com', 'napster.com',
-];
-
-/** True when `url` is a page on a music site (`LYRICS_MUSIC_HOSTS`), as `Lyrics.isMusicHost` in Kotlin. */
-function isLyricsMusicHost(url: unknown): boolean {
-  if (typeof url !== 'string') return false;
-  const m = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)/i.exec(url.trim());
-  if (!m) return false;
-  let host = m[1].toLowerCase().replace(/\.+$/, '');
-  if (host.startsWith('www.')) host = host.slice(4);
-  if (host.startsWith('m.')) host = host.slice(2);
-  return LYRICS_MUSIC_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
-}
-
 /** yt-dlp's `availability` values that say a video is not open to everyone, as `VideoSiteInfo.NOT_PUBLIC` in Kotlin. */
 const NOT_PUBLIC = ['private', 'unlisted', 'needs_auth', 'subscriber_only', 'premium_only'];
 
@@ -1471,26 +1477,48 @@ const NOT_PUBLIC = ['private', 'unlisted', 'needs_auth', 'subscriber_only', 'pre
  */
 export function lyricsPrivateOf(r: Record<string, unknown>): boolean {
   if (r[READ_WITH_ACCOUNT] === true) return true;
+  if (isSoundCloudSecret(r.webpage_url) || isSoundCloudSecret(r.original_url)) return true;
   const availability = typeof r.availability === 'string' ? r.availability.trim().toLowerCase() : '';
   return NOT_PUBLIC.includes(availability);
 }
 
-/** A short-video site's name for a clip's own sound ("original sound - name"), as `Lyrics.PLACEHOLDER` in Kotlin. */
-const LYRICS_PLACEHOLDER = /^\s*(original\s+(sound|audio)|sonido\s+original|som\s+original|son\s+original|suono\s+originale|audio\s+original|originalton)\b/i;
+/**
+ * A SoundCloud secret link: a track or set shared privately, whose address carries its key as a path segment starting
+ * "s-" after the track (`soundcloud.com/user/track/s-AbC`) or as `?secret_token=`. yt-dlp gives such a page no
+ * `availability`, so the address is the only sign it is not public. As `VideoSiteInfo.isSoundCloudSecret` in Kotlin.
+ */
+export function isSoundCloudSecret(url: unknown): boolean {
+  if (typeof url !== 'string') return false;
+  const m = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)(?::\d+)?([^?#]*)(?:\?([^#]*))?/i.exec(url.trim());
+  if (!m) return false;
+  const host = m[1].toLowerCase().replace(/\.+$/, '');
+  if (host !== 'soundcloud.com' && !host.endsWith('.soundcloud.com')) return false;
+  if (m[2].split('/').filter(Boolean).slice(2).some((s) => s.startsWith('s-'))) return true;
+  return (m[3] ?? '').split('&').some((p) => p.split('=')[0].toLowerCase() === 'secret_token');
+}
+
+/**
+ * A short-video site's name for a clip's own sound: the whole name is the placeholder, optionally followed by " - " and
+ * the poster's handle ("original sound - name"). As `Lyrics.PLACEHOLDER` in Kotlin.
+ */
+const LYRICS_PLACEHOLDER = /^\s*(?:original\s+(?:sound|audio)|sonido\s+original|som\s+original|son\s+original|suono\s+originale|audio\s+original|originalton)(?:\s*[-–—]\s*\S.*)?\s*$/i;
+
+/** Sites whose clips file their sound under whoever posted it (yt-dlp's `extractor_key` starts with one of these). */
+const POSTER_SOUND_SITES = ['tiktok', 'instagram', 'facebook'];
 
 /**
  * True when the read's song name or artist is not a real song's: a short-video site's placeholder for a clip's own sound
- * ("original sound - name"), or an artist that is just the uploader's name or handle (`uploader`, `uploader_id`,
- * `channel`) on a site that is neither a music site nor YouTube, where a clip's sound is filed under whoever posted it.
- * On YouTube an official artist channel shares the artist's name, and on a music site the uploader is the artist, so
- * those still ask LRCLIB. As `VideoSiteInfo.lyricsUnnamedOf` in Kotlin.
+ * ("original sound - name"), or, on TikTok, Instagram or Facebook, an artist that is just the uploader's name or handle
+ * (`uploader`, `uploader_id`, `channel`): those sites file a clip's own sound under whoever posted it. Elsewhere an
+ * artist named like the uploader is usually the artist's own channel or page, so those still ask LRCLIB. As
+ * `VideoSiteInfo.lyricsUnnamedOf` in Kotlin (which also logs a line when the uploader rule skips LRCLIB).
  */
 export function lyricsUnnamedOf(r: Record<string, unknown>): boolean {
   const artist = artistOf(r);
   if ((typeof r.track === 'string' && LYRICS_PLACEHOLDER.test(r.track)) || (artist !== null && LYRICS_PLACEHOLDER.test(artist))) return true;
   if (artist === null) return false;
-  const page = typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : r.original_url;
-  if (isLyricsMusicHost(page) || (typeof r.extractor_key === 'string' && r.extractor_key.toLowerCase().startsWith('youtube'))) return false;
+  const site = typeof r.extractor_key === 'string' ? r.extractor_key.toLowerCase() : '';
+  if (!POSTER_SOUND_SITES.some((s) => site.startsWith(s))) return false;
   const norm = (s: unknown): string | null => {
     if (typeof s !== 'string') return null;
     const n = s.trim().replace(/^@/, '').replace(/\s+/g, '').toLowerCase();

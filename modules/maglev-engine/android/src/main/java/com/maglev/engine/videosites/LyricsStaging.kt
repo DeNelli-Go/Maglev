@@ -30,7 +30,8 @@ import java.util.concurrent.TimeUnit
  *
  * The lookup starts right after the download is added, so it runs while the sound downloads, and its result waits in
  * `files/lyrics-staging/<downloadId>/` (`synced.lrc` or `plain.txt`) from the moment it is found. The site's own
- * subtitles come first, for at most [CAPTIONS_WAIT_MS]; LRCLIB is asked only when they give none, or at once when the
+ * subtitles come first, for at most [CAPTIONS_WAIT_MS] once yt-dlp runs; LRCLIB is asked only when they give none or are
+ * too slow, or at once when the
  * read has no subtitle track ([lookUp]). The conversion or tag step embeds lyrics already found ([forEmbed]), waiting
  * at most [EMBED_WAIT_MS] for a lookup still running, always as plain text, and leaves a stamp of the file it wrote ([saved]). Lyrics that come after
  * that wait are not lost: once the download is finished they are added to the saved file itself ([retag]: a copy with
@@ -74,8 +75,10 @@ object LyricsStaging {
     const val EMBED_WAIT_MS = 10_000L
 
     /**
-     * How long the site's subtitles may take before LRCLIB is asked instead: the second yt-dlp call can take far longer
-     * than the tag step's wait, and LRCLIB answers in a second or two.
+     * How long the site's subtitles may take, counted from when the yt-dlp call is running, before LRCLIB is asked
+     * instead: the second yt-dlp call can take far longer than the tag step's wait, and LRCLIB answers in a second or
+     * two. Starting yt-dlp and waiting for its file lock don't count, so a slow start is not taken for a site with no
+     * subtitles.
      */
     const val CAPTIONS_WAIT_MS = 6_000L
 
@@ -113,6 +116,7 @@ object LyricsStaging {
         val album = (opts["audio_album"] as? String).orEmpty()
         val track = (opts["lyrics_track"] as? String).orEmpty()
         val songArtist = (opts["lyrics_artist"] as? String).orEmpty()
+        val lead = (opts["lyrics_lead"] as? String).orEmpty()
         val rawPage = opts["page_url"] as? String
         if (!Lyrics.isMusic(track, songArtist, album, rawPage)) return
         // Download options sends it in `stats` only; a playlist's add also has it in `video`.
@@ -121,7 +125,7 @@ object LyricsStaging {
         val page = rawPage?.takeIf { it.startsWith("https://", ignoreCase = true) }
         val captions = (opts["lyrics_captions"] as? String)?.takeIf { page != null && it.matches(Regex("[A-Za-z0-9_-]{1,32}")) }
         // Nothing about a signed-in or non-public video goes to a third party, and only what the read gave goes to LRCLIB.
-        val queries = if (opts["lyrics_private"] == true) emptyList() else Lyrics.queriesOf(track, songArtist, album, duration)
+        val queries = if (opts["lyrics_private"] == true) emptyList() else Lyrics.queriesOf(track, songArtist, lead, album, duration)
         if (captions == null && queries.isEmpty()) return
         synchronized(lock) {
             val d = dir(context, downloadId)
@@ -163,7 +167,7 @@ object LyricsStaging {
     }
 
     /**
-     * The site's subtitles in [captions] first, and LRCLIB with [queries] only when they give none: a song the site has
+     * The site's subtitles in [captions] first, and LRCLIB with [queries] only when they give none or are too slow: a song the site has
      * words for sends nothing to a third party. With no subtitle track LRCLIB is asked at once, so its answer is usually
      * there before the tag step needs it. The first answer is final and is staged at once by [start]: subtitles are
      * always synced, and LRCLIB is the last source. Releases the subtitles' hold that [start] took whenever they are not
@@ -184,25 +188,33 @@ object LyricsStaging {
     }
 
     /**
-     * The site's own subtitles in [language], as lyrics when they read as a song's words. A call still running after
-     * [CAPTIONS_WAIT_MS] is stopped, so LRCLIB's answer can still come within the tag step's wait.
+     * The site's own subtitles in [language], as lyrics when they read as a song's words. A call still running
+     * [CAPTIONS_WAIT_MS] after its yt-dlp process started is stopped, so LRCLIB's answer can still come within the tag
+     * step's wait.
      */
     private fun fromCaptions(context: Context, page: String, language: String, id: String): Lyrics.Found? {
         val work = File(context.cacheDir, "lyrics-captions/$id")
-        val stop = EngineHost.ioScope.launch {
-            delay(CAPTIONS_WAIT_MS)
-            if (VideoSites.cancel(holderOf(id))) Log.i(TAG, "captions took too long: asking LRCLIB")
+        // Set on this thread only, right before the process starts (and again for a retry with your account, which
+        // keeps the first timer).
+        var stop: kotlinx.coroutines.Job? = null
+        val running: () -> Unit = {
+            if (stop == null) {
+                stop = EngineHost.ioScope.launch {
+                    delay(CAPTIONS_WAIT_MS)
+                    if (VideoSites.cancel(holderOf(id))) Log.i(TAG, "captions took too long: asking LRCLIB")
+                }
+            }
         }
         return try {
             work.deleteRecursively()
-            val files = VideoSites.fetchSubtitles(context, page, listOf(language), work, holderOf(id))
+            val files = VideoSites.fetchSubtitles(context, page, listOf(language), work, holderOf(id), onRunning = running)
             files.firstNotNullOfOrNull { f -> Lyrics.fromCaptions(f.readText()) }
         } catch (t: Throwable) {
             // The code only: yt-dlp's own text can hold the cookies of a read with your account.
             Log.w(TAG, "captions ended: ${(t as? VideoSites.VideoSitesException)?.code ?: t.javaClass.simpleName}")
             null
         } finally {
-            stop.cancel()
+            stop?.cancel()
             work.deleteRecursively()
         }
     }

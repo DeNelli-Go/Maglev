@@ -777,6 +777,7 @@ object VideoSites {
      */
     private fun <T> runRequest(
         context: Context, read: Read, acct: Account?, build: (YoutubeDLRequest) -> Unit, finish: (YoutubeDLResponse, Account?) -> T,
+        onRunning: (() -> Unit)? = null,
     ): T {
         // A kill that landed before the process started: don't start it. The kill loop covers the gap after this check.
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
@@ -786,7 +787,11 @@ object VideoSites {
         request.addOption("--socket-timeout", 20)
         val resp = try {
             // The read lock keeps a swap of the yt-dlp file away while this runs.
-            YtDlpInstall.reading { YoutubeDL.execute(request, read.processId, null) }
+            YtDlpInstall.reading {
+                // Past the file lock: the process starts now.
+                onRunning?.invoke()
+                YoutubeDL.execute(request, read.processId, null)
+            }
         } catch (e: YoutubeDL.CanceledException) {
             throw VideoSitesException(CANCELLED, "Stopped.")
         } catch (t: Throwable) {
@@ -1621,10 +1626,12 @@ object VideoSites {
      * Saves the site's subtitles for [languages] into [dir] with a short second yt-dlp call (the read's subtitle links
      * expire quickly). Returns the files written; an empty list when the site gave none. Throws [VideoSitesException].
      * [signIn] is `auto` or `off`: like a read, the call starts without your account and uses it only when the site asks
-     * and is listed.
+     * and is listed. [onRunning] is called on this thread right before each yt-dlp process starts, after yt-dlp is
+     * ready and its file lock is held.
      */
     fun fetchSubtitles(
         context: Context, url: String, languages: List<String>, dir: java.io.File, holder: String = newHolder(), signIn: String? = null,
+        onRunning: (() -> Unit)? = null,
     ): List<java.io.File> {
         val clean = validateFor(holder, url)
         if (languages.isEmpty()) {
@@ -1656,6 +1663,7 @@ object VideoSites {
                         it.addOption("-o", java.io.File(dir, "sub.%(ext)s").absolutePath)
                     },
                     finish = { _, _ -> dir.listFiles()?.filter { it.isFile && (it.name.endsWith(".vtt") || it.name.endsWith(".srt")) } ?: emptyList() },
+                    onRunning = onRunning,
                 )
             }
             return withPolicy(

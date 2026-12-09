@@ -1,5 +1,6 @@
 package com.maglev.engine.videosites
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,15 +27,55 @@ class LyricsTest {
     }
 
     @Test fun onlyTheReadsOwnTrackArtistAndAlbumAreAsked() {
-        // With an album, then the lead performer without it (length kept), then without the length.
+        // With an album, then the lead performer without it (length kept), then without the length but checked against it.
         assertEquals(
-            listOf(Lyrics.Query("Song", "Band, Guest", "Album", 201), Lyrics.Query("Song", "Band", null, 201), Lyrics.Query("Song", "Band", null, null)),
-            Lyrics.queriesOf(" Song ", "Band, Guest", "Album", 201.4),
+            listOf(Lyrics.Query("Song", "Band, Guest", "Album", 201), Lyrics.Query("Song", "Band", null, 201), Lyrics.Query("Song", "Band", null, null, 201)),
+            Lyrics.queriesOf(" Song ", "Band, Guest", "Band", "Album", 201.4),
         )
-        assertEquals(listOf(Lyrics.Query("Song", "Band", null, null)), Lyrics.queriesOf("Song", "Band", " ", null))
+        assertEquals(listOf(Lyrics.Query("Song", "Band", null, null)), Lyrics.queriesOf("Song", "Band", "", " ", null))
+        // A comma inside one name is not a list: with no lead given, only "feat." cuts the artist text.
+        assertEquals(Lyrics.Query("Song", "Tyler, The Creator", null, null), Lyrics.queriesOf("Song", "Tyler, The Creator", "", "", null).last())
+        assertEquals(Lyrics.Query("Song", "Band", null, null), Lyrics.queriesOf("Song", "Band feat. Guest", "", "", null).last())
         // No song name or no song artist from the read: LRCLIB is not asked.
-        assertEquals(emptyList<Lyrics.Query>(), Lyrics.queriesOf("", "Band", "Album", 90.0))
-        assertEquals(emptyList<Lyrics.Query>(), Lyrics.queriesOf("Song", " ", "Album", 90.0))
+        assertEquals(emptyList<Lyrics.Query>(), Lyrics.queriesOf("", "Band", "", "Album", 90.0))
+        assertEquals(emptyList<Lyrics.Query>(), Lyrics.queriesOf("Song", " ", "", "Album", 90.0))
+        assertEquals(emptyList<Lyrics.Query>(), Lyrics.queriesOf("original sound - someone", "Band", "", "", 90.0))
+    }
+
+    @Test fun theLeadComesFromTheArtistsList() {
+        assertEquals("Tyler, The Creator", VideoSiteInfo.leadArtistOf(JSONObject().put("artists", JSONArray(listOf("Tyler, The Creator", "Kali Uchis")))))
+        assertEquals("Tyler, The Creator", VideoSiteInfo.leadArtistOf(JSONObject().put("artist", "Tyler, The Creator")))
+        assertEquals("Simon & Garfunkel", VideoSiteInfo.leadArtistOf(JSONObject().put("artist", "Simon & Garfunkel")))
+        assertEquals("Band", VideoSiteInfo.leadArtistOf(JSONObject().put("artist", "Band (feat. Guest)")))
+        assertEquals("Band", VideoSiteInfo.leadArtistOf(JSONObject().put("artist", "Band ft. Guest")))
+        assertNull(VideoSiteInfo.leadArtistOf(JSONObject()))
+    }
+
+    @Test fun anAnswerToTheQuestionWithoutALengthMustBeCloseToIt() {
+        val body = JSONObject().put("duration", 204.0).put("plainLyrics", "One").toString()
+        assertEquals(Lyrics.Found("One", false), Lyrics.parse(body, 201))
+        assertNull(Lyrics.parse(body, 200))
+        assertNull(Lyrics.parse(JSONObject().put("plainLyrics", "One").toString(), 200))
+        assertEquals(Lyrics.Found("One", false), Lyrics.parse(body))
+    }
+
+    @Test fun onlyAWholePlaceholderNameIsOne() {
+        assertTrue(Lyrics.isPlaceholder("original sound"))
+        assertTrue(Lyrics.isPlaceholder("Original Sound - someone.handle"))
+        assertTrue(Lyrics.isPlaceholder("som original - Jane Doe"))
+        assertFalse(Lyrics.isPlaceholder("Original Sound of the Night"))
+        assertFalse(Lyrics.isPlaceholder("Original Audio Tour"))
+        assertFalse(Lyrics.isPlaceholder(null))
+    }
+
+    @Test fun theUploaderAsArtistCountsOnlyOnPosterSoundSites() {
+        fun read(site: String) = JSONObject().put("extractor_key", site).put("artist", "Jane Doe").put("uploader", "janedoe").put("track", "Song")
+        assertTrue(VideoSiteInfo.lyricsUnnamedOf(read("TikTok")))
+        assertTrue(VideoSiteInfo.lyricsUnnamedOf(read("Instagram")))
+        assertTrue(VideoSiteInfo.lyricsUnnamedOf(read("FacebookReel")))
+        assertFalse(VideoSiteInfo.lyricsUnnamedOf(read("Vimeo")))
+        assertFalse(VideoSiteInfo.lyricsUnnamedOf(read("Youtube")))
+        assertTrue(VideoSiteInfo.lyricsUnnamedOf(JSONObject().put("extractor_key", "Vimeo").put("track", "original sound - jane")))
     }
 
     @Test fun theLookupStopsAtItsDeadlineWithoutARequest() {
@@ -98,6 +139,12 @@ class LyricsTest {
         // Only a positive sign is private: a music site that gives no availability is a public page.
         assertFalse(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://soundcloud.com/band/song")))
         assertTrue(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://soundcloud.com/band/song").put("availability", "subscriber_only")))
+        // A SoundCloud secret link: its key in the path after the track, or as secret_token.
+        assertTrue(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://soundcloud.com/band/song/s-AbCdE12")))
+        assertTrue(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("original_url", "https://m.soundcloud.com/band/song?secret_token=s-AbCdE12")))
+        assertTrue(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://soundcloud.com/band/sets/album/s-AbCdE12")))
+        assertFalse(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://soundcloud.com/band/s-song")))
+        assertFalse(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://example.com/band/song/s-AbCdE12")))
     }
 
     @Test fun tagOptionsCarryTheLyricsHints() {
