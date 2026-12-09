@@ -55,8 +55,8 @@ stateDiagram-v2
 |---|---|
 | `YouAdd` | `native/maglev-core/src/http_dl/driver/actions.rs` `add`, then `driver/transfer.rs` `run_probe` |
 | `Read` | `native/maglev-core/src/http_dl/share_link.rs` `resolve`, called by `driver.rs` `probe_any` (probe) and `driver/transfer.rs` `ensure_direct` (transfer) |
-| `Write`, `Finish` | `driver/transfer.rs` `transfer` with `build_get` on `Live::direct` |
-| `DirectRefused` | `driver/transfer.rs` `transfer` (one connection) and `driver/segments.rs` `run_parts` (several): 401, 403, 404, 410 or a page on the direct address clears `Live::direct` and reads the share link again; once bytes have moved on the new address a later refusal does the same, and a refusal straight after a read is judged as on any link |
+| `Write`, `Finish` | `driver/transfer.rs` `transfer` with `build_get` on `Live::direct`; `finish_checked` looks at a download with no ETag through `Live::direct` (read first when there is none) before it finishes |
+| `DirectRefused` | `driver/transfer.rs` `transfer` (one connection) and `driver/segments.rs` `run_parts` (several): 401, 403, 404, 410 or a page on the direct address clears `Live::direct` and reads the share link again; once bytes have moved on the new address a later refusal does the same, and a refusal straight after a read is judged as on any link. `finish_checked` does the same for its final look, and a refusal right after that read waits and retries: never "changed" for an address that ran out |
 | `YouPause`, `YouResume` | `driver/actions.rs` `pause`, `resume` |
 | `YouRetryOrChangeLink` | `driver/actions.rs` `retry` and `refresh_url` (`NewLinkBind::apply` clears `Live::direct`) |
 | `AndroidKillsMaglev` | Android does this. `Live` is memory only, so `Live::direct` is gone; `DlRecord.url` (saved) is the share link. |

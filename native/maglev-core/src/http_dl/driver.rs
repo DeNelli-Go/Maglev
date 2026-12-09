@@ -288,13 +288,17 @@ fn account_settle(rec: &mut DlRecord, live: &mut Live, now: i64) {
     rec.timing.observe_finished(rec.state == State::Finished, now);
 }
 
-/// `scheme://host[:port]/path` with no user name, password, query or fragment. Safe to show and to log.
+/// `scheme://host[:port]/path` with no user name, password, query or fragment. Safe to show and to log. A share link
+/// whose file is named in its query (`drive.google.com/uc?id=`, MediaFire's `/?KEY`) keeps that part
+/// (`share_link::file_id_query`, as the resume file does): without it two files there would look like one download, and
+/// the share card would call a new file "Already in Maglev".
 pub fn display_url(url: &str) -> String {
     match reqwest::Url::parse(url) {
         Ok(u) => {
             let host = u.host_str().unwrap_or("");
             let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
-            format!("{}://{}{}{}", u.scheme(), host, port, u.path())
+            let id = share_link::file_id_query(url).map(|q| format!("?{q}")).unwrap_or_default();
+            format!("{}://{}{}{}{}", u.scheme(), host, port, u.path(), id)
         }
         Err(_) => String::new(),
     }
@@ -1172,6 +1176,9 @@ enum Recheck {
     Differs,
     /// Nothing to compare yet (the network failed): ask again after the usual back-off.
     Unreachable,
+    /// The final look got no 206 (a refusal, a page): another file for a plain link. A share link's file address may
+    /// just have run out, so `finish_checked` reads the share link again instead (only `check_finished_bare` gives it).
+    Refused,
 }
 
 impl Downloads {
@@ -1202,7 +1209,7 @@ impl Downloads {
             for &(off, len) in &slices {
                 match fetch_slice_checked(client, &url, auth.as_ref(), &hdrs, off, len).await {
                     Err(SliceErr::Net) => return Recheck::Unreachable,
-                    Err(SliceErr::Status) => return if strict { Recheck::Differs } else { Recheck::Same },
+                    Err(SliceErr::Status) => return if strict { Recheck::Refused } else { Recheck::Same },
                     Err(SliceErr::Wrong) => return Recheck::Differs,
                     Ok((remote, got_total)) => {
                         if total.is_none() || got_total != total {
@@ -1750,6 +1757,7 @@ async fn read_share(client: &Client, link: &share_link::ShareLink, typed: &str, 
     share_link::resolve(client, link, user_agent).await.map_err(|f| match f {
         share_link::ResolveFail::Problem(p, msg) => ProbeFail::Share(p, msg),
         share_link::ResolveFail::Status(s) => ProbeFail::Status(s, None),
+        share_link::ResolveFail::TimedOut => ProbeFail::Net,
         share_link::ResolveFail::Send(e) => match refusal(&e, &host_of(typed)) {
             Some(Refusal::LanAddress) => ProbeFail::LanAddress,
             Some(Refusal::Redirect) => ProbeFail::LocalRedirect,

@@ -292,7 +292,8 @@ impl Downloads {
             let bare = self.update(&id, |r, _| r.resumable && r.validator.is_none() && r.size.is_some()).unwrap_or(false);
             if bare && held > 0 && !skip_recheck {
                 match self.recheck_bare(&id, &client, &[(0, held)]).await {
-                    Recheck::Same => {}
+                    // A resume's look never reports a refusal (`recheck_bare`): the request that follows judges it.
+                    Recheck::Same | Recheck::Refused => {}
                     Recheck::Differs => {
                         // The part file stays as it is (KeepPart); nothing of this link is written after it.
                         self.dispatch(&id, Event::ValidatorChanged);
@@ -956,7 +957,15 @@ impl Downloads {
     /// slices of it, so once every byte is in the same spread of slices is read again and compared with the whole
     /// file: a difference means the server's file changed while it downloaded, and the part is kept and reported as
     /// such instead of being renamed to a finished file. A link that is unreachable is retried like any other request.
+    ///
+    /// A share link is looked at through its file's own address, read first when there is none. That address is signed
+    /// and runs out, often during a long download, so a refusal or a page there says nothing about the file: the share
+    /// link is read again once at once, and a refusal after that waits and retries like an unreachable link. Only
+    /// other bytes or another size are "changed".
     pub(super) async fn finish_checked(self: &Arc<Self>, id: &str, client: &Client, file: &File) {
+        let share = share_link::is_share_link(&self.update(id, |r, _| r.url.clone()).unwrap_or_default());
+        // The share link was read again after a refusal and not yet looked at through the new address.
+        let mut read_again = false;
         loop {
             if self.state_of(id) != Some(State::Downloading) {
                 return;
@@ -966,9 +975,24 @@ impl Downloads {
                 .flatten();
             let Some(total) = bare else { break };
             let _ = tokio::task::block_in_place(|| file.sync_all());
+            if share && self.ensure_direct(id, client).await.is_err() {
+                // Every byte is here: a read that fails now (the network, a busy host, even a page the host changed)
+                // waits and tries again, and the retries running out ends it as any unreachable link.
+                if !self.transient(id, None).await {
+                    return;
+                }
+                continue;
+            }
             match self.check_finished_bare(id, client, total).await {
                 Recheck::Same => break,
-                Recheck::Differs => {
+                Recheck::Refused if share => {
+                    self.update(id, |_, l| l.direct = None);
+                    if read_again && !self.transient(id, None).await {
+                        return;
+                    }
+                    read_again = !read_again;
+                }
+                Recheck::Differs | Recheck::Refused => {
                     self.dispatch(id, Event::ChangedAtEnd);
                     return;
                 }

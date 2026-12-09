@@ -31,6 +31,10 @@ const MAX_HOPS: usize = 12;
 const MAX_PAGES: usize = 3;
 /// A page bigger than this is not read further (a MediaFire file page is about 320 KB).
 const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
+/// One read, every hop and page together. Each request has its own connect and read time-outs, but a page that sends
+/// a byte every few seconds, or a long chain of slow redirects, would keep a read going for minutes after the card and
+/// the add sheet gave up on it. Past this the read ends as a network failure, which retries like one.
+const RESOLVE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(25);
 
 const PRIVATE_MSG: &str = "This file is private. Ask the owner to share it with anyone who has the link.";
 const QUOTA_MSG: &str = "Google says too many people downloaded this today. Try later.";
@@ -40,6 +44,9 @@ const SLIDES_MSG: &str = "This is a Google Slides file, not a download.";
 const FORMS_MSG: &str = "This is a Google Forms page, not a download.";
 const FOLDER_MSG: &str = "This link is a folder. Share a link to each file instead.";
 const GONE_MSG: &str = "This file was deleted, or the link is wrong.";
+/// Drive's old `open?id=` links named folders and Google Docs files as well as files, and the download address answers
+/// 404 for both: such a link can't be told from a deleted file, so the words cover all three.
+const OPEN_GONE_MSG: &str = "This old Drive link isn't a file Maglev can download: it may be a folder, a Google Docs file or a deleted file. Share a link to the file itself.";
 const CHANGED_MSG: &str = "Maglev couldn't find the file on this page. Try again later.";
 const CHECK_MSG: &str = "MediaFire asked for a browser check. Try again later.";
 /// OneDrive's 403: the link was removed, or it is shared only with people who sign in.
@@ -117,8 +124,8 @@ impl ShareProblem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShareLink {
     /// A Drive file, by id, with the link's `resourcekey` when it has one: a file shared by link before 2021 is only
-    /// served with that key.
-    DriveFile(String, Option<String>),
+    /// served with that key. The flag marks Drive's old `open?id=` link, which named folders and Docs files too.
+    DriveFile(String, Option<String>, bool),
     /// A MediaFire file page.
     MediaFire(Url),
     /// A OneDrive or SharePoint share link, with `download=1` already set.
@@ -139,6 +146,8 @@ pub enum ResolveFail {
     Problem(ShareProblem, &'static str),
     /// Another failing status (429 from MediaFire, 5xx): handled like the same status on a file link.
     Status(u16),
+    /// The read took longer than `RESOLVE_DEADLINE`: handled like a network failure.
+    TimedOut,
     /// The request couldn't be sent (DNS, connect, TLS, or a refused redirect onto the local network).
     Send(reqwest::Error),
 }
@@ -173,9 +182,12 @@ pub fn recognise(url: &str) -> Option<ShareLink> {
             if segs.contains(&"folders") || first == "folderview" || first == "embeddedfolderview" {
                 return Some(ShareLink::NoFile(ShareProblem::Folder, FOLDER_MSG));
             }
-            // An export (`/document/d/ID/export?format=pdf`, `/presentation/d/ID/export/pptx`) or a sheet published
-            // as a file (`/spreadsheets/d/e/ID/pub?output=csv`) answers with the file itself: a plain file link.
-            let exported = segs.contains(&"export") || (segs.last() == Some(&"pub") && query(&u, "output").is_some());
+            // An export (`/document/d/ID/export?format=pdf`, `/presentation/d/ID/export/pptx`), a sheet published
+            // as a file (`/spreadsheets/d/e/ID/pub?output=csv`) or a sheet's data address (`/spreadsheets/d/ID/gviz/tq
+            // ?tqx=out:csv`) answers with the file itself: a plain file link.
+            let exported = segs.contains(&"export")
+                || segs.contains(&"gviz")
+                || (segs.last() == Some(&"pub") && query(&u, "output").is_some());
             if host == "docs.google.com" && !exported {
                 let msg = match first {
                     "document" => Some(DOCS_MSG),
@@ -190,10 +202,11 @@ pub fn recognise(url: &str) -> Option<ShareLink> {
             }
             let key = query(&u, "resourcekey").filter(|k| !k.is_empty());
             if first == "file" {
-                return id_after_d(&segs).map(|id| ShareLink::DriveFile(id, key));
+                return id_after_d(&segs).map(|id| ShareLink::DriveFile(id, key, false));
             }
             if matches!(first, "open" | "uc" | "download") {
-                return query(&u, "id").filter(|id| drive_id_ok(id)).map(|id| ShareLink::DriveFile(id, key));
+                let open = first == "open";
+                return query(&u, "id").filter(|id| drive_id_ok(id)).map(|id| ShareLink::DriveFile(id, key, open));
             }
             None
         }
@@ -275,7 +288,7 @@ fn with_download(u: &Url) -> Url {
 /// The first address to ask.
 pub fn first_url(link: &ShareLink) -> Option<Url> {
     match link {
-        ShareLink::DriveFile(id, key) => {
+        ShareLink::DriveFile(id, key, _) => {
             #[cfg(test)]
             if let Some(u) = test_first::next(id) {
                 return Some(u);
@@ -322,9 +335,11 @@ pub fn read_hop(to: &Url) -> Option<Step> {
 pub fn read_status(link: &ShareLink, status: u16) -> ResolveFail {
     let drive = matches!(link, ShareLink::DriveFile(..));
     match status {
+        404 | 410 if matches!(link, ShareLink::DriveFile(_, _, true)) => ResolveFail::Problem(ShareProblem::Folder, OPEN_GONE_MSG),
         404 | 410 => ResolveFail::Problem(ShareProblem::Gone, GONE_MSG),
         401 => ResolveFail::Problem(ShareProblem::Private, PRIVATE_MSG),
-        // Drive's 403 is a file not shared with you, MediaFire's its bot check. OneDrive answers 403 for a link that was
+        // Drive's 403 is a file not shared with you (its quota page is read from the body first, `read_failed`), MediaFire's
+        // its bot check. OneDrive answers 403 for a link that was
         // removed or is shared only with named people (a private file it can send to its sign-in page, read_hop). A
         // plain "server error (403)" gave no way on, so it is SHARE_PRIVATE in OneDrive's words; a download that ends
         // on it still offers Retry, which covers the rare 403 of a blocked connection.
@@ -358,14 +373,10 @@ pub fn read_page(link: &ShareLink, at: &Url, body: &str) -> Step {
     match link {
         ShareLink::DriveFile(..) => read_drive_page(at, body),
         ShareLink::MediaFire(_) => read_mediafire_page(at, body),
-        // OneDrive gives the file through redirects alone; a page means a viewer or a sign-in it couldn't skip.
-        ShareLink::OneDrive(_) => {
-            if body.contains("login.live.com") || body.contains("login.microsoftonline.com") {
-                Step::Fail(ShareProblem::Private, PRIVATE_MSG)
-            } else {
-                Step::Fail(ShareProblem::Changed, CHANGED_MSG)
-            }
-        }
+        // OneDrive gives the file through redirects alone; a page means a viewer it couldn't skip. A sign-in is a redirect
+        // to Microsoft's sign-in host (`read_hop`): the viewer pages of public files carry those hosts in their scripts too,
+        // so the page's words never make a file private.
+        ShareLink::OneDrive(_) => Step::Fail(ShareProblem::Changed, CHANGED_MSG),
         ShareLink::NoFile(p, m) => Step::Fail(*p, m),
     }
 }
@@ -447,10 +458,21 @@ fn drive_fail(body: &str) -> Step {
     {
         return Step::Fail(ShareProblem::Quota, QUOTA_MSG);
     }
-    if lower.contains("accounts.google.com/servicelogin") || lower.contains("you need access") || lower.contains("request access") {
+    // Only the page's own title says private: Drive's pages carry a "Sign in" link and "Request access" words in their
+    // menus whether or not the file is shared, and a sign-in itself arrives as a redirect (`read_hop`).
+    let title = page_title(&lower);
+    if title.contains("you need access") || title.contains("request access") || title.contains("need permission") {
         return Step::Fail(ShareProblem::Private, PRIVATE_MSG);
     }
     Step::Fail(ShareProblem::Changed, CHANGED_MSG)
+}
+
+/// The text of a page's `<title>` (already lower case), or "".
+fn page_title(lower: &str) -> &str {
+    let Some(open) = lower.find("<title") else { return "" };
+    let Some(start) = lower[open..].find('>').map(|i| open + i + 1) else { return "" };
+    let end = lower[start..].find("</title").map(|i| start + i).unwrap_or(lower.len());
+    &lower[start..end]
 }
 
 /// The `resourcekey` of the address just asked goes on to the next one when the page left it out: without it an
@@ -511,7 +533,7 @@ fn next_allowed(from: &Url, to: &Url) -> bool {
 pub fn file_id_query(url: &str) -> Option<String> {
     let u = Url::parse(url).ok()?;
     let (name, value) = match recognise(url)? {
-        ShareLink::DriveFile(id, _) => ("id", id),
+        ShareLink::DriveFile(id, _, _) => ("id", id),
         ShareLink::MediaFire(_) => {
             let key = u.query()?.split('&').next()?.to_string();
             return (u.path().trim_matches('/').is_empty() && !key.is_empty()).then_some(key);
@@ -588,13 +610,22 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
 /// Kept for the read and the transfer it feeds; never saved.
 #[derive(Debug, Default)]
 pub struct Jar {
-    /// (domain, name, value)
-    items: Vec<(String, String, String)>,
+    items: Vec<Cookie>,
+}
+
+#[derive(Debug)]
+struct Cookie {
+    domain: String,
+    /// Set with no `Domain`: sent back to that exact host only, never to its subdomains (RFC 6265, 5.3).
+    host_only: bool,
+    name: String,
+    value: String,
 }
 
 impl Jar {
     pub fn take(&mut self, from: &Url, headers: &HeaderMap) {
         let host = from.host_str().unwrap_or("").to_ascii_lowercase();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
         for v in headers.get_all(SET_COOKIE).iter().filter_map(|v| v.to_str().ok()) {
             let mut parts = v.split(';');
             let Some((name, value)) = parts.next().and_then(|nv| nv.split_once('=')) else { continue };
@@ -603,28 +634,48 @@ impl Jar {
                 continue;
             }
             let mut domain = host.clone();
-            let mut gone = false;
+            let mut host_only = true;
             let mut foreign = false;
+            let mut max_age: Option<i64> = None;
+            let mut expires: Option<i64> = None;
             for p in parts {
                 let (k, val) = p.split_once('=').map(|(k, v)| (k.trim(), v.trim())).unwrap_or((p.trim(), ""));
                 if k.eq_ignore_ascii_case("domain") {
-                    let d = val.trim_start_matches('.').to_ascii_lowercase();
-                    // A cookie may only name its own host or a parent of it; one for another site is dropped.
-                    if host == d || host.ends_with(&format!(".{d}")) {
+                    let d = val.trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase();
+                    if d.is_empty() {
+                        continue;
+                    }
+                    if d == host {
+                        host_only = false;
+                        continue;
+                    }
+                    // A cookie may only name a parent of its own host, and never a bare suffix such as `com`: that one
+                    // would go to every `.com` host a redirect of this read reaches.
+                    if d.contains('.') && host.ends_with(&format!(".{d}")) {
                         domain = d;
+                        host_only = false;
                     } else {
                         foreign = true;
                     }
-                } else if k.eq_ignore_ascii_case("max-age") && (val == "0" || val.starts_with('-')) {
-                    gone = true;
+                } else if k.eq_ignore_ascii_case("max-age") {
+                    // A negative or unreadable negative value deletes it, as zero does.
+                    max_age = val.parse().ok().or_else(|| val.starts_with('-').then_some(0));
+                } else if k.eq_ignore_ascii_case("expires") {
+                    expires = http_date(val);
                 }
             }
             if foreign {
                 continue;
             }
-            self.items.retain(|(d, n, _)| !(d == &domain && n == &name));
+            // Max-Age wins over Expires; either one in the past deletes the cookie.
+            let gone = match (max_age, expires) {
+                (Some(age), _) => age <= 0,
+                (None, Some(at)) => at <= now,
+                (None, None) => false,
+            };
+            self.items.retain(|c| !(c.domain == domain && c.name == name && c.host_only == host_only));
             if !gone {
-                self.items.push((domain, name, value));
+                self.items.push(Cookie { domain, host_only, name, value });
             }
         }
     }
@@ -635,11 +686,48 @@ impl Jar {
         let pairs: Vec<String> = self
             .items
             .iter()
-            .filter(|(d, _, _)| host == *d || host.ends_with(&format!(".{d}")))
-            .map(|(_, n, v)| format!("{n}={v}"))
+            .filter(|c| host == c.domain || (!c.host_only && host.ends_with(&format!(".{}", c.domain))))
+            .map(|c| format!("{}={}", c.name, c.value))
             .collect();
         (!pairs.is_empty()).then(|| pairs.join("; "))
     }
+}
+
+/// Seconds since 1970 for a cookie's `Expires` date (`Wed, 09 Dec 2026 10:00:00 GMT`, also with dashes or a two-digit
+/// year), or `None` when it can't be read: such a cookie is kept for the read, as it was before.
+fn http_date(s: &str) -> Option<i64> {
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let (mut day, mut month, mut year, mut time) = (None, None, None, None);
+    for tok in s.split(|c: char| c == ' ' || c == ',' || c == '-').filter(|t| !t.is_empty()) {
+        let lower = tok.to_ascii_lowercase();
+        if time.is_none() && tok.contains(':') {
+            let hms: Vec<i64> = tok.split(':').filter_map(|p| p.parse().ok()).collect();
+            if hms.len() == 3 {
+                time = Some(hms[0] * 3600 + hms[1] * 60 + hms[2]);
+            }
+        } else if month.is_none() && lower.len() >= 3 && MONTHS.contains(&&lower[..3]) {
+            month = MONTHS.iter().position(|m| *m == &lower[..3]).map(|m| m as i64 + 1);
+        } else if let Ok(n) = tok.parse::<i64>() {
+            if day.is_none() && tok.len() <= 2 && (1..=31).contains(&n) {
+                day = Some(n);
+            } else if year.is_none() {
+                year = Some(match n {
+                    0..=69 => 2000 + n,
+                    70..=99 => 1900 + n,
+                    _ => n,
+                });
+            }
+        }
+    }
+    let (d, m, y, t) = (day?, month?, year?, time?);
+    // Days from 1970-01-01 to y-m-d (Howard Hinnant's days_from_civil).
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some((era * 146_097 + doe - 719_468) * 86_400 + t)
 }
 
 /// Reads the share link and follows it to the file's own address. Every hop is sent by hand: the client never follows
@@ -652,7 +740,43 @@ pub async fn resolve(client: &Client, link: &ShareLink, user_agent: Option<&str>
     let Some(first) = first_url(link) else {
         return Err(ResolveFail::Problem(ShareProblem::Changed, CHANGED_MSG));
     };
-    resolve_from(client, link, first, user_agent).await
+    resolve_within(client, link, first, user_agent, RESOLVE_DEADLINE).await
+}
+
+/// `resolve_from` that gives up after `deadline`, the request in flight dropped with it.
+async fn resolve_within(
+    client: &Client,
+    link: &ShareLink,
+    first: Url,
+    user_agent: Option<&str>,
+    deadline: std::time::Duration,
+) -> Result<Resolved, ResolveFail> {
+    tokio::time::timeout(deadline, resolve_from(client, link, first, user_agent)).await.unwrap_or(Err(ResolveFail::TimedOut))
+}
+
+/// A page's body, up to `MAX_PAGE_BYTES`, as text.
+async fn read_body(resp: &mut reqwest::Response) -> Result<String, ResolveFail> {
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(ResolveFail::Send)? {
+        body.extend_from_slice(&chunk);
+        if body.len() >= MAX_PAGE_BYTES {
+            break;
+        }
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// A failing status, with the body read where it can change the answer: Drive serves its quota page with a 403 as
+/// well as a 200, and a busy file must offer Try again, not "private".
+async fn read_failed(link: &ShareLink, status: u16, resp: &mut reqwest::Response) -> ResolveFail {
+    if status == 403 && matches!(link, ShareLink::DriveFile(..)) {
+        if let Ok(body) = read_body(resp).await {
+            if let Step::Fail(ShareProblem::Quota, m) = drive_fail(&body) {
+                return ResolveFail::Problem(ShareProblem::Quota, m);
+            }
+        }
+    }
+    read_status(link, status)
 }
 
 /// `resolve` from a given first address (tests start on a local server).
@@ -690,7 +814,7 @@ async fn resolve_from(client: &Client, link: &ShareLink, first: Url, user_agent:
             }
         }
         if !(200..300).contains(&status) {
-            return Err(read_status(link, status));
+            return Err(read_failed(link, status, &mut resp).await);
         }
         let header = |h| resp.headers().get(h).and_then(|v: &HeaderValue| v.to_str().ok()).map(str::to_string);
         let (ctype, disposition) = (header(CONTENT_TYPE), header(CONTENT_DISPOSITION));
@@ -701,14 +825,8 @@ async fn resolve_from(client: &Client, link: &ShareLink, first: Url, user_agent:
         if pages > MAX_PAGES {
             break;
         }
-        let mut body = Vec::new();
-        while let Some(chunk) = resp.chunk().await.map_err(ResolveFail::Send)? {
-            body.extend_from_slice(&chunk);
-            if body.len() >= MAX_PAGE_BYTES {
-                break;
-            }
-        }
-        match read_page(link, &url, &String::from_utf8_lossy(&body)) {
+        let body = read_body(&mut resp).await?;
+        match read_page(link, &url, &body) {
             Step::Next(n) if next_allowed(&url, &n) => url = n,
             Step::Next(_) => return Err(ResolveFail::Problem(ShareProblem::Changed, CHANGED_MSG)),
             Step::Fail(p, m) => return Err(ResolveFail::Problem(p, m)),

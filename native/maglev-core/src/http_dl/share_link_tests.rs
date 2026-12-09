@@ -14,7 +14,7 @@ fn url(s: &str) -> Url {
 }
 
 fn drive(id: &str) -> Option<ShareLink> {
-    Some(ShareLink::DriveFile(id.to_string(), None))
+    Some(ShareLink::DriveFile(id.to_string(), None, false))
 }
 
 #[test]
@@ -24,7 +24,6 @@ fn drive_file_links_in_every_shape_give_the_id() {
         format!("https://drive.google.com/file/d/{id}/view?usp=sharing"),
         format!("https://drive.google.com/file/d/{id}"),
         format!("https://drive.google.com/file/u/0/d/{id}/view"),
-        format!("https://drive.google.com/open?id={id}"),
         format!("https://drive.google.com/uc?id={id}&export=download"),
         format!("https://docs.google.com/uc?export=download&id={id}"),
         format!("https://drive.usercontent.google.com/download?id={id}&export=download&confirm=t"),
@@ -32,7 +31,7 @@ fn drive_file_links_in_every_shape_give_the_id() {
         assert_eq!(recognise(&u), drive(id), "{u}");
     }
     assert_eq!(
-        first_url(&ShareLink::DriveFile(id.into(), None)).unwrap().as_str(),
+        first_url(&ShareLink::DriveFile(id.into(), None, false)).unwrap().as_str(),
         format!("https://drive.usercontent.google.com/download?id={id}&export=download")
     );
 }
@@ -158,10 +157,73 @@ fn the_quota_page_is_its_own_error() {
 fn a_drive_page_with_nothing_to_follow_is_a_plain_error_never_the_file() {
     let at = url("https://drive.usercontent.google.com/download?id=x");
     assert_eq!(read_drive_page(&at, "<html><body>Something new</body></html>"), Step::Fail(ShareProblem::Changed, CHANGED_MSG));
+    // A sign-in link and "Request access" words sit in Drive's menus on any page; only the page's title says private.
     assert_eq!(
-        read_drive_page(&at, "<a href=\"https://accounts.google.com/ServiceLogin?continue=x\">Sign in</a>"),
+        read_drive_page(&at, "<a href=\"https://accounts.google.com/ServiceLogin?continue=x\">Sign in</a> Request access"),
+        Step::Fail(ShareProblem::Changed, CHANGED_MSG)
+    );
+    assert_eq!(
+        read_drive_page(&at, "<html><head><title>Google Drive - You need access</title></head></html>"),
         Step::Fail(ShareProblem::Private, PRIVATE_MSG)
     );
+}
+
+#[test]
+fn a_onedrive_page_is_never_private_from_its_words() {
+    let link = ShareLink::OneDrive(url("https://1drv.ms/u/s!abc?download=1"));
+    let viewer = "<script src=\"https://login.live.com/x.js\"></script><script>var a='login.microsoftonline.com'</script>";
+    assert_eq!(read_page(&link, &url("https://onedrive.live.com/view"), viewer), Step::Fail(ShareProblem::Changed, CHANGED_MSG));
+}
+
+#[test]
+fn an_old_drive_open_link_that_answers_404_may_be_a_folder_or_a_docs_file() {
+    let id = "1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ";
+    let open = recognise(&format!("https://drive.google.com/open?id={id}")).unwrap();
+    assert_eq!(open, ShareLink::DriveFile(id.into(), None, true));
+    assert!(matches!(read_status(&open, 404), ResolveFail::Problem(ShareProblem::Folder, OPEN_GONE_MSG)));
+    // The address that names a file still means a deleted file.
+    assert!(matches!(read_status(&drive(id).unwrap(), 404), ResolveFail::Problem(ShareProblem::Gone, GONE_MSG)));
+}
+
+/// `kind url [file id query]` lines of the shared fixture list (also read by the app's and the share card's tests).
+fn recognise_fixtures() -> Vec<(String, String, Option<String>)> {
+    include_str!("fixtures/share/recognise.txt")
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let cols: Vec<&str> = l.split_whitespace().collect();
+            (cols[0].to_string(), cols[1].to_string(), cols.get(2).map(|s| s.to_string()))
+        })
+        .collect()
+}
+
+#[test]
+fn the_shared_list_of_share_links_is_what_the_engine_recognises() {
+    let rows = recognise_fixtures();
+    assert!(rows.len() > 40);
+    for (kind, u, id) in rows {
+        let got = match recognise(&u) {
+            None => "none",
+            Some(ShareLink::NoFile(ShareProblem::Folder, _)) => "folder",
+            Some(ShareLink::NoFile(ShareProblem::NotAFile, _)) => "not_a_file",
+            Some(ShareLink::NoFile(..)) => "other",
+            Some(_) => "file",
+        };
+        assert_eq!(got, kind, "{u}");
+        assert_eq!(file_id_query(&u), id, "{u}");
+    }
+}
+
+#[test]
+fn the_downloads_list_tells_two_drive_files_apart() {
+    use crate::http_dl::driver::display_url;
+    let a = display_url("https://drive.google.com/uc?id=1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ&export=download");
+    let b = display_url("https://drive.google.com/uc?id=1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb&export=download");
+    assert_eq!(a, "https://drive.google.com/uc?id=1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ");
+    assert_ne!(a, b);
+    // Any other link still drops its query.
+    assert_eq!(display_url("https://example.com/a.zip?token=secret"), "https://example.com/a.zip");
 }
 
 #[test]
@@ -200,7 +262,7 @@ fn sign_in_pages_and_mediafire_errors_are_read_from_the_redirect() {
 
 #[test]
 fn statuses_map_to_plain_errors() {
-    let d = ShareLink::DriveFile("abcdefghijk".into(), None);
+    let d = ShareLink::DriveFile("abcdefghijk".into(), None, false);
     let m = ShareLink::MediaFire(url("https://www.mediafire.com/file/abcdefg/x/file"));
     assert!(matches!(read_status(&d, 404), ResolveFail::Problem(ShareProblem::Gone, _)));
     assert!(matches!(read_status(&d, 403), ResolveFail::Problem(ShareProblem::Private, _)));
@@ -250,10 +312,33 @@ fn the_jar_sends_a_cookie_only_to_its_own_site() {
 }
 
 #[test]
+fn the_jar_deletes_by_expires_keeps_host_only_cookies_home_and_refuses_a_bare_suffix() {
+    let mut h = HeaderMap::new();
+    h.append(SET_COOKIE, HeaderValue::from_static("host=1; Path=/"));
+    h.append(SET_COOKIE, HeaderValue::from_static("wide=2; Domain=live.com"));
+    h.append(SET_COOKIE, HeaderValue::from_static("tld=3; Domain=.com"));
+    h.append(SET_COOKIE, HeaderValue::from_static("later=4; Expires=Fri, 01 Jan 2100 00:00:00 GMT"));
+    let mut jar = Jar::default();
+    jar.take(&url("https://onedrive.live.com/x"), &h);
+    assert_eq!(jar.header_for(&url("https://onedrive.live.com/")).as_deref(), Some("host=1; wide=2; later=4"));
+    // A cookie set with no Domain stays on its own host; one for `.com` was never kept.
+    assert_eq!(jar.header_for(&url("https://sub.onedrive.live.com/")).as_deref(), Some("wide=2"));
+    assert_eq!(jar.header_for(&url("https://example.com/")), None);
+    let mut gone = HeaderMap::new();
+    gone.append(SET_COOKIE, HeaderValue::from_static("host=; Expires=Thu, 01 Jan 1970 00:00:00 GMT"));
+    gone.append(SET_COOKIE, HeaderValue::from_static("later=; expires=Sun, 06-Nov-94 08:49:37 GMT"));
+    jar.take(&url("https://onedrive.live.com/x"), &gone);
+    assert_eq!(jar.header_for(&url("https://onedrive.live.com/")).as_deref(), Some("wide=2"));
+    assert_eq!(http_date("Thu, 01 Jan 1970 00:00:10 GMT"), Some(10));
+    assert_eq!(http_date("Wed, 09 Dec 2026 10:00:00 GMT"), Some(1_796_810_400));
+    assert_eq!(http_date("not a date"), None);
+}
+
+#[test]
 fn a_drive_resource_key_goes_to_the_download_address_and_past_the_warning_page() {
     let id = "1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ";
     let link = recognise(&format!("https://drive.google.com/file/d/{id}/view?usp=sharing&resourcekey=0-AbC_d")).unwrap();
-    assert_eq!(link, ShareLink::DriveFile(id.into(), Some("0-AbC_d".into())));
+    assert_eq!(link, ShareLink::DriveFile(id.into(), Some("0-AbC_d".into()), false));
     let first = first_url(&link).unwrap();
     assert_eq!(first.as_str(), format!("https://drive.usercontent.google.com/download?id={id}&export=download&resourcekey=0-AbC_d"));
     // The warning page's form has no resourcekey of its own: the one asked with goes on.
@@ -395,6 +480,51 @@ mod wire {
             resolve_from(&client(), &link, first, None).await,
             Err(ResolveFail::Problem(ShareProblem::Changed, _))
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_drive_quota_page_sent_with_a_403_is_the_quota_not_private() {
+        let port = serve(|path, _| match path {
+            "/busy" => answer("403 Forbidden\r\nContent-Type: text/html", DRIVE_QUOTA),
+            _ => answer("403 Forbidden\r\nContent-Type: text/html", "<html><title>Forbidden</title></html>"),
+        })
+        .await;
+        for (p, want) in [("/busy", ShareProblem::Quota), ("/private", ShareProblem::Private)] {
+            let first = url(&format!("http://127.0.0.1:{port}{p}"));
+            let link = ShareLink::DriveFile("abcdefghijk".into(), None, false);
+            match resolve_from(&client(), &link, first, None).await {
+                Err(ResolveFail::Problem(got, _)) => assert_eq!(got, want, "{p}"),
+                other => panic!("{p}: {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_page_that_drips_ends_the_read_on_time() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut tmp = [0u8; 2048];
+                    let _ = sock.read(&mut tmp).await;
+                    let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 100000\r\n\r\n").await;
+                    // A byte now and then, each well inside any read time-out.
+                    for _ in 0..100 {
+                        if sock.write_all(b"<").await.is_err() {
+                            return;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    }
+                });
+            }
+        });
+        let first = url(&format!("http://127.0.0.1:{port}/page"));
+        let link = ShareLink::MediaFire(first.clone());
+        let t0 = std::time::Instant::now();
+        let got = resolve_within(&client(), &link, first, None, std::time::Duration::from_millis(600)).await;
+        assert!(matches!(got, Err(ResolveFail::TimedOut)), "{got:?}");
+        assert!(t0.elapsed() < std::time::Duration::from_secs(3));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
