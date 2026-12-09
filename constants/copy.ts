@@ -300,8 +300,7 @@ export const empty = {
       body: `${toName(connected)} connected. The list fills in shortly.`,
     }),
     noPeers: { title: 'No peers connected', body: 'Peers show up while the torrent is running.' },
-    noTrackers: { title: 'No trackers', body: 'Peers can still be found without one. Add a tracker to look for more.' },
-  },
+    noTrackers: { title: 'No trackers', body: 'Peers can still be found without one. Add a tracker to look for more.' },  },
   browser: {
     start: { title: 'Nothing open yet', body: 'Type an address or search for something above.' },
     crashed: { title: 'This page stopped working', body: 'Reload to try it again.' },
@@ -327,6 +326,11 @@ export const empty = {
  * The Filter files box on Add torrent and on a torrent's Files tab, and the buttons that act on the files that match.
  * Short labels and button names, not sentences.
  */
+/** Torrent page, Trackers tab: the count beside Add tracker, over the list. */
+export const trackerListCopy = {
+  count: (n: number) => (n === 1 ? '1 tracker' : `${n} trackers`),
+} as const;
+
 export const addTorrentFilterCopy = {
   placeholder: 'Filter files',
   clear: 'Clear file filter',
@@ -2270,6 +2274,8 @@ export const transfersMenuCopy = {
   clearFinished: 'Clear finished…',
   clearFinishedBody: 'Removes finished downloads from the list.',
   clearFinishedNone: 'No finished downloads yet.',
+  /** Beside Clear finished on the Done filter. */
+  finishedCount: (n: number) => `${n} finished`,
   openFolder: 'Open download folder',
   openFolderBody: 'Shows your downloads in the Files app.',
   openFolderFailed: "Couldn't open the download folder. Open your Files app and look in Downloads.",
