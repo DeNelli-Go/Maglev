@@ -1,8 +1,10 @@
 # Torrents
 
-Torrents move between downloading, queued, seeding, completed, paused, moving, and file-health states. Rust's pure planner (`scheduler.rs`) assigns download slots and seed slots in `added_at` order, enforces seed ratio/time limits unless the user waived them by resuming, keeps health-tagged torrents stopped without overwriting a user pause, and leaves moving torrents alone.
+Torrents move between downloading, queued, seeding, completed, paused, moving, and file-health states. Rust's pure planner (`scheduler.rs`) assigns download slots and seed slots in `added_at` order, enforces seed ratio/time limits unless the user waived them by resuming, stops a finished torrent at once when **Stop when done** applies to it, keeps health-tagged torrents stopped without overwriting a user pause, and leaves moving torrents alone.
 
-The model checks two torrents competing for 1 download slot and 1 seed slot across completion, seed limits, user pauses/resumes, health tags, and storage moves.
+**Stop when done** is a switch in Settings, and per torrent in its options. A finished torrent it applies to never seeds: it gets the same `seed_limit` tag a reached seed limit gives (shown as **Completed**), Resume keeps it there, and neither the waiver nor an engine restart lets it upload again.
+
+The model checks two torrents competing for 1 download slot and 1 seed slot across completion, seed limits, user pauses/resumes, health tags, storage moves, the Stop when done switch (either value, flipped at any time), ticking more files, engine restarts of a stopped torrent and the app starting again.
 
 Check it:
 
@@ -30,7 +32,11 @@ stateDiagram-v2
   Downloading --> Seeding: finishes [seed slot free]
   Downloading --> Completed: finishes [seed slot full]
   Seeding --> Completed: seed limit hit or slot lost
-  Completed --> Seeding: slot opens or you resume (waives limit)
+  Completed --> Seeding: slot opens or you resume (waives limit) [switch off]
+  Downloading --> Completed: finishes [Stop when done on]
+  Seeding --> Completed: you turn Stop when done on
+  Completed --> Completed: you resume [finished, Stop when done on]
+  Completed --> Downloading: you tick more files, then resume
   Downloading --> UserPaused: you pause
   Queued --> UserPaused: you pause
   Seeding --> UserPaused: you pause
@@ -57,7 +63,9 @@ Each rule is an invariant in `Torrents.tla`. TLC checks it in every state it can
 | `FinishedNeverQueued` | A finished torrent without a seed slot is parked as **Completed**, never shown as **Queued**. |
 | `HealthNeverRuns` | A torrent with a file-health tag never runs until the tag is cleared. |
 | `UserPauseWins` | A torrent you paused never runs and is never queued, even when slots open or health tags appear. |
-| `WaivedNeverSeedLimited` | Once you resume a torrent past its seed limit, the planner never pauses it for seed limits again. |
+| `WaivedNeverSeedLimited` | Once you resume a torrent past its seed limit, the ratio and time limits never stop it again. (Stop when done still can: that is a later choice of yours.) |
+| `NoSeedWhenStopWhenDone` | A finished torrent with Stop when done on never runs, so it uploads nothing. |
+| `ResumeKeepsStopped` | A finished torrent with Stop when done on is always the `seed_limit` stop (**Completed**) or your own pause, whatever Resume, a restart or the switch did; never a torrent the planner may start. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
 ## Designs tried
@@ -66,9 +74,11 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 
 | Design | What it did | Result |
 |---|---|---|
-| `Torrents.cfg` | Shipped design (`scheduler.rs` + `engine.rs`): separate download/seed slots, `Action::Park` for finished torrents without a seed slot, health checked before candidates, and `limits_waived` on resume. | All rules hold in all 784 reachable states. |
+| `Torrents.cfg` | Shipped design (`scheduler.rs` + `engine.rs`): separate download/seed slots, `Action::Park` for finished torrents without a seed slot, health checked before candidates, and `limits_waived` on resume. | All rules hold in all 29,584 reachable states. |
 | `QueueFinished.cfg` | Sent finished torrents without a seed slot to `Action::Queue` instead of `Action::Park`. | `FinishedNeverQueued` breaks in 2 steps: `"a"` finishes and takes the seed slot, `"b"` finishes and lands in `QUEUED` instead of `COMPLETED`. |
 | `HealthIgnored.cfg` | Planner skipped the health check before assigning slots. | `HealthNeverRuns` breaks in 1 step: missing files trigger on the running torrent and it keeps running. |
+| `WaiverWins.cfg` | Stop when done respected `limits_waived`, and Resume on a finished torrent with the switch on waived the limits as before. | `NoSeedWhenStopWhenDone` breaks in 2 steps: `"a"` finishes and stops, you resume it, and it seeds. |
+| `HeldLeftRunning.cfg` | The engine's restart out of an error re-paused only a user pause, and the planner left a `seed_limit` torrent alone even while librqbit ran it (the engine before Stop when done). | `NoSeedWhenStopWhenDone` breaks in 2 steps: `"a"` finishes and stops, the engine restarts it, and nothing stops it again. |
 | `NoLimitsWaived.cfg` | Planner ignored `limits_waived` after the user resumed a seed-limited torrent. | `WaivedNeverSeedLimited` breaks in 4 steps: `"a"` finishes, hits its seed limit, you resume it, and the planner pauses it for `seed_limit` again. |
 
 ## Actions and the code they stand for
@@ -77,8 +87,13 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 |---|---|
 | `DownloadFinishes` | `engine.rs` tick (`real_finished` flips true) → `scheduler.rs` `plan`. |
 | `SeedLimitHits` | `scheduler.rs` `seed_limit_hit` → `Action::Pause { reason: "seed_limit" }`. |
+| `Plan` (`StopsNow`) | `scheduler.rs` `stops_when_done` / `seed_limit_hit` (the switch wins over `limits_waived`), and the pass that pauses a `seed_limit` torrent librqbit is running. |
+| `YouSwitch` | `engine/settings.rs` `set_torrent_stop_when_done` and `apply_config` (`stop_when_done`), each followed by `tick_soon`. |
+| `YouAddFiles` | `engine/control.rs` `set_included_files` / `set_file_priorities`. |
+| `EngineRestarts` | `engine/control.rs` `resume_with` (librqbit error state) and `engine/health.rs` `restart_after_disk_full`, each with `repause_if_held`. |
+| `AppRestarts` | Engine start: librqbit restores the torrents, the `seed_limit` tag comes back from `maglev_meta.json`, and the first `tick` plans again. |
 | `YouPause` | `engine.rs` `pause` (`reject_if_moving`, sets `paused_by = "user"`). |
-| `YouResume` | `engine.rs` `resume_with` (`reject_if_moving`, rejects health tags, sets `limits_waived = true` when resuming from `seed_limit`). |
+| `YouResume` | `engine.rs` `resume_with` (`reject_if_moving`, rejects health tags, sets `limits_waived = true` when resuming from `seed_limit`; a finished torrent with Stop when done on keeps or gets `seed_limit` instead). |
 | `HealthTriggers`, `HealthClears` | `engine.rs` health check / `set_health` / recheck (`scheduler.rs` health-first branch). |
 | `MoveStarts`, `MoveFinishes` | `engine.rs` `move_storage` (`TorrentState::Moving`, hidden from planner). |
 
