@@ -129,6 +129,8 @@ assert.strictEqual(withPrBuild(releaseConfig), releaseConfig, 'a release build i
 assert(!releaseConfig.mods && releaseConfig.name === 'Maglev');
 process.env.MAGLEV_APP_VARIANT = 'pr';
 assert(withPrBuild({ name: 'Maglev' }).name === 'Maglev PR', 'a pull request build is renamed');
+assert.strictEqual(withPrBuild({ name: 'Maglev', extra: { homepage: 'h' } }).extra.defaultListenPort, withPrBuild.PR_LISTEN_PORT, 'a pull request build gets its own default port');
+assert.notStrictEqual(withPrBuild.PR_LISTEN_PORT, 6881, 'and it is not the real app\'s 6881');
 for (const [k, v] of [['MAGLEV_APP_VARIANT', saved.v], ['MAGLEV_DEBUG_LEVEL', saved.l]]) {
   if (v === undefined) delete process.env[k];
   else process.env[k] = v;
