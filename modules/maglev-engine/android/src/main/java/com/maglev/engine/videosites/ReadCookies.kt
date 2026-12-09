@@ -84,6 +84,8 @@ object ReadCookies {
         }
         val ours = LinkedHashMap<String, String>()
         // Two links on one host (a joined pair) may carry different cookies: both go, the first link's value winning a name both have.
+        // Rust keys `Cookies` by host, not by link, so one header serves both links; a site that signs each link for its
+        // own value of one cookie name would need per-link cookies in the engine, which no site Maglev reads needs today.
         for (l in links) for (c in forLink(l, nowMs)) ours[c.host] = ours[c.host]?.let { joinCookies(it, c.cookie) } ?: c.cookie
         if (ours.isEmpty()) return
         val headers = LinkedHashMap<String, Any?>()
