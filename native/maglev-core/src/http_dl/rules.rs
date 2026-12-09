@@ -277,17 +277,27 @@ pub fn overruns(pos: u64, len: u64, total: Option<u64>) -> bool {
     total.map(|t| pos.saturating_add(len) > t).unwrap_or(false)
 }
 
-/// Free space kept back for the system and the user.
-pub const RESERVE_BYTES: u64 = 200 * 1024 * 1024;
+/// Free and total bytes of the volume a download is written to (`driver::space_at`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    pub free: u64,
+    pub total: u64,
+}
 
-/// Does the rest of the file fit with the reserve left over? `free` of `None` (unknown) says yes.
+/// Does the rest of the file fit with the storage reserve left over? `space` of `None` (unknown) says yes.
 /// With an unknown `size` only the reserve is checked.
-pub fn fits(size: Option<u64>, held: u64, free: Option<u64>) -> bool {
-    let Some(free) = free else {
+///
+/// The reserve is the storage guard's own pause line, `storage_guard::reserve_bytes(total)` (500 MiB to 1 GiB), the
+/// number StorageGuard.kt pauses every download under. A download this lets start never drops free space below the
+/// line that would pause it at once, and it is the same reserve the app's and the share card's admission check keep
+/// (utils/admission.ts, Admission.kt). See handbook/engine-boundary.md, "Free space and admission".
+pub fn fits(size: Option<u64>, held: u64, space: Option<Space>) -> bool {
+    let Some(Space { free, total }) = space else {
         return true;
     };
+    let reserve = crate::storage_guard::reserve_bytes(total);
     let need = size.map(|s| s.saturating_sub(held)).unwrap_or(0);
-    need <= free.saturating_sub(RESERVE_BYTES) && (size.is_some() || free >= RESERVE_BYTES)
+    need <= free.saturating_sub(reserve) && (size.is_some() || free >= reserve)
 }
 
 fn v4_is_local(a: Ipv4Addr) -> bool {
@@ -1031,17 +1041,28 @@ mod tests {
     }
 
     #[test]
-    fn free_space_rule_keeps_the_reserve() {
+    fn free_space_rule_keeps_the_storage_guard_reserve() {
         let gb = 1024 * 1024 * 1024u64;
-        assert!(fits(Some(gb), 0, Some(2 * gb)));
-        assert!(!fits(Some(gb), 0, Some(gb)));
-        assert!(!fits(Some(gb), 0, Some(gb + RESERVE_BYTES - 1)));
-        assert!(fits(Some(gb), 0, Some(gb + RESERVE_BYTES)));
+        let mib = 1024 * 1024u64;
+        // A 221 GB phone: 2% is 4.4 GB, capped at 1 GiB, the line the storage guard pauses under.
+        let big = |free| Some(Space { free, total: 221 * gb });
+        let r = crate::storage_guard::reserve_bytes(221 * gb);
+        assert_eq!(r, gb);
+        assert!(fits(Some(gb), 0, big(3 * gb)));
+        assert!(!fits(Some(gb), 0, big(gb)));
+        assert!(!fits(Some(gb), 0, big(gb + r - 1)));
+        assert!(fits(Some(gb), 0, big(gb + r)));
+        // 2.8 GB free: a 30 MB video fits.
+        assert!(fits(Some(30 * mib), 0, big(2_800_000_000)));
         // Bytes already held do not need space again.
-        assert!(fits(Some(gb), gb - 1000, Some(RESERVE_BYTES + 1000)));
+        assert!(fits(Some(gb), gb - 1000, big(r + 1000)));
         // Unknown size: only the reserve counts.
-        assert!(fits(None, 0, Some(RESERVE_BYTES)));
-        assert!(!fits(None, 0, Some(RESERVE_BYTES - 1)));
+        assert!(fits(None, 0, big(r)));
+        assert!(!fits(None, 0, big(r - 1)));
+        // A small volume keeps the 500 MiB floor.
+        let small = |free| Some(Space { free, total: 16 * gb });
+        assert!(fits(Some(gb), 0, small(gb + 500 * mib)));
+        assert!(!fits(Some(gb), 0, small(gb + 500 * mib - 1)));
         // Unknown free space does not block.
         assert!(fits(Some(gb), 0, None));
     }

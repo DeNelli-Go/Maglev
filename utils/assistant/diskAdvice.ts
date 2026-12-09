@@ -14,8 +14,8 @@
  * - AV1 is eligible for R3 only with `av1Hardware: true` or at 720p or smaller.
  * - Step-down ladder for R4 is 2160 -> 1080 -> 720 -> 480. 576 counts as 480 and has no step.
  * - R8 fires once, on the first candidate whose result gets worse under staging factor 2.
- * - R9 fires once. Pausing a download does not release its reserved space in admit(),
- *   so no pause action is offered.
+ * - R9 fires once. No pause action is offered: a download the user pauses stops holding space in admit(),
+ *   but the Transfers screen is where downloads are paused.
  * - R10 "many seasons" means 3 or more.
  * - R11 looks at candidates[0] only: the caller passes candidates best first.
  * - Output is sorted by rule number. Ties keep candidate order.

@@ -26,6 +26,7 @@ async function main() {
     if (pendingNeed === undefined) {
       const downloads = v.downloads.map((d) => ({
         state: d.state,
+        pausedBy: d.pausedBy ?? null,
         size: d.size,
         downloaded: d.downloaded,
         error: d.errorCode ? { code: d.errorCode, httpStatus: d.httpStatus } : null,
@@ -87,10 +88,53 @@ async function main() {
   check('feed admission takes off the storage reserve too', /StorageGuard\.shareCardFree\(free, /.test(feed));
   const hook = fs.readFileSync(path.join(__dirname, '..', 'utils', 'useDownloadAdmission.ts'), 'utf8');
   check('the admission hook returns the no-space body', /noSpaceBody\(/.test(hook));
-  for (const f of ['app/add-download.tsx', 'components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx', 'components/browser/BatchSheet.tsx']) {
+  for (const f of ['app/add-download.tsx', 'app/download-options.tsx', 'components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx', 'components/browser/BatchSheet.tsx']) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-    check(`${f}: the space banner uses the hook's body, not the generic line`, /body=\{noSpace\}/.test(src) && !/notEnoughSpace\.body/.test(src));
+    check(`${f}: the space banner is NoSpaceBanner with the hook's answer, not the generic line`, /<NoSpaceBanner admission=\{space\}/.test(src) && !/notEnoughSpace\.body/.test(src));
   }
+  // A browser sheet is a Modal: it closes before Free up space or the holding download opens, or they open under it.
+  for (const f of ['components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx', 'components/browser/BatchSheet.tsx']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    check(`${f}: the banner closes the sheet before it leaves`, /<NoSpaceBanner admission=\{space\} leave=\{\(go\) => \{ \w+\(\); afterSheetCloses\(go\); \}\}/.test(src));
+  }
+  const banner = fs.readFileSync(path.join(__dirname, '..', 'components', 'add', 'NoSpaceBanner.tsx'), 'utf8');
+  check('the banner offers Check again, Free up space and the holding download', /spaceCheckCopy\.checkAgain/.test(banner) && /recheck\(\)/.test(banner) && /'\/free-space'/.test(banner) && /holder\.kind === 'torrent'/.test(banner));
+  // Free space is read again: back in the app, back on the screen, and every few seconds while it doesn't fit.
+  check('the hook reads free space again when the app comes back', /AppState\.addEventListener\('change'/.test(hook) && /s === 'active'/.test(hook));
+  check('the hook reads free space again when the screen is focused', /useFocusEffect\(/.test(hook));
+  check('the hook polls while the selection does not fit', /useSpaceRecheck\(active && doesntFit, recheck\)/.test(hook) && /SPACE_RECHECK_MS = 5000/.test(hook));
+  const addTorrentSrc = fs.readFileSync(path.join(__dirname, '..', 'app', 'add-torrent.tsx'), 'utf8');
+  check('Add torrent uses the same refresh', /useFreeSpace\(/.test(addTorrentSrc) && /useSpaceRecheck\(.*doesntFit, recheckSpace\)/.test(addTorrentSrc) && !/setFreeSpace/.test(addTorrentSrc));
+  for (const f of ['components/browser/StreamSheet.tsx', 'app/download-options.tsx']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    check(`${f}: a stream or site size is passed as an estimate`, /useDownloadAdmission\([^;]*\{ estimate: true \}\)/.test(src));
+  }
+  // An estimate larger than the whole volume is a bad playlist, not a file: unknown, never a refusal.
+  const { usableEstimate, biggestPending } = await import('../utils/admission.ts');
+  check('usableEstimate keeps a plausible estimate', usableEstimate(30 * MB, 221 * GiB) === 30 * MB);
+  check('usableEstimate drops one larger than the volume', usableEstimate(400 * GiB, 221 * GiB) === null);
+  check('usableEstimate drops zero, negative and NaN', usableEstimate(0, 221 * GiB) === null && usableEstimate(-1, 221 * GiB) === null && usableEstimate(NaN, 221 * GiB) === null);
+  // The biggest holder is named, with what it still needs, by the same count as pendingNeedOf.
+  const holders = biggestPending(
+    [
+      { id: 't1', name: 'Fedora ISO', finished: false, includedBytes: 2 * GiB, downloadedBytes: 100 * MB },
+      { id: 't2', name: 'Paused by me', finished: false, pausedBy: 'user', includedBytes: 50 * GiB, downloadedBytes: 0 },
+    ],
+    [{ id: 'd1', name: 'clip.mp4', state: 'downloading', size: 300 * MB, downloaded: 0 }],
+  );
+  check('biggestPending names the largest holder, skipping user-paused', holders?.id === 't1' && holders.remaining === 2 * GiB - 100 * MB && holders.count === 2, JSON.stringify(holders));
+  check('biggestPending is null with nothing pending', biggestPending([], [{ id: 'd', name: 'x', state: 'finished', size: 5, downloaded: 5 }]) === null);
+  const pend = 2 * GiB - 100 * MB + 300 * MB;
+  const blocked = admit({ freeBytes: 2 * GiB, pendingNeed: pend, stagingFactor: 1, selectionBytes: 100 * MB });
+  const named = noSpaceBody(blocked, pend, holders);
+  check('no-space body names the holder and the others', /Fedora ISO needs 1\.9 GB more, and 1 other download needs 300 MB\./.test(named), named);
+  check('no-space body says pausing the holder makes room when it does', /Pause it to download this first\./.test(named), named);
+  const tooBig = admit({ freeBytes: 2 * GiB, pendingNeed: pend, stagingFactor: 1, selectionBytes: 5 * GiB });
+  check('no pause hint when pausing it would not be enough', !/Pause it/.test(noSpaceBody(tooBig, pend, holders)), noSpaceBody(tooBig, pend, holders));
+  // The report this came from: 221 GB phone, 2.8 GB free, nothing pending, a 1-minute video (~30 MB) fits.
+  const phone = admit({ freeBytes: admissionFree({ freeBytes: 2.8 * 1000 ** 3, totalBytes: 221 * 1000 ** 3 }), pendingNeed: 0, stagingFactor: 1, selectionBytes: 30 * MB });
+  check('2.8 GB free on a 221 GB phone lets a 30 MB video in', phone.result !== 'DoesntFit', JSON.stringify(phone));
+  check('the budget there is free less the 1 GiB guard reserve, once', phone.budget === Math.round(2.8 * 1000 ** 3) - GiB, String(phone.budget));
   // Admission counts link downloads: every caller must hand pendingNeedOf the downloads as well as the torrents.
   for (const f of ['app/add-torrent.tsx', 'app/(tabs)/search.tsx', 'components/transfers/lowSpace.ts', 'utils/useDownloadAdmission.ts', 'utils/assistant/toolRunner.ts']) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');

@@ -2,7 +2,8 @@
 // The budget is free space minus what the user's other downloads still need minus a 200 MB margin, so the
 // caption says so when other downloads are pending; otherwise "Free on device" and "Leaves" would not add up.
 import { formatBytes } from '../constants/format.ts';
-import { ADMISSION_RESERVE_BYTES, type AdmissionOutcome } from './admission.ts';
+import { spaceCheckCopy } from '../constants/copy.ts';
+import { ADMISSION_RESERVE_BYTES, type AdmissionOutcome, type PendingHolder } from './admission.ts';
 
 const MB = 1024 * 1024;
 const SPARE = `${ADMISSION_RESERVE_BYTES / MB} MB`;
@@ -37,7 +38,16 @@ export function admissionCaption(out: AdmissionOutcome, pendingNeed: number): st
   return null;
 }
 
-/** The body of the "Not enough space" banner on the link sheets: the space to free, and why when other downloads hold it. */
-export function noSpaceBody(out: AdmissionOutcome, pendingNeed: number): string {
-  return freeUpLine(out, pendingNeed);
+/**
+ * The body of the "Not enough space" banner on the link sheets: the space to free, and why when other downloads hold
+ * it. With the biggest holder known it is named with what it still needs ("Fedora ISO needs 1.9 GB more"), and when
+ * pausing it alone would make room the line says so (a download the user paused holds no space, see admission.ts).
+ */
+export function noSpaceBody(out: AdmissionOutcome, pendingNeed: number, holder?: PendingHolder | null): string {
+  if (!holder || pendingNeed <= 0) return freeUpLine(out, pendingNeed);
+  const line = `Free up ${formatBytes(shortfallBytes(out))} to download this.`;
+  const others = Math.max(0, holder.count - 1);
+  const who = spaceCheckCopy.holder(holder.name, formatBytes(holder.remaining), others, formatBytes(Math.max(0, pendingNeed - holder.remaining)));
+  const pause = shortfallBytes(out) <= holder.remaining ? ` ${spaceCheckCopy.pauseToFit}` : '';
+  return `${line} ${who}${pause}`;
 }

@@ -1,12 +1,18 @@
 /**
- * Admission check for adding a torrent. Pure: no React, no react-native. The budget is free space minus what other
- * unfinished downloads still need, minus a 200 MB reserve; "Tight" leaves under 1 GB over it.
+ * Admission check for adding a torrent or a link download. Pure: no React, no react-native.
+ *
+ * The rule (handbook/engine-boundary.md, "Free space and admission"): a selection is let in when
+ * `need <= free - reserve - pendingNeed`, where `reserve` is the storage guard's own pause line
+ * (`reserveBytes(total)`, the same number StorageGuard.kt pauses every download under). So a download let in never
+ * drops free space below the line that would pause it, and nothing is kept twice: `admissionFree` takes off the
+ * part of the reserve above 200 MB and `admit` the 200 MB, which add up to the reserve once. "Tight" leaves under
+ * 1 GB over the budget.
  * Kotlin port `Admission.kt` must match `scripts/fixtures/admission-vectors.json`.
  */
 
 import { reserveBytes } from '../components/transfers/freeSpace.ts';
 
-/** Keep this much free for the system. */
+/** The part of the storage reserve `admit` keeps itself; `admissionFree` takes off the rest. */
 export const ADMISSION_RESERVE_BYTES = 200 * 1024 * 1024;
 /** Tight is the band of less than this left over the budget. */
 const ADMISSION_TIGHT_BAND_BYTES = 1024 * 1024 * 1024;
@@ -48,14 +54,22 @@ export interface AdmissionOutcome {
 
 /** A torrent as pending need sees it. */
 export interface PendingTorrent {
+  id?: string;
+  name?: string;
   finished?: boolean;
+  /** `user` when the person paused it: it holds no space until they resume it. */
+  pausedBy?: string | null;
   includedBytes?: number;
   downloadedBytes: number;
 }
 
 /** A link download (or saved stream) as pending need sees it. `DownloadSnapshot` fits. */
 export interface PendingDownload {
+  id?: string;
+  name?: string;
   state: string;
+  /** `user` when the person paused it: it holds no space until they resume it. */
+  pausedBy?: string | null;
   /** Bytes, or null/0 while the server has not said. A stream's size is an estimate. */
   size: number | null;
   downloaded: number;
@@ -66,17 +80,21 @@ export interface PendingDownload {
 const RETRYABLE_STATUSES = [408, 429, 500, 502, 503, 504];
 
 /**
- * Will this link download still write bytes? queued, resolving, downloading and paused (any `pausedBy`) will.
+ * Will this link download write bytes without the person doing anything? queued, resolving, downloading, and paused
+ * by a rule (storage, Wi-Fi, schedule, battery; or no reason given) will: the rule lifts and it goes on by itself.
+ * Paused by the user will not: pausing is how someone makes room for something else, and a resume is checked for
+ * space again by the engine (rules.rs `fits`), which pauses it as Storage full when the room is gone.
  * `error` will only when auto-retry would retry it. `finished`, `verifying` (everything is written),
  * `needs_link` (waits for the user) and any other error will not.
  */
-function downloadStillWrites(d: Pick<PendingDownload, 'state' | 'error'>): boolean {
+function downloadStillWrites(d: Pick<PendingDownload, 'state' | 'error' | 'pausedBy'>): boolean {
   switch (d.state) {
     case 'queued':
     case 'resolving':
     case 'downloading':
-    case 'paused':
       return true;
+    case 'paused':
+      return d.pausedBy !== 'user';
     case 'error': {
       const code = d.error?.code;
       if (code === 'NETWORK' || code === 'STALLED') return true;
@@ -87,24 +105,70 @@ function downloadStillWrites(d: Pick<PendingDownload, 'state' | 'error'>): boole
   }
 }
 
+/** What one torrent still has to write: included minus downloaded, 0 when finished or paused by the user. */
+export function torrentNeedOf(t: PendingTorrent): number {
+  if (t.finished || t.pausedBy === 'user') return 0;
+  return Math.max(0, (t.includedBytes ?? 0) - t.downloadedBytes);
+}
+
+/** What one link download still has to write: size minus downloaded when it will still write and the size is known. */
+export function downloadNeedOf(d: PendingDownload): number {
+  if (!downloadStillWrites(d) || !d.size || d.size <= 0) return 0;
+  return Math.max(0, d.size - d.downloaded);
+}
+
 /**
  * pendingNeed: sum of max(0, includedBytes - progressBytes) over unfinished torrents, plus
  * max(0, size - downloaded) over link downloads that will still write and have a known size.
+ * Anything the user paused counts as 0 (see `downloadStillWrites`).
  * Streams count with their estimated size, and an unknown size counts as 0.
  * Both lists are required: leaving the downloads out lets two big links be admitted against the same free space.
  * No staging factor here, for either kind: only the new selection is doubled.
  */
 export function pendingNeedOf(torrents: readonly PendingTorrent[], downloads: readonly PendingDownload[]): number {
   let need = 0;
-  for (const t of torrents) {
-    if (t.finished) continue;
-    need += Math.max(0, (t.includedBytes ?? 0) - t.downloadedBytes);
-  }
-  for (const d of downloads) {
-    if (!downloadStillWrites(d) || !d.size || d.size <= 0) continue;
-    need += Math.max(0, d.size - d.downloaded);
-  }
+  for (const t of torrents) need += torrentNeedOf(t);
+  for (const d of downloads) need += downloadNeedOf(d);
   return need;
+}
+
+/** The unfinished download holding the most space, for "Fedora ISO still needs 1.9 GB". */
+export interface PendingHolder {
+  kind: 'torrent' | 'download';
+  id: string;
+  name: string;
+  /** Bytes it still has to write. */
+  remaining: number;
+  /** How many unfinished downloads hold space, this one included. */
+  count: number;
+}
+
+/** The download with the largest pending need (the same count as `pendingNeedOf`), or null when none holds any. */
+export function biggestPending(torrents: readonly PendingTorrent[], downloads: readonly PendingDownload[]): PendingHolder | null {
+  let best: PendingHolder | null = null;
+  let count = 0;
+  const consider = (kind: PendingHolder['kind'], id: string | undefined, name: string | undefined, remaining: number) => {
+    if (remaining <= 0) return;
+    count++;
+    if (id && (!best || remaining > best.remaining)) best = { kind, id, name: name || 'Unnamed download', remaining, count: 0 };
+  };
+  for (const t of torrents) consider('torrent', t.id, t.name, torrentNeedOf(t));
+  for (const d of downloads) consider('download', d.id, d.name, downloadNeedOf(d));
+  const found = best as PendingHolder | null;
+  return found ? { ...found, count } : null;
+}
+
+/**
+ * A size estimate the space check can use, or null to treat the size as unknown. A stream's size is bandwidth times
+ * duration; a playlist with a wrong duration or bandwidth can give a number larger than the whole phone, which
+ * would refuse a one-minute video. No real file is larger than the volume it is saved on, so such an estimate is
+ * dropped, not used to refuse (the engine stops a download that really runs out of room as Storage full).
+ * Only for estimates: an exact size larger than the volume really doesn't fit.
+ */
+export function usableEstimate(bytes: number | null | undefined, totalBytes: number | null | undefined): number | null {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return null;
+  if (typeof totalBytes === 'number' && totalBytes > 0 && bytes > totalBytes) return null;
+  return bytes;
 }
 
 export type OneTapDecision = 'add' | 'addWithNotice' | 'openSheet';

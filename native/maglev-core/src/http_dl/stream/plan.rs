@@ -41,9 +41,17 @@ pub struct StreamProbe {
     pub audio_tracks: Vec<AudioOut>,
 }
 
-/// `bandwidth / 8 x duration`, or `None` when either is unknown.
+/// Longest duration a size is estimated for: 24 hours. A video-on-demand playlist that adds up to more has a wrong
+/// duration (live streams are refused before this), and a size from it would refuse a download that fits.
+pub const EST_MAX_DURATION_SEC: f64 = 24.0 * 3600.0;
+/// Highest bitrate a size is estimated for: 400 Mbit/s, several times a high 8K stream. A larger `BANDWIDTH` is a
+/// wrong figure, not a real stream.
+pub const EST_MAX_BANDWIDTH_BPS: u64 = 400_000_000;
+
+/// `bandwidth / 8 x duration`, or `None` when either is unknown or past what a real stream has (then the size is
+/// unknown: the app does not refuse on it, and the download stops as Storage full only if it really runs out).
 pub fn est_bytes(bandwidth_bps: u64, duration_sec: f64) -> Option<u64> {
-    if bandwidth_bps == 0 || !(duration_sec > 0.0) {
+    if bandwidth_bps == 0 || bandwidth_bps > EST_MAX_BANDWIDTH_BPS || !(duration_sec > 0.0) || duration_sec > EST_MAX_DURATION_SEC {
         return None;
     }
     Some((bandwidth_bps as f64 / 8.0 * duration_sec) as u64)
@@ -336,6 +344,11 @@ mod tests {
         assert_eq!(est_bytes(0, 100.0), None);
         assert_eq!(est_bytes(100, 0.0), None);
         assert_eq!(est_bytes(100, f64::NAN), None);
+        // Past what a real stream has: unknown, not a size that refuses a download that fits.
+        assert_eq!(est_bytes(8_000_000, EST_MAX_DURATION_SEC + 1.0), None);
+        assert_eq!(est_bytes(8_000_000, f64::INFINITY), None);
+        assert_eq!(est_bytes(EST_MAX_BANDWIDTH_BPS + 1, 60.0), None);
+        assert_eq!(est_bytes(EST_MAX_BANDWIDTH_BPS, 60.0), Some(3_000_000_000));
     }
 
     #[test]

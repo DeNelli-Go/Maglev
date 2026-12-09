@@ -16,8 +16,9 @@ import type { DownloadOptions, FoundItem } from 'maglev-engine';
 import { Banner, Button, EmptyBlock, ExperimentalTag, MorphButton, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
+import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
 import { actionRoute, probeErrorView } from '../utils/downloadCopy';
-import { banners, empty, mobileDataLine, notices, recognisedCopy } from '../constants/copy';
+import { empty, mobileDataLine, notices, recognisedCopy } from '../constants/copy';
 import { recognisedLink } from '../utils/linkRecognised';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
 import { buildSavePreview, categoryIdForFolder } from '../utils/sortDestination';
@@ -414,7 +415,9 @@ export default function AddDownloadScreen() {
   );
   const picked = displayedOptions.find((o) => o.id === optionId) ?? null;
   const activeSoundTier: SoundQuality = soundOverride ?? defaultSoundQuality(picked, site?.audioOptions ?? []);
-  const { doesntFit, noSpace } = useDownloadAdmission(probe?.size ?? picked?.estBytes ?? null, phase === 'ready');
+  // A size from the server is exact; a site's format size is a guess (an absurd one is treated as unknown).
+  const space = useDownloadAdmission(probe?.size ?? picked?.estBytes ?? null, phase === 'ready', { estimate: probe?.size == null });
+  const { doesntFit } = space;
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
   const previewInputName =
@@ -882,7 +885,7 @@ export default function AddDownloadScreen() {
           <Button label="Change" variant="secondary" disabled={adding} onPress={() => void handleChangeFolder()} />
         </View>
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
-        {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
+        <NoSpaceBanner admission={space} />
         {addError ? (
           addStopped ? (
             <Banner
@@ -943,7 +946,7 @@ export default function AddDownloadScreen() {
         {subs.node}
         <ChipGroup label="Parts" options={PART_OPTIONS} value={parts} onChange={(v) => setPartsOverride(v)} />
         {mobileNote ?<Banner tone="info" title={mobileNote} /> : null}
-        {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
+        <NoSpaceBanner admission={space} />
         {addError ? (
           addStopped ? (
             <Banner

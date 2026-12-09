@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File as FsFile } from 'expo-file-system';
-import { getCookies, maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type FreeSpace, type Metadata } from 'maglev-engine';
+import { getCookies, maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type Metadata } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
@@ -22,6 +22,7 @@ import { Card } from '../components/settings/SettingsParts';
 import { PrioritySheet } from '../components/detail/PrioritySheet';
 import { fileExt } from '../components/detail/torrentLabels';
 import { admissionFree, admit, pendingNeedOf, type AdmissionOutcome } from '../utils/admission';
+import { useFreeSpace, useSpaceRecheck } from '../utils/useDownloadAdmission';
 import { fitsWithoutFile, roomBytes, untickBiggestUntilFits } from '../utils/addSpace';
 import { takePrefetchedMetadata } from '../components/search/metadataCache';
 import { buildDownloadHeaders } from '../components/browser/downloadHeaders';
@@ -105,7 +106,6 @@ export default function AddTorrentScreen() {
   /** The add failed because the engine is stopped: the banner offers "Start engine" and retries `lastAdd`. */
   const [addStopped, setAddStopped] = useState(false);
   const lastAdd = useRef<(() => void) | null>(null);
-  const [freeSpace, setFreeSpace] = useState<FreeSpace | null>(null);
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
   /** Files marked "Download first". Skip is an unchecked file. */
   const [firsts, setFirsts] = useState<Set<number>>(new Set());
@@ -537,7 +537,6 @@ export default function AddTorrentScreen() {
     setSelected(new Set());
     setFirsts(new Set());
     setFileQuery('');
-    setFreeSpace(null);
     setDupId(null);
     setAddError(null);
     setMessage(null);
@@ -545,23 +544,10 @@ export default function AddTorrentScreen() {
     submit(incoming);
   }, [params.source, params.uri, params.magnet, submit, choiceReady]);
 
-  // Free space refreshes when the preview opens and whenever the folder changes.
+  // Free space is read when the preview opens, whenever the folder changes, on coming back to the app or the screen,
+  // and every few seconds while the pick doesn't fit (below), so space freed elsewhere turns the add back on.
   const previewHash = meta?.infoHash;
-  useEffect(() => {
-    if (!previewHash) return;
-    let alive = true;
-    maglevEngine
-      .getFreeSpace()
-      .then((res) => {
-        if (alive) setFreeSpace(res.ok ? res : null);
-      })
-      .catch(() => {
-        if (alive) setFreeSpace(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [previewHash, folder?.uri]);
+  const { free: freeSpace, recheck: recheckSpace } = useFreeSpace(!!previewHash, folder?.uri);
 
   const onChangeText = (next: string) => {
     token.current++;
@@ -947,25 +933,27 @@ export default function AddTorrentScreen() {
     </>
   ) : null;
 
+  // Writes land in the free-space path; in staging mode the SAF target must fit it too. Less the storage reserve.
+  const freeBytes = freeSpace ? admissionFree(freeSpace) : null;
+  const pendingNeed = pendingNeedOf(telemetry.torrents, downloads);
+  const stagingFactor = freeSpace?.mode === 'staging' ? 2 : 1;
+  const admission: AdmissionOutcome | null =
+    // A TorBox file list without sizes has nothing to measure against free space.
+    meta && freeBytes !== null && selectedBytes > 0 && !(debridOn && !sizesKnown)
+      ? admit({
+          freeBytes,
+          pendingNeed,
+          stagingFactor,
+          selectionBytes: selectedBytes,
+        })
+      : null;
+  const doesntFit = admission?.result === 'DoesntFit';
+  useSpaceRecheck((phase === 'preview' || phase === 'adding') && doesntFit, recheckSpace);
+
   // ---------- Preview ----------
   if ((phase === 'preview' || phase === 'adding') && meta) {
     const adding = phase === 'adding' || sending;
     const { allVisibleSelected, anyVisibleSelected } = visibleSelectionFlags(selected, visibleFiles);
-    // Writes land in the free-space path; in staging mode the SAF target must fit it too. Less the storage reserve.
-    const freeBytes = freeSpace ? admissionFree(freeSpace) : null;
-    const pendingNeed = pendingNeedOf(telemetry.torrents, downloads);
-    const stagingFactor = freeSpace?.mode === 'staging' ? 2 : 1;
-    const admission: AdmissionOutcome | null =
-      // A TorBox file list without sizes has nothing to measure against free space.
-      freeBytes !== null && selectedBytes > 0 && !(debridOn && !sizesKnown)
-        ? admit({
-            freeBytes,
-            pendingNeed,
-            stagingFactor,
-            selectionBytes: selectedBytes,
-          })
-        : null;
-    const doesntFit = admission?.result === 'DoesntFit';
     const room = admission ? roomBytes(admission, stagingFactor) : 0;
     const biggestFirst = () => {
       haptic('select');
@@ -1033,6 +1021,7 @@ export default function AddTorrentScreen() {
           onAll={selectAllVisible}
           onNone={selectNoneVisible}
           onBiggestFirst={biggestFirst}
+          onCheckAgain={recheckSpace}
         />
         {debridOn && !sizesKnown ? <Text style={styles.meta}>{debridCopy.sizeUnknown(debridName)}</Text> : null}
       </View>

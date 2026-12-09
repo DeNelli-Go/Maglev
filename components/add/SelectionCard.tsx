@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { FreeSpace } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { addTorrentFilterCopy, addTorrentSpaceCopy } from '../../constants/copy';
+import { addTorrentFilterCopy, addTorrentSpaceCopy, spaceCheckCopy } from '../../constants/copy';
 import { formatBytes } from '../../constants/format';
 import type { AdmissionOutcome } from '../../utils/admission';
 import { overBytes, roomBytes, showLimitBar } from '../../utils/addSpace';
@@ -29,6 +29,8 @@ interface Props {
   onAll: () => void;
   onNone: () => void;
   onBiggestFirst: () => void;
+  /** Reads free space again now; offered while the pick doesn't fit. */
+  onCheckAgain?: () => Promise<void>;
 }
 
 /**
@@ -51,6 +53,7 @@ export function SelectionCard({
   onAll,
   onNone,
   onBiggestFirst,
+  onCheckAgain,
 }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -118,7 +121,10 @@ export function SelectionCard({
             <Text style={[styles.verdictText, { color: verdict.tone === 'ok' ? colors.textMuted : toneColor }]}>{verdict.text}</Text>
           </View>
           {doesntFit ? (
-            <Button label={t.biggestFirst} variant="ghost" accessibilityLabel={t.biggestFirstHint} onPress={onBiggestFirst} />
+            <View style={styles.verdictActions}>
+              {onCheckAgain ? <Button label={spaceCheckCopy.checkAgain} variant="ghost" onPress={() => void onCheckAgain()} /> : null}
+              <Button label={t.biggestFirst} variant="ghost" accessibilityLabel={t.biggestFirstHint} onPress={onBiggestFirst} />
+            </View>
           ) : null}
         </View>
       ) : null}
@@ -229,6 +235,7 @@ const makeStyles = (c: ThemeColors) =>
     actions: { flexDirection: 'row' },
     verdictRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs, paddingRight: spacing.sm },
     verdict: { flex: 1, flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, minWidth: 160 },
+    verdictActions: { flexDirection: 'row', flexWrap: 'wrap' },
     verdictText: { ...type.body, flex: 1, fontSize: type.size.md },
     staging: { gap: spacing.xs, paddingRight: spacing.sm },
     stagingRow: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md },

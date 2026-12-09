@@ -9,6 +9,7 @@ import { banners, copiedCopy, mobileDataLine, notices, streamSheet } from '../..
 import { useCopied } from '../motion';
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
+import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
 import { Banner, Button, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
@@ -147,7 +148,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   }, [pageTitle, item?.pageTitle, probe?.title, item?.name, item?.pageUrl, pageUrl, item]);
 
   const variant = probe?.variants.find((v) => v.id === variantId) ?? null;
-  const { doesntFit, noSpace } = useDownloadAdmission(variant?.estBytes ?? null, phase === 'ready');
+  const space = useDownloadAdmission(variant?.estBytes ?? null, phase === 'ready', { estimate: true });
+  const { doesntFit } = space;
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
   const previewFolder = sortEnabled ? (variant && isAudioOnly(variant) ? sortFolders.music : sortFolders.videos) : null;
@@ -267,7 +269,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
         ) : null}
 
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
-        {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
+        <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
         {message ? <Banner tone="danger" title={message} /> : null}
 
         <View style={styles.actions}>

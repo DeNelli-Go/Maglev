@@ -39,7 +39,7 @@ use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, M
 use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
-    StallClock, SPEED_QUIET,
+    Space, StallClock, SPEED_QUIET,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};
@@ -413,8 +413,14 @@ fn refusal_event(r: Refusal) -> Event {
 
 /// Free bytes for a normal app on the file system holding `path` (the nearest existing parent when the folder is
 /// not created yet). `None` when it can't be read; callers then let the download go on.
-#[cfg(unix)]
 pub fn free_space(path: &Path) -> Option<u64> {
+    space_at(path).map(|s| s.free)
+}
+
+/// Free and total bytes of the file system holding `path` (the nearest existing parent when the folder is not
+/// created yet), for `rules::fits`: the total sets the storage reserve. `None` when it can't be read.
+#[cfg(unix)]
+pub fn space_at(path: &Path) -> Option<Space> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let mut p = path.to_path_buf();
@@ -431,11 +437,11 @@ pub fn free_space(path: &Path) -> Option<u64> {
         return None;
     }
     let bs = if st.f_frsize > 0 { st.f_frsize as u64 } else { st.f_bsize as u64 };
-    Some((st.f_bavail as u64).saturating_mul(bs))
+    Some(Space { free: (st.f_bavail as u64).saturating_mul(bs), total: (st.f_blocks as u64).saturating_mul(bs) })
 }
 
 #[cfg(not(unix))]
-pub fn free_space(_path: &Path) -> Option<u64> {
+pub fn space_at(_path: &Path) -> Option<Space> {
     None
 }
 

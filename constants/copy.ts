@@ -362,6 +362,22 @@ export const addTorrentSpaceCopy = {
     `${picked} picked. Room for ${room}.${over ? ' Over the room.' : ''}`,
 } as const;
 
+/**
+ * The "Not enough space" banner on the download sheets. The banner re-checks on its own (coming back to the app, every
+ * few seconds while it shows); Check again does it at once.
+ */
+export const spaceCheckCopy = {
+  checkAgain: 'Check again',
+  freeUp: 'Free up space',
+  /** Opens the download named in the body. */
+  openHolder: 'Open it',
+  /** The download holding the most space, and the rest when there are others. */
+  holder: (name: string, more: string, others: number, othersMore: string) =>
+    `${name} needs ${more} more${others > 0 ? `, and ${others === 1 ? '1 other download needs' : `${others} other downloads need`} ${othersMore}` : ''}.`,
+  /** Pausing it alone makes room: a paused download holds no space. */
+  pauseToFit: 'Pause it to download this first.',
+} as const;
+
 /** Labels for browser history: the screen, the suggestions, the clear sheet and its settings. */
 /** The full-screen address surface while the address bar is being edited. */
 export const addressCopy = {

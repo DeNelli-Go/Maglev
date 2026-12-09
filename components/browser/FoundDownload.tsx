@@ -9,6 +9,7 @@ import { haptic } from '../../constants/haptics';
 import { banners, foundTray, mobileDataLine, notices } from '../../constants/copy';
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
+import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
 import { buildDownloadHeaders } from './downloadHeaders';
 import { Banner, Button, TextField } from '../ui';
@@ -150,7 +151,8 @@ export function FoundDownloadSheet({
   }, [url, tries, probeUrl]);
 
   const size = probe?.size ?? t?.size ?? null;
-  const { doesntFit, noSpace } = useDownloadAdmission(size, phase === 'ready');
+  const space = useDownloadAdmission(size, phase === 'ready');
+  const { doesntFit } = space;
   const effectiveName = (name.trim() || probe?.name || t?.name || '').trim();
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
@@ -297,7 +299,7 @@ export function FoundDownloadSheet({
         <SaveToChoice value={sub} onChange={setSub} root={root} previewFolder={previewFolder} disabled={adding} />
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         {t.installer ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
-        {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
+        <NoSpaceBanner admission={space} leave={(go) => { dismiss(); afterSheetCloses(go); }} />
         {message ? <Banner tone="danger" title={message} /> : null}
         <View style={styles.actions}>
           <Button label="Cancel" variant="ghost" onPress={dismiss} disabled={adding || relinking} />

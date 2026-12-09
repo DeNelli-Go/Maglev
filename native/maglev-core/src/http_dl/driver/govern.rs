@@ -66,7 +66,7 @@ impl Downloads {
                 // Storage pauses clear on their own once the governance tag is gone and the space is back.
                 State::Paused(PauseReason::Storage) => {
                     let tagged = blocked.iter().any(|t| reason_for_tag(t) == PauseReason::Storage);
-                    if !tagged && fits(f.size, f.held, free_space(Path::new(&f.folder))) {
+                    if !tagged && fits(f.size, f.held, space_at(Path::new(&f.folder))) {
                         self.dispatch(&f.id, Event::GovClear(PauseReason::Storage));
                     }
                 }

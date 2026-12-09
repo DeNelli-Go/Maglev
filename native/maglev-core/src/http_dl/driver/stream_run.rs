@@ -708,8 +708,8 @@ impl Downloads {
         self.update(&id, |r, _| r.adopted = false);
         let held0: u64 = runs.iter().map(|r| r.bytes).sum();
         let done0: usize = runs.iter().map(|r| r.done).sum();
-        let free = tokio::task::block_in_place(|| free_space(&folder));
-        if !fits(est, held0, free) {
+        let space = tokio::task::block_in_place(|| space_at(&folder));
+        if !fits(est, held0, space) {
             self.dispatch(&id, Event::Enospc);
             return;
         }
@@ -1187,8 +1187,8 @@ impl Downloads {
             // The final size is unknown: stop when the free space drops below the reserve.
             if last_space.elapsed() >= SIDECAR_FLUSH {
                 last_space = Instant::now();
-                let free = tokio::task::block_in_place(|| free_space(c.folder));
-                if !fits(None, 0, free) {
+                let space = tokio::task::block_in_place(|| space_at(c.folder));
+                if !fits(None, 0, space) {
                     self.flush_stream_side(c, runs);
                     return TrackEnd::Fatal(Event::Enospc);
                 }
