@@ -26,7 +26,7 @@ export const FRAMES = [
     id: 'customize', l1: 'Make it', l2: 'yours',
     sub: 'Pick the look, then set how and when it downloads.',
     board: {
-      look: { mode: 'dim', accent: 'violet', font: 'retro' },
+      look: { mode: 'dim', accent: 'lime', font: 'retro' },
       phone: core.transfersScreen,
       panels: [settings.modePanel, settings.accentPanel, settings.fontPanel, settings.wifiOnlyPanel, settings.schedulePanel, settings.autoDownloadPanel],
     },
