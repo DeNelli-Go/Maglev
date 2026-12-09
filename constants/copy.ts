@@ -105,8 +105,6 @@ export const notices = {
     popup: 'Blocked a pop-up.',
     scheme: 'Blocked a link that opens another app.',
     permission: 'Blocked a request for your camera, mic or location.',
-    notFound: "Couldn't find this site. Check the address.",
-    redirectNotFound: "This site sent you to a missing page. Go back or retry.",
     drm: "This video is protected. Maglev can't save it.",
     blob: "This player streams in a way Maglev can't save.",
     /** Copying a file the page built itself (a Download or Export button). */
@@ -1220,6 +1218,7 @@ export const quickShareCopy = {
     lookingForVideo: 'Looking for a video on this page…',
     readingPlaylist: 'Reading the playlist…',
     stillReading: 'Still reading. Some sites take a while.',
+    downloadAfterRead: "Download saves it as soon as it's read.",
     gettingReady: 'Getting video support ready…',
     moreOptions: 'More options',
     pickQuality: 'Pick a quality',
@@ -1779,6 +1778,18 @@ export const blockedPageCopy = {
   tryAgain: 'Try again',
 } as const;
 
+/** The browser's own page for a load that failed. A title that says what happened, one line on what to do, Try again. */
+export const loadErrorCopy = {
+  notFound: { title: "Can't find this site", body: 'Check the address for typos, then try again.' },
+  redirectNotFound: { title: "Can't find where this link goes", body: 'The site sent you to an address that does not exist.' },
+  offline: { title: 'No connection', body: 'Check your Wi-Fi or mobile data, then try again.' },
+  timeout: { title: 'This site took too long', body: 'It may be down or slow. Try again in a moment.' },
+  refused: { title: "Can't connect to this site", body: "The site didn't accept the connection. It may be down." },
+  other: { title: "Couldn't open this page", body: 'Something stopped it from loading. Try again.' },
+  tryAgain: 'Try again',
+  goBack: 'Go back',
+} as const;
+
 /** Detail screens: when a download was added and when it finished. Unknown times hide their row. */
 export const timeRowsCopy = {
   started: 'Started',
@@ -2009,6 +2020,8 @@ export const signInCopy = {
  */
 export function videoReadErrorTitle(code: string | null | undefined, post = false): string {
   switch (code) {
+    case 'NETWORK':
+      return "You're offline";
     case 'READ_TIMEOUT':
       return 'The site took too long';
     case 'SITE_UNAVAILABLE':

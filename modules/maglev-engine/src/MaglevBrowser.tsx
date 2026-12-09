@@ -61,6 +61,8 @@ export type BrowserPageEvent = {
   visitExempt?: boolean;
   /** The last main-frame load was refused for its certificate (the page shown is the one before it). */
   sslRefused?: boolean;
+  /** The last main-frame load failed and no page came; stays true until the next load starts. */
+  loadFailed?: boolean;
 };
 
 /**
@@ -68,6 +70,13 @@ export type BrowserPageEvent = {
  * null when Maglev can't tell which). `couldntStart`: the first filter engine didn't come within two compile budgets.
  */
 export type BrowserBlockedPageEvent = { url: string; reason: 'list' | 'couldntStart'; list: string | null };
+
+/**
+ * A main-frame load failed. `notFound`: the name doesn't exist; `redirectNotFound`: a site sent you to a name that doesn't;
+ * `offline`: no connection; `timeout`: the site took too long; `refused`: the site didn't accept the connection; `other`.
+ */
+export type BrowserLoadErrorKind = 'notFound' | 'redirectNotFound' | 'offline' | 'timeout' | 'refused' | 'other';
+export type BrowserLoadErrorEvent = { url: string; kind: BrowserLoadErrorKind };
 
 export type BrowserFoundEvent = { items: FoundItem[] };
 /** `page` is the count for this page load; `total` is the count since the browser opened. */
@@ -192,6 +201,7 @@ export type MaglevBrowserProps = {
   onMediaHit?: (e: BrowserMediaHitEvent) => void;
   onReloadState?: (e: BrowserReloadStateEvent) => void;
   onBlockedPage?: (e: BrowserBlockedPageEvent) => void;
+  onLoadError?: (e: BrowserLoadErrorEvent) => void;
 };
 
 export type MaglevBrowserRef = {
@@ -269,6 +279,7 @@ type NativeProps = {
   onMediaHit?: (e: NativeEvent<BrowserMediaHitEvent>) => void;
   onReloadState?: (e: NativeEvent<BrowserReloadStateEvent>) => void;
   onBlockedPage?: (e: NativeEvent<BrowserBlockedPageEvent>) => void;
+  onLoadError?: (e: NativeEvent<BrowserLoadErrorEvent>) => void;
 };
 
 let Native: any = null;
@@ -287,7 +298,7 @@ const NativeBrowser: React.ComponentType<NativeProps & React.RefAttributes<Magle
 const NOT_AVAILABLE = "The browser isn't available in this build.";
 
 export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserProps>(function MaglevBrowser(
-  { onPage, onFound, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, ...rest },
+  { onPage, onFound, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
   ref,
 ) {
   const nativeRef = React.useRef<MaglevBrowserRef | null>(null);
@@ -348,6 +359,7 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
       onMediaHit={onMediaHit ? (e) => onMediaHit(e.nativeEvent) : undefined}
       onReloadState={onReloadState ? (e) => onReloadState(e.nativeEvent) : undefined}
       onBlockedPage={onBlockedPage ? (e) => onBlockedPage(e.nativeEvent) : undefined}
+      onLoadError={onLoadError ? (e) => onLoadError(e.nativeEvent) : undefined}
     />
   );
 });

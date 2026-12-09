@@ -1,3 +1,4 @@
+| Event | `onLoadError` | `{url, kind}`. A main-frame load failed and no page came. `kind` is `notFound`, `redirectNotFound` (a site's redirect pointed at a missing name), `offline` (no network that reaches the internet), `timeout`, `refused` or `other`. The screen shows its own page over WebView's raw one. `onPage` carries `loadFailed`, true until the next load starts, and the bar ends (`loading` false, `progress` 100). |
 # Engine boundary
 
 The exact line between the three layers: what TypeScript can call, what Kotlin passes to Rust, what comes back, and what the app tells the user when something fails.
