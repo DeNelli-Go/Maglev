@@ -1055,7 +1055,7 @@ export default function AddTorrentScreen() {
         {sendError}
         {addError && !debridView ? (
           addStopped ? (
-            <Banner tone="danger" title={empty.engineStopped.title} body={addError} actionLabel={START_ENGINE_LABEL} onAction={() => void startEngineAndRetry()} />
+            <Banner tone="danger" title={empty.engineStopped.title} body={addError} actionLabel={START_ENGINE_LABEL} onAction={() => void startEngineAndRetry()} actionBeside />
           ) : (
             <Banner tone="danger" title={banners.addTorrent.addFailed.title} body={addError} />
           )

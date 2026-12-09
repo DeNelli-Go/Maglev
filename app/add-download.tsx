@@ -891,6 +891,7 @@ export default function AddDownloadScreen() {
               body={addError}
               actionLabel={START_ENGINE_LABEL}
               onAction={() => void restartEngine().then((ok) => { if (ok) void startSite(); })}
+              actionBeside
             />
           ) : (
             <Banner tone="danger" title={addError} />
@@ -952,6 +953,7 @@ export default function AddDownloadScreen() {
               body={addError}
               actionLabel={START_ENGINE_LABEL}
               onAction={() => void restartEngine().then((ok) => { if (ok) void start(); })}
+              actionBeside
             />
           ) : (
             <Banner tone="danger" title={addError} />

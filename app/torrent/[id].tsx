@@ -1043,7 +1043,7 @@ export default function TorrentDetailScreen() {
       ) : null}
       {error ? (
         <View style={styles.block}>
-          <Banner tone="warning" title={banners.detail.updatesPaused.title} body={error} actionLabel="Retry" onAction={retry} />
+          <Banner tone="warning" title={banners.detail.updatesPaused.title} body={error} actionLabel="Retry" onAction={retry} actionBeside />
         </View>
       ) : null}
       {healthBanner ? (

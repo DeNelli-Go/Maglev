@@ -347,6 +347,7 @@ export function VideoWorkBanners() {
               body={j.title || j.url}
               actionLabel={C.cancelJob}
               onAction={() => void cancel(j.id)}
+              actionBeside
             />
           );
         }

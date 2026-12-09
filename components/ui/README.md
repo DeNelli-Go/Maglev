@@ -7,7 +7,7 @@ Theme-driven primitives. Import from `components/ui`. The full design guide is [
 - ListRow: settings and menu rows; trailing value + chevron, or an accessory such as Toggle.
 - Toggle: on/off. SegmentedControl: pick one of 2-5. Chip: filters and multi-select pills.
 - TextField: every text input (label, help, error, leading icon, clearable, `mono` for filenames and URLs). Never a bare `TextInput`.
-- Banner: inline status with an optional action (a title with one action and no body is one row). EmptyBlock: empty and error states.
+- Banner: inline status with an optional action (a title with one action and no body is one row; `actionBeside` keeps the button beside a body too). EmptyBlock: empty and error states.
 - ButtonPair: two short actions side by side at the end of a sheet or dialog (main action right, Cancel left).
 - Sheet: bottom sheet for pickers and forms. SectionHeader: group label. ProgressBar: transfers.
 - Screen: safe-area container with optional header. PressableScale: build custom pressables.

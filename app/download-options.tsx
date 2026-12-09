@@ -763,6 +763,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, pri
         body={addError}
         actionLabel={START_ENGINE_LABEL}
         onAction={() => void restartEngine().then((ok) => { if (ok) void download(); })}
+        actionBeside
       />
     ) : (
       <Banner tone="danger" title={addError} />

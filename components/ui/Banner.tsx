@@ -19,6 +19,12 @@ export interface BannerProps {
   /** Sits next to the action button, for example a "+2 more" button that belongs to this banner. */
   extraAction?: React.ReactNode;
   /**
+   * With a body, the button still sits beside the title and body rather than under them: for a notice that leads to
+   * one fix ("Notifications are off" Open settings). It drops under them when the title needs a third line or the
+   * body a fourth beside the button.
+   */
+  actionBeside?: boolean;
+  /**
    * The banner floats over other content, such as a web page. A tinted tone's fill is mostly see-through, so it gets a
    * solid surface underneath: the page doesn't show through the text and the tone's colour still reads.
    */
@@ -33,6 +39,8 @@ export interface BannerProps {
 const INLINE_MAX_CHARS = 90;
 /** In the one-row layout the title may take two lines next to the button; a third line moves the button under it. */
 const INLINE_MAX_LINES = 2;
+/** With `actionBeside`, the body may take three lines next to the button; a fourth moves the button under it. */
+const BESIDE_MAX_BODY_LINES = 3;
 
 const ICONS: Record<BannerTone, PixelIconName> = {
   info: 'about',
@@ -42,27 +50,34 @@ const ICONS: Record<BannerTone, PixelIconName> = {
   neutral: 'about',
 };
 
-export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDismiss, extraAction, floating, testID }: BannerProps) {
+export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDismiss, extraAction, actionBeside, floating, testID }: BannerProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const tint = { info: colors.download, warning: colors.warning, danger: colors.danger, success: colors.success, neutral: colors.textMuted }[tone];
   const surface = tone === 'neutral' ? { backgroundColor: colors.surface, borderColor: colors.border } : { backgroundColor: alpha(tint, 0.1), borderColor: alpha(tint, 0.4) };
   const hasAction = !!(actionLabel && onAction);
   // A short title with one button and no body is one row: icon, title, then the button on the right ("Tab closed." Undo).
-  // If the title needs more than two lines beside the button, the button drops under it. The choice sticks to that
-  // title, so the layout can't flip back and forth as the wider stacked title fits in fewer lines.
-  const [stackedTitle, setStackedTitle] = useState<string | null>(null);
-  const inline = hasAction && !body && !extraAction && title.length <= INLINE_MAX_CHARS && stackedTitle !== title;
+  // With actionBeside, a body joins the title beside the button. If the title needs more than two lines (or the body
+  // more than three) beside the button, the button drops under them. The choice sticks to that text, so the layout
+  // can't flip back and forth as the wider stacked text fits in fewer lines.
+  const textKey = body ? `${title}\n${body}` : title;
+  const [stackedKey, setStackedKey] = useState<string | null>(null);
+  const inline = hasAction && (!body || !!actionBeside) && !extraAction && title.length <= INLINE_MAX_CHARS && stackedKey !== textKey;
   const onTitleLayout = inline
     ? (e: TextLayoutEvent) => {
-        if (e.nativeEvent.lines.length > INLINE_MAX_LINES) setStackedTitle(title);
+        if (e.nativeEvent.lines.length > INLINE_MAX_LINES) setStackedKey(textKey);
+      }
+    : undefined;
+  const onBodyLayout = inline && body
+    ? (e: TextLayoutEvent) => {
+        if (e.nativeEvent.lines.length > BESIDE_MAX_BODY_LINES) setStackedKey(textKey);
       }
     : undefined;
   const actionRow = !inline && (hasAction || !!extraAction);
   const button = hasAction ? <Button label={actionLabel!} onPress={onAction} variant="secondary" /> : null;
   const banner = (
     <View
-      style={[styles.wrap, surface, !body && !actionRow && (inline || onDismiss) && styles.oneRow]}
+      style={[styles.wrap, surface, !body && !actionRow && (inline || onDismiss) && styles.oneRow, inline && !!body && styles.beside]}
       testID={testID}
       accessibilityRole={tone === 'danger' || tone === 'warning' ? 'alert' : undefined}
       accessibilityLiveRegion={tone === 'danger' ? 'assertive' : 'polite'}
@@ -73,7 +88,7 @@ export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDi
       <View style={styles.text}>
         <Text style={styles.title} onTextLayout={onTitleLayout}>{title}</Text>
         {/* Balanced line breaks: a two-line body splits evenly instead of leaving one word on the last line. */}
-        {body ? <Text style={styles.body} textBreakStrategy="balanced">{body}</Text> : null}
+        {body ? <Text style={styles.body} textBreakStrategy="balanced" onTextLayout={onBodyLayout}>{body}</Text> : null}
         {actionRow ? (
           <View style={styles.action}>
             {button}
@@ -104,6 +119,8 @@ const makeStyles = (c: ThemeColors) =>
     // One row (a title beside its button or dismiss target): everything centres on that target, and the card keeps a
     // 44 pt target inside 12 pt of padding instead of 16.
     oneRow: { alignItems: 'center', paddingVertical: spacing.md },
+    // Title and body beside the button: the icon and the button centre on the text block.
+    beside: { alignItems: 'center' },
     icon: { paddingTop: 1 },
     text: { flex: 1 },
     title: { ...type.bodyStrong, fontSize: type.size.base, color: c.text },

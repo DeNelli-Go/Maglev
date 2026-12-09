@@ -103,6 +103,7 @@ function NeedsAttention() {
           body={banners.settings.notificationsOff.body}
           actionLabel="Open settings"
           onAction={() => void Linking.openSettings()}
+          actionBeside
         />,
       );
     }
@@ -125,6 +126,7 @@ function NeedsAttention() {
           title={banners.settings.legacyStorageDenied.title}
           body={banners.settings.legacyStorageDenied.body}
           actionLabel="Grant access"
+          actionBeside
           onAction={() => void maglevEngine.requestLegacyStorage().then(refreshPermissions)}
         />,
       );
@@ -137,6 +139,7 @@ function NeedsAttention() {
           title={banners.storage.folderAccessLost.title}
           body={banners.storage.folderAccessLost.body}
           actionLabel="Pick again"
+          actionBeside
           onAction={() => router.push('/settings/storage')}
         />,
       );
@@ -148,6 +151,7 @@ function NeedsAttention() {
           title={banners.storage.appStorageFallback.title}
           body={banners.storage.appStorageFallback.body}
           actionLabel="Fix"
+          actionBeside
           onAction={() => router.push('/settings/storage')}
         />,
       );

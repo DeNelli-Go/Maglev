@@ -349,6 +349,7 @@ export default function FeedsScreen() {
             body={states[f.id]?.error}
             actionLabel="Retry"
             onAction={() => void loadOne(f)}
+            actionBeside
           />
         </View>
       ))}
