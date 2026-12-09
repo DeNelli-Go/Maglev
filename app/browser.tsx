@@ -1562,7 +1562,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           page in the column, not over it: a page's own heading would draw on top of an overlay. */}
       {relink.target ? (
         <View style={styles.relinkBanner}>
-          <Banner tone="info" title={RELINK.waitingBanner(relink.target.download.name)} actionLabel="Cancel" onAction={() => relink.end(false)} testID="relink-banner" />
+          <Banner
+            tone="info"
+            title={RELINK.waitingTitle}
+            body={RELINK.waitingBody(relink.target.download.name)}
+            actionLabel="Cancel"
+            onAction={() => relink.end(false)}
+            actionBeside
+            testID="relink-banner"
+          />
         </View>
       ) : null}
       <View style={styles.body} onLayout={(e: LayoutChangeEvent) => (pageWidth.value = e.nativeEvent.layout.width)}>
