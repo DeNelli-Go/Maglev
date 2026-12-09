@@ -29,7 +29,7 @@ One event could show up three times: a box above the Transfers list, a toast, an
 
 "Transfers on screen" means Maglev's activity is in front, the Transfers tab is focused, the **All** filter is on, there is no name filter and the list is scrolled no more than 48 dp from its top. Under another filter, a name filter or a scrolled list the rows and the toast may be out of sight, so it does not count. The screen tells Kotlin with `setTransfersOnScreen` (see [engine-boundary.md](../engine-boundary.md)); Kotlin also checks that its process is in front, so a flag left on by a crash never hides a notice.
 
-Only confirmations are skipped while Transfers is on screen: the adding progress, "Added …" and "N saved". A skipped one is never posted later, since the bar, the toast and the rows already said it. Everything on Needs you is always posted, on screen or not, because a row can be filtered out or scrolled away; storage full and a removed SD card stop every download, so they always reach the person.
+Only confirmations are skipped while Transfers is on screen: the adding progress, "Added …" and "N saved". A skipped one is never posted later, since the bar, the toast and the rows already said it. "N saved" is skipped only when nothing in the batch stopped or paused: those counts are posted, since the rows don't sum them up. A batch that went in whole between two of the screen's reads was never seen adding, so the screen gives it the "Added …" toast anyway (with no train). Everything on Needs you is always posted, on screen or not, because a row can be filtered out or scrolled away; storage full and a removed SD card stop every download, so they always reach the person.
 
 ## Rows for work that is a transfer-to-be
 
@@ -41,6 +41,8 @@ Only confirmations are skipped while Transfers is on screen: the adding progress
 | Downloading | shared videos still being read or added |
 | Errors | rows that ended with something to fix |
 | Seeding, Paused, Done | none (a finished batch is a toast, not a row) |
+
+Only the newest ended batch and the newest ended playlist keep a row, so results never stack, and a row already shown in an earlier app run is cleared on the next one. A row is never cleared while its Needs you notice is still in the shade (its Show details opens that queue), and one that ended before anyone saw it keeps its row.
 
 The name filter matches a row's title. A row has the transfer card's shape (surface, hairline, `radius.lg`), a name, one status line, a bar and at most three buttons.
 
@@ -74,7 +76,7 @@ Tap opens it in place: the items drop in one after another, each with its title,
 
 ### Dismissing
 
-Swipe it sideways. Past a third of its width it flies off and the list slides up; short of that it springs back. A toast says "Message bar hidden." with Undo for 4 s. While the train plays the bar can't be swiped (and the screen reader's hide action is off): it holds only the arrival then. If a swipe ends with the bar still shown (something new came at that moment), the card springs back. A swipe that hides nothing new gives no toast, so Undo never does nothing. Undo shows again only what that swipe hid; whatever was hidden before it, or came and went since, stays as it is now.
+Swipe it sideways. Past a third of its width it flies off and the list slides up; short of that it springs back. A toast says "Message bar hidden." with Undo for 4 s. While the train plays the bar can't be swiped (and the screen reader's hide action is off): it holds only the arrival then. If a swipe ends with the bar still shown (something new came at that moment), the card springs back. A swipe that hides nothing new gives no toast, so Undo never does nothing. Undo shows again only what that swipe hid; whatever was hidden before it, or came and went since, stays as it is now. A danger item (storage full, low space) is never hidden by a swipe: it stops every download, so the bar stays with that item alone, and the swipe hides the rest.
 
 Dismissing remembers the keys of the items it held. The bar comes back only when an item appears whose key was not held at the swipe, and then it shows everything it holds, so the set empties: what you see is on the bar again until it leaves or you swipe again (a copied link shown again beside a new batch stays when that batch ends). An item that leaves is forgotten from that set, so the same thing coming back later counts as new. Keys:
 
