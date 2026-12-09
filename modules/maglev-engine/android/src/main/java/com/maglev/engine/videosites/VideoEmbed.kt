@@ -175,10 +175,19 @@ object VideoEmbed {
      * States)"), for yt-dlp's code (`en`, `en-US`, `en-orig`, `pt-BR`).
      */
     internal fun language(code: String): Pair<String, String> {
-        val base = code.substringBefore('-').substringBefore('_').lowercase(Locale.ROOT)
+        // `-orig` is YouTube's own track in the video's first language. Locale would read `orig` as a script and name it
+        // "English (Orig)", so it is taken off here and said in words.
+        val original = code.endsWith("-orig", ignoreCase = true)
+        val plain = if (original) code.dropLast("-orig".length) else code
+        val base = plain.substringBefore('-').substringBefore('_').lowercase(Locale.ROOT)
         val iso3 = try { Locale.forLanguageTag(base).isO3Language } catch (_: MissingResourceException) { "" }
-        val tag = Locale.forLanguageTag(code.replace('_', '-'))
-        val name = tag.getDisplayName(Locale.getDefault()).takeIf { it.isNotBlank() && tag.language.isNotEmpty() } ?: code
+        val tag = Locale.forLanguageTag(plain.replace('_', '-'))
+        val shown = tag.getDisplayName(Locale.getDefault()).takeIf { it.isNotBlank() && tag.language.isNotEmpty() }
+        val name = when {
+            shown == null -> code
+            original -> "$shown (original)"
+            else -> shown
+        }
         return (iso3.takeIf { it.length == 3 } ?: "und") to name
     }
 
