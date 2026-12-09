@@ -840,7 +840,6 @@ function pickSmallestSingle(list: ExtractableSingle[]): ExtractableSingle | null
   return picked;
 }
 
-/** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in VideoSiteInfo.kt. */
 /** yt-dlp's `upload_date` (`20240501`) as `2024-05-01`, or null when it isn't eight digits. As `dateOf` in VideoSiteInfo.kt. */
 export function dateOf(raw: unknown): string | null {
   if (typeof raw !== 'string' || !/^\d{8}$/.test(raw.trim())) return null;
@@ -876,6 +875,7 @@ export function videoTagsOf(info: VideoSiteInfo): VideoTags {
   };
 }
 
+/** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in VideoSiteInfo.kt. */
 export function artistOf(r: Record<string, unknown>): string | null {
   if (Array.isArray(r.artists)) {
     const names = [...new Set(r.artists.filter((a): a is string => typeof a === 'string').map((a) => a.trim()).filter(Boolean))];
