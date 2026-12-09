@@ -54,7 +54,9 @@ The name filter matches a row's title. A row has the transfer card's shape (surf
 
 Remove is `videoWorkDismiss`, which also clears the queue's or job's notification. A tap on a queue row opens its details (Choose videos).
 
-A queue that ended with everything in never becomes a row: it gives one toast, then its record is forgotten after the Undo window, the same wait as before. The toast is raised once per queue per app run (a module-level set of ids), so tab switches and polls never repeat it, and only when Transfers saw it adding or its Undo is still open: one that ended out of sight with nothing to undo was already told by its notification. An undone batch is forgotten with no "Added" toast. Undo, from the bar, a row or the "Added" toast, always ends with a toast: "Removed the links you added.", or "Couldn't remove the links you added. Try again." with **Try again** when the engine refused (its window closed, or the call failed), since the downloads then keep running.
+A queue that ended with everything in never becomes a row: it gives one toast, then its record is forgotten after the Undo window, the same wait as before. The toast is raised once per queue per app run (a module-level set of ids), so tab switches and polls never repeat it, and only when Transfers saw it adding or its Undo is still open: one that ended out of sight with nothing to undo was already told by its notification. An undone batch is forgotten with no "Added" toast. Undo, from the bar, a row or the "Added" toast, always ends with a toast: "Removed the links you added.", or "Couldn't remove the links you added. Try again." with **Try again** when the call failed, since the downloads then keep running; that toast stays at least 5 s. Once the batch's window has ended (or the list can't be undone) the request is not retried: "Undo has ended. The links you added stay.", with no Try again. The "Added" toast offers Undo for exactly what is left of the window, and none when less than a second is left.
+
+While a kept notice runs (the swipe's Undo), every other notice waits in line instead of replacing it, and none is dropped: errors show first, a notice with a deadline (`expiresAt`, the "Added" toast's Undo) keeps only what is left of it or shows without its action once it has passed, and another kept or removal notice going at once leaves the line as it is. An error a swipe's notice pushes off the screen goes back in line for the rest of its time.
 
 The "Queued 8 links." toast on Add multiple is gone: the bar's adding item appears instead. A batch or playlist still adding has no row: the owner wants one container for it, and the bar already says it, so its buttons live on the bar's item (below).
 
@@ -64,21 +66,21 @@ The "Queued 8 links." toast on Add multiple is gone: the bar's adding item appea
 
 Items, in order:
 
-1. **Adding** — one per batch or playlist that is adding. Line "Adding 3 of 8 links" ("videos" for a playlist; "Adding 1 link" when there is one), with "Waiting for Wi-Fi" or "Waiting for the list before it" under it when that holds. Buttons: **Stop adding**, **Stop using my account** when the playlist uses one, **Undo** while the batch can be undone, **Show details**. After Undo it reads "Removing the links you added" with no buttons until that ends. Their progress together drives the rail. The count steps up one link at a time toward what the last read found (larger steps when it is far behind, as after coming back to Transfers), so it never jumps by a whole poll.
+1. **Adding** — one per batch or playlist that is adding. Line "Adding 3 of 8 links" ("videos" for a playlist; "Adding 1 link" when there is one), with "Waiting for Wi-Fi" or "Waiting for the list before it" under it when that holds. Buttons: **Stop adding**, **Stop using my account** when the playlist uses one, **Undo** while the batch can be undone, **Show details**. A swipe never hides it: it has no row, so these are its only controls while it runs. After Undo it reads "Removing the links you added" with no buttons until that ends. Their progress together drives the rail. The count steps up one link at a time toward what the last read found (larger steps when it is far behind, as after coming back to Transfers), so it never jumps by a whole poll.
 2. **Storage** — low space or storage full (`lowSpace.ts` and the `storage_full` block), with Free up space.
 3. **Held by** — each rule or schedule block (`utils/blocks/reasons.ts`), with its setting button.
 4. **Boost** — `boostStripModel`, with Stop boost, Change limit or Open settings.
 5. **Copied link** — the clipboard offer, with Download and Not now.
 
-The folded bar is one line: an icon for the first item, then the items' short labels joined with " · " (ellipsized). Danger items use `danger` text. A chevron on the right says it opens. The whole bar is the button (44 dp tall at least); a screen reader hears "Message bar, 3 items. Shows details." and gets an action to hide it.
+The folded bar is one line: an icon for the first item, then the items' short labels joined with " · " (ellipsized). Danger items use `danger` text. A chevron on the right says it opens. The whole bar is the button (44 dp tall at least); a screen reader hears "Message bar, 3 items. Shows details." and gets an action to hide it while something on it can be hidden. The header line is a live region ("assertive" while its first item is a danger one, "polite" otherwise), and the bar is announced when it gains an item.
 
 Tap opens it in place: the items drop in one after another, each with its title, one line and its buttons. Tap the header again to fold it.
 
 ### Dismissing
 
-Swipe it sideways. Past a third of its width it flies off and the list slides up; short of that it springs back. A toast says "Message bar hidden." with Undo for 5 s (`UNDO_BASE_MS`), and no other notice replaces it in that time: one raised meanwhile (a batch ending right after the swipe) waits until it ends (`keep` in `showNotice`). While the train plays the bar can't be swiped (and the screen reader's hide action is off): it holds only the arrival then. If a swipe ends with the bar still shown (something new came at that moment), the card springs back. A swipe that hides nothing new gives no toast, so Undo never does nothing. Undo shows again only what that swipe hid; whatever was hidden before it, or came and went since, stays as it is now. A danger item (storage full, low space) is never hidden by a swipe: it stops every download, so the bar stays with that item alone, and the swipe hides the rest.
+Swipe it sideways. Past a third of its width it flies off and the list slides up; short of that it springs back. A toast says "Message bar hidden." with Undo for 5 s (`UNDO_BASE_MS`), and no other notice replaces it in that time: one raised meanwhile (a batch ending right after the swipe) waits until it ends (`keep` in `showNotice`). While the train plays the bar can't be swiped (and the screen reader's hide action is off): it holds only the arrival then. A swipe hides what the bar held when the finger lifted, not what came during the fly-off; if it ends with the bar still shown (something new came at that moment), the card springs back. A swipe that hides nothing new gives no toast, so Undo never does nothing. Undo shows again only what that swipe hid; whatever was hidden before it, or came and went since, stays as it is now. A danger item (storage full, low space) and links being added are never hidden by a swipe: the first stops every download, the second holds the only Stop adding, so the bar stays with those items, and the swipe hides the rest. With only those on the bar it can't be swiped.
 
-Dismissing remembers the keys of the items it held. The bar comes back only when an item appears whose key was not held at the swipe, and then it shows everything it holds, so the set empties: what you see is on the bar again until it leaves or you swipe again (a copied link shown again beside a new batch stays when that batch ends). An item that leaves is forgotten from that set, so the same thing coming back later counts as new. Keys:
+Dismissing remembers the keys of the items it held. The bar comes back only when an item appears whose key was not held at the swipe, and then it shows everything it holds, so the set empties: what you see is on the bar again until it leaves or you swipe again (a copied link shown again beside a new batch stays when that batch ends). An item that has been gone for 3 s (`ABSENCE_GRACE_MS`) is forgotten from that set, so the same thing coming back later counts as new; one back sooner (a failed read, Boost idle between two files) is the same thing and stays hidden. A failed queue read keeps the last good lists instead of emptying them. Keys:
 
 | Item | Key |
 |---|---|
@@ -96,7 +98,7 @@ A 2 dp rail runs along the bar's bottom edge while something is being added, fil
 
 When a batch or playlist that the bar was showing as adding ends with everything in, the bar plays the arrival (about 1.6 s): the line becomes "All 8 links added" in `accentText` with a check, the rail fills with the accent, a small pixel maglev train (the brand's body, window band, nose, speed lines and rails from `components/brand/markPaths.ts`, drawn as 1 dp pixels, 19 dp tall) rides on the rail in the free lane right of the line's text: it comes in at the lane's left edge, clipped by a straight edge (not the card's round corner), glides right, docks just left of the chevron with one small overshoot, and four lime (`accent`) sparks pop up from its nose and fade. The check, the words and the chevron are never covered; a lane too short for the train shows none. Then the adding item goes; if nothing else holds, the bar folds away. The toast "Added all 8 links." comes at the same time. A batch that ended with problems has no train: its row stays.
 
-The arrival plays only while the bar is on screen and not dismissed, and only on Transfers in front.
+The arrival plays only while the bar is on screen and not dismissed, only on Transfers in front, and only when no other batch or playlist is still adding: "All 8 links added" and a full rail would stand over the other one's count. The toast still says it.
 
 ## Motion
 
@@ -106,7 +108,7 @@ The owner approved this motion for the message bar; it is the one place springs 
 |---|---|
 | Open, fold | Height and chevron on a spring (damping 18, stiffness 220): settles in about 450 ms with a small overshoot. The card fills the animated height, so its edge and the list move together, with no blank strip between them |
 | Items dropping in | Fade 150 ms and slide 6 dp down on the same spring, 40 ms apart |
-| Swipe | Follows the finger (Reanimated, gesture handler pan), tilts `dx / 60` degrees, fades to 30% at full width. Off while the train plays |
+| Swipe | Follows the finger (Reanimated, gesture handler pan), tilts `dx / 60` degrees, fades to 30% at full width. Off while the train plays and when nothing on the bar can be hidden |
 | Fly off | 220 ms ease-out to 1.3 × width, then the bar's height collapses 220 ms ease-out and the list slides up |
 | Spring back | Spring to 0 |
 | Rail | Width animates 220 ms ease-out to each new value |
@@ -161,4 +163,4 @@ The hash is `String.hashCode() and 0xFFFF` everywhere; the watch id is computed 
 
 ## The model
 
-[specs/message-bar](../../specs/message-bar/) checks the bar's rules with the poll, the swipe, Undo and the arrival interleaving: a new item always shows the bar, a dismissed bar stays away until something new comes, Undo brings back exactly what was hidden, and the bar is never drawn with nothing in it.
+[specs/message-bar](../../specs/message-bar/) checks the bar's rules with the poll, the swipe, Undo and the arrival interleaving: a new item always shows the bar, a dismissed bar stays away until something new comes (a thing that flickers out for a moment is not new), Undo brings back exactly what was hidden, storage full and links being added are never hidden, and the bar is never drawn with nothing in it.
