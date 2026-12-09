@@ -254,7 +254,9 @@ pub fn derive_state(i: StateInputs<'_>) -> TorrentState {
         return TorrentState::Queued;
     }
     if let Some(by) = i.paused_by {
-        return if by == PAUSED_BY_SEED_LIMIT {
+        // A seed-limit stop is a finished download. One that has something to download again (a file ticked
+        // since) is not done, and shows as paused until the engine releases it into the queue.
+        return if by == PAUSED_BY_SEED_LIMIT && i.finished {
             TorrentState::Completed
         } else {
             TorrentState::Paused
@@ -462,6 +464,14 @@ pub fn plan(facts: &[TorrentFacts], cfg: &SchedulerConfig, blocked: &[String]) -
         }
     }
     actions
+}
+
+/// A seed-limit stop (ratio, time or "Stop when done") whose torrent has something to download again, because a
+/// file was ticked after it finished: the tag is cleared and the torrent goes to the queue, so it downloads the new
+/// file and stops again when it is finished. Only a torrent librqbit has stopped (`Paused`) is judged: while it
+/// checks or restarts, librqbit's "finished" is not settled yet.
+pub fn releases_seed_stop(paused_by: Option<&str>, finished: bool, rq: RqState) -> bool {
+    paused_by == Some(PAUSED_BY_SEED_LIMIT) && !finished && rq == RqState::Paused
 }
 
 /// Wall-clock seeding time. `delta` is capped so a suspended process does not count the gap as seeding.
@@ -714,6 +724,30 @@ mod tests {
         let mut d = f("d", 1);
         d.ratio = 3.0;
         assert!(plan(&[d], &c, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_seed_limit_stop_with_a_new_file_to_download_is_released() {
+        assert!(releases_seed_stop(Some("seed_limit"), false, RqState::Paused));
+        assert!(!releases_seed_stop(Some("seed_limit"), true, RqState::Paused));
+        assert!(!releases_seed_stop(Some("seed_limit"), false, RqState::Initializing { paused: true }));
+        assert!(!releases_seed_stop(Some("seed_limit"), false, RqState::Error));
+        assert!(!releases_seed_stop(Some("user"), false, RqState::Paused));
+        assert!(!releases_seed_stop(None, false, RqState::Paused));
+    }
+
+    #[test]
+    fn an_unfinished_seed_limit_stop_is_not_shown_as_done() {
+        let i = StateInputs {
+            rq: RqState::Paused,
+            finished: false,
+            paused_by: Some("seed_limit"),
+            queued: false,
+            has_error: false,
+            resolving: false,
+        };
+        assert_eq!(derive_state(i), TorrentState::Paused);
+        assert_eq!(derive_state(StateInputs { finished: true, ..i }), TorrentState::Completed);
     }
 
     #[test]

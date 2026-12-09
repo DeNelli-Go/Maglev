@@ -52,7 +52,7 @@ use crate::priority::{
 };
 use crate::scheduler::{
     accumulate_seed_ms, carry_resolving_since, derive_state, finished_is_real, is_health_tag, is_waiting_for_peers,
-    no_peers_due, peer_timeout_ms, pending_view, plan, resolving_secs, stall_step, stops_when_done, StallInputs, uploaded_total, Action, RqState, StateInputs, TorrentFacts, TorrentState, HEALTH_FILES_CHANGED, HEALTH_FILES_FOREIGN, HEALTH_FILES_MISMATCH, HEALTH_FILES_MISSING, HEALTH_NO_PEERS,
+    no_peers_due, peer_timeout_ms, pending_view, plan, releases_seed_stop, resolving_secs, stall_step, stops_when_done, StallInputs, uploaded_total, Action, RqState, StateInputs, TorrentFacts, TorrentState, HEALTH_FILES_CHANGED, HEALTH_FILES_FOREIGN, HEALTH_FILES_MISMATCH, HEALTH_FILES_MISSING, HEALTH_NO_PEERS,
     HEALTH_STORAGE_FULL, HEALTH_STORAGE_UNAVAILABLE, PAUSED_BY_SEED_LIMIT, PAUSED_BY_USER,
 };
 use crate::readiness::{file_readiness, have_piece, torrent_bytes, FileBytes};

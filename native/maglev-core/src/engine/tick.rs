@@ -309,6 +309,14 @@ impl MaglevEngine {
                 }
                 let errored = m.last_error.is_some()
                     || (rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL));
+                // Kept in step with the settings every pass, so librqbit refuses upload the moment it finishes.
+                h.set_maglev_no_seed(stops_when_done(m.stop_when_done, cfg.stop_when_done));
+                // A file ticked after a seed-limit stop: it has something to download again, so the planner queues it
+                // instead of leaving it stopped, and it stops again once that file is in.
+                if releases_seed_stop(m.paused_by.as_deref(), stats.finished, rq) {
+                    m.paused_by = None;
+                    m.queued = true;
+                }
                 if matches!(rq, RqState::Live | RqState::Paused) {
                     let has_snapshot = self.filehealth.lock().has(&id);
                     match snapshot_step(has_snapshot, stats.finished, m.health.is_none()) {

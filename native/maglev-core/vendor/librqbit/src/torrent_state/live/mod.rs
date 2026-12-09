@@ -1078,6 +1078,12 @@ impl TorrentStateLive {
         Ok(())
     }
 
+    /// MAGLEV PATCH (hunk 32): no upload now, because the torrent is finished and set to stop when done.
+    /// The flag is read first, so a torrent that seeds never takes the piece lock for this.
+    pub(crate) fn maglev_no_seed_now(&self) -> bool {
+        self.shared.maglev_no_seed.load(Ordering::Acquire) && self.is_finished()
+    }
+
     // If we have all selected pieces but not necessarily all pieces.
     pub(crate) fn is_finished(&self) -> bool {
         self.get_hns().map(|h| h.finished()).unwrap_or_default()
@@ -1410,7 +1416,8 @@ impl PeerConnectionHandler for &'_ PeerHandler {
     }
 
     fn maglev_upload_allowed(&self) -> bool {
-        !self.maglev_mobile
+        // MAGLEV PATCH (hunk 32): a finished torrent set to stop when done sends nothing, to anyone.
+        !self.maglev_mobile && !self.state.maglev_no_seed_now()
     }
 
     fn maglev_on_connect_kind(&self, kind: ConnectionKind) {
@@ -1795,6 +1802,12 @@ impl PeerHandler {
         }
         if self.state.torrent().options.disable_upload() {
             anyhow::bail!("upload disabled, but peer requested a piece")
+        }
+        // MAGLEV PATCH (hunk 32): finished and set to stop when done. The request is dropped, as for a mobile peer;
+        // the writer's guard stops anything queued before the torrent finished.
+        if self.state.maglev_no_seed_now() {
+            trace!(?request, "dropping a piece request: finished and not seeding");
+            return Ok(());
         }
 
         let piece_index = match self.state.lengths.validate_piece_index(request.index) {

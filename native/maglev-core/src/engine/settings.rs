@@ -36,7 +36,17 @@ impl MaglevEngine {
         for h in self.handles() {
             let id = h.info_hash().as_string();
             self.apply_saved_limits(&id, &h);
+            self.apply_no_seed(&id, &h);
         }
+    }
+
+    /// Tells librqbit whether this torrent may upload once it is finished ("Stop when done"). librqbit then
+    /// refuses every piece request from the finishing piece on, so nothing is uploaded while the planner has not
+    /// stopped it yet. Config and metadata are read one after the other, never one inside the other.
+    pub(super) fn apply_no_seed(&self, id: &str, h: &Handle20) {
+        let global = self.config.lock().stop_when_done;
+        let own = self.meta.lock().get(id).and_then(|m| m.stop_when_done);
+        h.set_maglev_no_seed(stops_when_done(own, global));
     }
 
     /// `nativeSetTorrentLimits`: `{"down_bps":u64,"up_bps":u64}`, 0 = no limit. The session-wide limits still apply.
@@ -78,11 +88,19 @@ impl MaglevEngine {
                     meta.insert(&id, default_meta(h, now_secs()));
                 }
             }
-            if meta.update(&id, |m| m.stop_when_done = value).is_none() {
+            // A new user_gen drops whatever the pass running now planned for this torrent from the old choice.
+            let found = meta.update(&id, |m| {
+                m.stop_when_done = value;
+                m.user_gen = m.user_gen.wrapping_add(1);
+            });
+            if found.is_none() {
                 return Err(EngineError::not_found());
             }
         }
         self.save_meta();
+        if let Some(h) = &handle {
+            self.apply_no_seed(&id, h);
+        }
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
         Ok(())
     }
@@ -128,6 +146,9 @@ impl MaglevEngine {
             m.mark_dirty();
         }
         self.save_meta();
+        for h in self.handles() {
+            self.apply_no_seed(&h.info_hash().as_string(), &h);
+        }
         // Never: a torrent that gave up waiting for peers is released at once. Clearing
         // the tag the same way Keep trying does lets the planner resume it (or restarts a magnet's lookup).
         if peer_timeout_is_never(&self.config.lock()) {

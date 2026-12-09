@@ -206,6 +206,11 @@ pub struct ManagedTorrentShared {
     // Read when the torrent goes live; None means "use `options.ratelimits`".
     pub(crate) ratelimits_override: parking_lot::Mutex<Option<LimitsConfig>>,
 
+    // MAGLEV PATCH (hunk 32, "Stop when done"): once every selected piece is in, no piece data is sent to any peer.
+    // Read on every chunk the writer sends, so it holds from the finishing piece on, whatever the embedder's
+    // own planning loop is doing.
+    pub(crate) maglev_no_seed: std::sync::atomic::AtomicBool,
+
     /// The web seeds (BEP 19) of the torrent.
     pub(crate) web_seeds: crate::webseed::WebSeeds, // MAGLEV PATCH (webseed backport)
     // MAGLEV PATCH (T1): tracker list edited by the user (see MAGLEV_PATCH.md).
@@ -297,6 +302,17 @@ impl ManagedTorrent {
         if let Some(live) = self.live() {
             live.set_ratelimits(cfg);
         }
+    }
+
+    /// MAGLEV PATCH (hunk 32): `true` stops all upload of this torrent once it is finished: no peer is unchoked
+    /// after that, piece requests are dropped, and chunks already queued are not written. Downloading is untouched.
+    pub fn set_maglev_no_seed(&self, on: bool) {
+        self.shared.maglev_no_seed.store(on, Ordering::Release);
+    }
+
+    /// MAGLEV PATCH (hunk 32): the value `set_maglev_no_seed` last stored.
+    pub fn maglev_no_seed(&self) -> bool {
+        self.shared.maglev_no_seed.load(Ordering::Acquire)
     }
 
     /// MAGLEV PATCH (T3): the announce URLs this torrent uses now, sorted. It is the edited list when

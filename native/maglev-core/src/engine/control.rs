@@ -124,6 +124,8 @@ impl MaglevEngine {
                 return Err(EngineError::new(err.code, err.message));
             }
         }
+        // Read before the metadata lock: the two locks are never held one inside the other.
+        let stop_globally = self.config.lock().stop_when_done;
         {
             let mut meta = self.meta.lock();
             if let Some(hh) = &h {
@@ -132,7 +134,6 @@ impl MaglevEngine {
                 }
             }
             let finished_now = h.as_ref().map(|hh| real_finished(hh, &hh.stats())).unwrap_or(false);
-            let stop_globally = self.config.lock().stop_when_done;
             let found = meta
                 .update(&id, |m| {
                     m.last_error = None;
@@ -149,7 +150,9 @@ impl MaglevEngine {
                         m.allowed_anyway = true;
                         m.allowed_anyway_seeding = finished_now;
                     }
-                    if m.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) {
+                    // The waiver is for sharing past a limit; a torrent with something left to download has not
+                    // reached one, so its limits stay in force for when it finishes.
+                    if m.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) && finished_now {
                         m.limits_waived = true;
                     }
                     m.paused_by = None;
@@ -210,6 +213,7 @@ impl MaglevEngine {
                 // The re-added torrent is a new handle; give it its saved settings back.
                 self.apply_saved_order(id, &new_handle);
                 self.apply_saved_limits(id, &new_handle);
+                self.apply_no_seed(id, &new_handle);
                 self.apply_saved_trackers(id, &new_handle);
                 Ok(())
             }
