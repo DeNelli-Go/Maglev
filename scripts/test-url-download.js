@@ -91,7 +91,7 @@ async function main() {
   check('checksum offers Remove, not Retry', kinds(err('CHECKSUM_MISMATCH')) === 'remove');
   check('permission offers Pick folder again then Retry', kinds(err('PERMISSION')) === 'pickFolder,retry' && copy.downloadStatus(err('PERMISSION')).lead === "Maglev can't write to that folder.");
   check('network offers Retry', kinds(err('NETWORK')) === 'retry');
-  check('5xx offers Retry, 404 offers Remove', kinds(err('HTTP_STATUS', { httpStatus: 503 })) === 'retry' && kinds(err('HTTP_STATUS', { httpStatus: 404 })) === 'remove' && kinds(err('HTTP_STATUS', { httpStatus: 429 })) === 'retry');
+  check('5xx and 404 both offer Retry', kinds(err('HTTP_STATUS', { httpStatus: 503 })) === 'retry' && kinds(err('HTTP_STATUS', { httpStatus: 404 })) === 'retry' && kinds(err('HTTP_STATUS', { httpStatus: 429 })) === 'retry');
   check('unknown code is a generic retry', kinds(err('WHATEVER')) === 'retry' && copy.downloadStatus(d({ state: 'error', error: null })).lead === 'Something went wrong');
   check('offline pause', copy.downloadStatus(d({ state: 'paused', pausedBy: 'offline' })).lead === 'No internet connection' && copy.downloadAction(d({ state: 'paused', pausedBy: 'offline' })) === null);
   check('folder gone pause offers Pick folder again', copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).lead === 'Folder not available' && copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).tone === 'danger' && /SD card/.test(copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).text) && kinds(d({ state: 'paused', pausedBy: 'storage_unavailable' })) === 'pickFolder');
@@ -258,7 +258,7 @@ async function main() {
   check('stalled error reads plainly and retries', copy.downloadStatus(err('STALLED')).lead === 'The server stopped sending data.' && kinds(err('STALLED')) === 'retry');
   check('finished offers Open', kinds(d({ state: 'finished' })) === 'open' && copy.downloadAction(d({ state: 'finished' })).label === 'Open');
   check('NO_APP text', copy.openFailureText('NO_APP', 'x') === 'No app on this phone can open this file.');
-  check('other open errors keep their message', copy.openFailureText('INTERNAL', 'Boom') === 'Boom' && copy.openFailureText(undefined) === "Couldn't open that file.");
+  check('other open errors get the plain line, never the engine text', ['INTERNAL', 'ENGINE_UNAVAILABLE', 'WHATEVER', undefined].every((c) => copy.openFailureText(c) === "Couldn't open that file."));
   check('AUTH_REQUIRED error asks for the link again', copy.downloadStatus(err('AUTH_REQUIRED')).lead === 'This link needs you to sign in again. Paste the link again.' && kinds(err('AUTH_REQUIRED')) === 'newLink' && copy.needsNewLink(err('AUTH_REQUIRED')));
   check('codes match exactly', kinds(err('STALLED_X')) === 'retry' && copy.downloadStatus(err('STALLED_X')).lead === 'x');
 

@@ -2575,6 +2575,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     ["file icon", "file type", "icon", "icons", "media", "video", "audio", "kind of file", "transfers", "downloads"],
   ),
   e(
+    "browser-links-in-group",
+    "Open links in this group",
+    "browser-general",
+    "Browser · General",
+    ["tab groups", "group", "groups", "links", "new tab", "tabs", "browser"],
+    "Tabs",
+  ),
+  e(
     "browser-dark-pages",
     "Dark pages",
     "browser-general",
@@ -2803,6 +2811,22 @@ const ALL_SETTINGS: SettingEntry[] = [
     undefined,
   ),
   e(
+    "video-sites-playlist-folders",
+    "Playlists get their own folder",
+    "video-sites",
+    "Video sites",
+    ["playlist", "album", "folder", "subfolder", "own folder", "youtube playlist", "jiosaavn", "music album", "organize", "group"],
+    undefined,
+  ),
+  e(
+    "video-sites-playlist-numbering",
+    "Number files in playlist order",
+    "video-sites",
+    "Video sites",
+    ["playlist", "album", "number", "numbered", "order", "track number", "01", "file names", "sort by position"],
+    undefined,
+  ),
+  e(
     "video-sites-sign-in",
     "Sites that use your account",
     "video-sites",
@@ -2945,7 +2969,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "General",
     "browser",
     "Browser",
-    ["search engine", "text size", "zoom", "dark pages", "desktop site", "settings"],
+    ["search engine", "text size", "zoom", "dark pages", "desktop site", "tab groups", "settings"],
     "Browsing",
   ),
   e(

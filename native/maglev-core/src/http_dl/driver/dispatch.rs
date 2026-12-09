@@ -145,7 +145,7 @@ impl Downloads {
                 });
             }
             State::NeedsLink => {
-                rec.error = Some(needs_link_info(rec.status, rec.needs_login, rec.link_login));
+                rec.error = Some(needs_link_info(rec.status, rec.needs_login, rec.link_login, rec.from_read));
             }
             State::Downloading | State::Queued | State::Resolving | State::Verifying | State::Finished => {
                 rec.error = None;

@@ -2,6 +2,7 @@
   "expo": {
     "extra": {
       "homepage": "https://harshdayal.dev/maglev",
+      "canInstallApks": true,
       "privacyUrl": "https://harshdayal.dev/maglev/privacy"
     },
     "name": "Maglev",

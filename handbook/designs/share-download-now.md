@@ -85,7 +85,7 @@ Alternatives considered for Ask each time:
 | Use 1080p | Always one step. | Breaks `NoDownloadWithoutQuality` and silently overrides a setting the user chose. |
 | Grey out Download right away while Ask is on | Nothing surprising at share time. | Two settings lock each other; harder to explain than a caption. |
 
-**When the read has only one kind.** The card already switches itself when a read has only pictures or only sound: an audio-only page (SoundCloud) saves as audio whatever Save as says, and a video with no sound saves as video. The job must do the same. Today it does not: tap Download on the card while it still reads a SoundCloud link with Save as on Video and the job ends on "Maglev can't save this video" (`VideoJobs.add` asks `VideoSiteInfo.pick` for a picture row and gets none). That is a 1.3 bug, and the first unit of this work fixes it for both the card's job and this one.
+**When the read has only one kind.** The card already switches itself when a read has only pictures or only sound: an audio-only page (SoundCloud) saves as audio whatever Save as says, and a video with no sound saves as video. Links from a music site (YouTube Music, SoundCloud, JioSaavn) start on Audio whatever Save as says, and the Save as row says so; an album, set or curated playlist from one is a playlist, so Download right away opens Choose videos for it. The job must do the same. Today it does not: tap Download on the card while it still reads a SoundCloud link with Save as on Video and the job ends on "Maglev can't save this video" (`VideoJobs.add` asks `VideoSiteInfo.pick` for a picture row and gets none). That is a 1.3 bug, and the first unit of this work fixes it for both the card's job and this one.
 
 ## The confirmation
 
@@ -141,7 +141,7 @@ Undo must be one function, `VideoJobs.cancel(c, id)`, with the job-file step und
 | # | What was shared | Outcome |
 |---|---|---|
 | S1 | One video on a known video site (`VideoHosts.videoPage` matches, not a playlist), not from a web page, notifications on, quality not Ask (or Save as is Audio) | Job written; bar "Adding to Maglev". |
-| S2 | A YouTube playlist link (`VideoHosts.isYouTubePlaylist`) | Card (playlist card, Choose videos). Always: a playlist always needs a choice. |
+| S2 | A playlist, album or set link (`VideoHosts.isPlaylist`: a YouTube playlist, a SoundCloud set, a YouTube Music or JioSaavn album) | Card (playlist card, Choose videos). Always: a playlist always needs a choice. |
 | S3 | A video that is part of a playlist (`watch?v=…&list=…`) | S1: the one video. The card's "Get the playlist" is not offered, as no card shows. |
 | S4 | Video quality is Ask each time and Save as is Video | Card. |
 | S5 | A link from a web page (`ACTION_VIEW` with `CATEGORY_BROWSABLE`) | Card, in its "Read this video" state, as today. |

@@ -3,7 +3,8 @@ import { useRouter } from 'expo-router';
 import { maglevEngine, type DebridService, type EngineResult } from 'maglev-engine';
 import { useEngineActions } from '../../context/EngineContext';
 import { debridDetailCopy, debridFailText, type DebridRowActionKind } from '../../utils/debridCopy';
-import { openFailureText, SHARE_FAILED_TEXT, OPEN_FOLDER_FAILED_TEXT } from '../../utils/downloadCopy';
+import { SHARE_FAILED_TEXT, OPEN_FOLDER_FAILED_TEXT } from '../../utils/downloadCopy';
+import { openWithHelp } from '../../utils/openFile';
 import type { DebridRow } from '../transfers/model';
 
 export interface DebridActions {
@@ -52,14 +53,13 @@ export function useDebridActions(): DebridActions {
       const done = row.children.filter((d) => d.state === 'finished' && !d.fileMissing);
       if (done.length === 0) return false;
       // One file opens or shares itself; several open their folder.
-      const res =
-        done.length === 1
-          ? share
-            ? await maglevEngine.shareDownload(done[0].id)
-            : await maglevEngine.openDownload(done[0].id)
-          : await maglevEngine.openDownloadFolder(done[0].id);
+      if (done.length === 1 && !share) {
+        const id = done[0].id;
+        return openWithHelp(() => maglevEngine.openDownload(id), { showNotice, showFolder: () => maglevEngine.openDownloadFolder(id) });
+      }
+      const res = done.length === 1 ? await maglevEngine.shareDownload(done[0].id) : await maglevEngine.openDownloadFolder(done[0].id);
       if (!res.ok) {
-        showNotice({ message: done.length > 1 ? OPEN_FOLDER_FAILED_TEXT : share ? SHARE_FAILED_TEXT : openFailureText(res.code) });
+        showNotice({ message: done.length > 1 ? OPEN_FOLDER_FAILED_TEXT : SHARE_FAILED_TEXT });
       }
       return res.ok;
     },

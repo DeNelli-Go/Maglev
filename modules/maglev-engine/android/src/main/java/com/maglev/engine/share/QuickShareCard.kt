@@ -267,7 +267,8 @@ class QuickShareCard(
         top.addView(tile, LinearLayout.LayoutParams(dp(48), dp(48)))
         val text = LinearLayout(context)
         text.orientation = LinearLayout.VERTICAL
-        text.addView(label(s.title, 17f, palette.text, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.MIDDLE })
+        // Android only honours a middle ellipsis on one line (on two it cuts mid-word with no dots), and the end of a file name is its type.
+        text.addView(label(s.title, 17f, palette.text, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
         s.detail?.let { text.addView(label(it, 13f, palette.muted).apply { setPadding(0, dp(4), 0, 0); maxLines = 2; ellipsize = TextUtils.TruncateAt.END }) }
         top.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(12) })
         body.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })

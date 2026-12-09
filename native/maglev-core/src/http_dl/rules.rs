@@ -750,6 +750,11 @@ pub fn has_secret_query(url: &str) -> bool {
     let Ok(u) = reqwest::Url::parse(url) else {
         return false;
     };
+    u.query_pairs().any(|(k, _)| is_secret_key(&k))
+}
+
+/// Does this query key look like it names a token or a signature (`has_secret_query`)?
+pub fn is_secret_key(key: &str) -> bool {
     const WORDS: [&str; 22] = [
         "token", "secret", "password", "passwd", "pwd", "signature", "sig", "credential", "credentials", "session",
         "sessionid", "apikey", "key", "auth", "authorization", "jwt", "sas", "expires", "expire", "sign",
@@ -757,13 +762,11 @@ pub fn has_secret_query(url: &str) -> bool {
         "hm", "rlkey",
     ];
     const PARTS: [&str; 5] = ["token", "apikey", "signature", "secret", "password"];
-    u.query_pairs().any(|(k, _)| {
-        let k = k.to_ascii_lowercase();
-        k.starts_with("x-amz-")
-            || k.starts_with("x-goog-")
-            || PARTS.iter().any(|p| k.contains(p))
-            || k.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| WORDS.contains(&w))
-    })
+    let k = key.to_ascii_lowercase();
+    k.starts_with("x-amz-")
+        || k.starts_with("x-goog-")
+        || PARTS.iter().any(|p| k.contains(p))
+        || k.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| WORDS.contains(&w))
 }
 
 #[cfg(test)]

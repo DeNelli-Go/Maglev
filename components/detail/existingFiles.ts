@@ -35,6 +35,8 @@ export interface SheetRow {
   /** `different` shows a cross, `done` a tick, `bar` a bar with `percent`. */
   state: 'different' | 'done' | 'bar';
   percent?: number;
+  /** Words beside the bar in place of the percent: a stream track counts its parts ("212 of 530 parts"). */
+  count?: string;
 }
 
 export interface ExistingSheet {
@@ -94,7 +96,9 @@ export function partRows(d: DownloadSnapshot): SheetRow[] {
   return (d.existing?.tracks ?? []).map((t) => {
     const percent = t.total > 0 ? Math.min(100, Math.floor((t.done / t.total) * 100)) : 0;
     const label = t.role === 'video' ? C.part.picture : t.role === 'audio' ? C.part.sound : C.part.whole;
-    return { label, state: percent >= 100 ? 'done' : 'bar', percent };
+    const row: SheetRow = { label, state: percent >= 100 ? 'done' : 'bar', percent };
+    if (t.unit === 'parts') row.count = C.part.parts(t.done, t.total);
+    return row;
   });
 }
 

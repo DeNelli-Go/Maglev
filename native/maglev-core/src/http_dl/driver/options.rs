@@ -104,6 +104,10 @@ pub struct DownloadOptions {
     pub audio_artist: Option<String>,
     /// A picture file in the app's own storage (the thumbnail as JPEG) to embed as the cover. Kotlin shrinks it to fit.
     pub audio_cover_path: Option<String>,
+    /// A folder named for the playlist or album this file is part of. It goes inside the type folder when the download is
+    /// sorted by type (`Videos/<name>`), else inside the download folder. Cleaned like a type folder's name; a name
+    /// that cleans to nothing means no folder.
+    pub subfolder: Option<String>,
     /// Written into an M4A as its album and track number. MP3 and Opus files carry only the title, artist and cover.
     pub audio_album: Option<String>,
     pub audio_track: Option<u32>,
