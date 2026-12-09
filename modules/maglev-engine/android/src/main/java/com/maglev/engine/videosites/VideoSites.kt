@@ -739,13 +739,18 @@ object VideoSites {
 
     /**
      * A read with your account ended on an error: YouTube's rotation warning sets the stale flag; a refusal sets it for
-     * YouTube, and for the browser source drops the site's "signed in here" record, so the next block offers Sign in first.
+     * YouTube, and for the browser source drops the site's "signed in here" record and, for a site with a login cookie,
+     * sets that site's stale flag, so the next block offers Sign in first.
      */
     private fun afterRefusal(context: Context, site: String, source: SignInSource, e: VideoSitesException) {
         try {
             val refused = e.code == SIGN_IN_REFUSED
             if (site == SignInSites.YOUTUBE && (e.stale || refused)) noteStale(context, true)
-            if (refused && source == SignInSource.BROWSER) SignInStore.dropHere(context, listOf(site))
+            if (refused && source == SignInSource.BROWSER) {
+                SignInStore.dropHere(context, listOf(site))
+                // A login-cookie site still has its cookie in the jar after a refusal, so the cookie alone can't say "signed in" again.
+                if (SignInSites.loginCookieName(site) != null) SignInStore.setLoginStale(context, site, true)
+            }
         } catch (_: Throwable) {
             // The flag is a hint for the next block; the read's own error is what matters.
         }

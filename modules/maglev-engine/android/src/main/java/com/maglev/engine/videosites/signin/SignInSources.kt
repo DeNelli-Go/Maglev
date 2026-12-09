@@ -51,11 +51,11 @@ object SignInSources {
     /**
      * "Maglev knows the browser is signed in" (decision 16, without the file): for `youtube.com`, yt-dlp's auth-cookie check
      * passes on the jar and the stale flag is clear; for a site with a login cookie (Instagram's `sessionid`), the jar has
-     * it; for any other site, the "signed in here" record is set and the jar still has cookies for it. Cookies from visiting a site never count.
+     * it and the site's stale flag is clear (a refused read sets it; a sign-in that changes the cookie clears it); for any other site, the "signed in here" record is set and the jar still has cookies for it. Cookies from visiting a site never count.
      */
     private fun browserKnown(c: Context, site: String, jar: List<Cookie>): Boolean =
         if (site == SignInSites.YOUTUBE) SignInCookies.hasYoutubeAuth(jar) && !SignInStore.ytStale(c)
-        else if (SignInSites.loginCookieName(site) != null) SignInCookies.hasLoginCookie(jar, site)
+        else if (SignInSites.loginCookieName(site) != null) SignInCookies.hasLoginCookie(jar, site) && !SignInStore.loginStale(c, site)
         else SignInStore.hasHere(c, site) && jar.isNotEmpty()
 
     private fun jarOrEmpty(site: String, available: Boolean): List<Cookie> =
@@ -101,7 +101,7 @@ object SignInSources {
         val covers = info?.sites?.contains(site) == true
         val unreadable = covers && info?.unreadable == true
         val fileOk = covers && !unreadable
-        val stale = yt && SignInStore.ytStale(c)
+        val stale = if (yt) SignInStore.ytStale(c) else SignInStore.loginStale(c, site)
         val browserOk = !dirty && browserKnown(c, site, jar)
         val status = when {
             dirty -> if (fileOk) Status.FILE else Status.PRIVATE
