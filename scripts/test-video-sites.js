@@ -371,7 +371,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       lockEnd > 0 && /VideoWork\.delete\(c, id\)/.test(cancel.slice(0, lockEnd)) && /recentAdds\.remove\(id\)/.test(cancel.slice(0, lockEnd)) &&
         /VideoSites\.cancel\(holderOf\(id\)\)/.test(cancel.slice(lockEnd)) && /EngineHost\.removeDownload\(dl, deleteFiles = true\)/.test(cancel.slice(lockEnd)));
     check('an add remembers its download for Undo, and a video already in Transfers by page link is not added again',
-      /remember\(id, it\)/.test(jobs) && /if \(inTransfers\(url, audio != null\)\) \{ fail\(c, id, DUPLICATE\)/.test(jobs));
+      /remember\(id, it\)/.test(jobs) && /if \(inTransfers\(url, audio != null\)\) \{ alreadyIn\(c, id\)/.test(jobs) && /private fun alreadyIn[\s\S]{0,400}VideoWork\.delete\(c, id\)/.test(jobs));
     check('the duplicate check runs again inside the lock right before the add, and Undo measures its window from the tap, not from getting the lock',
       /state"\) != "adding"\) return false[\s\S]{0,400}inTransfers\(url, audio != null\)[\s\S]{0,200}AudioAdd\.add/.test(jobs) && /val tapped = System\.currentTimeMillis\(\)[\s\S]{0,200}synchronized\(VideoWork\.lock\)[\s\S]{0,900}tapped - it\.at < RECENT_ADD_MS/.test(jobs));
     check('a remembered add is kept past the Undo window, so another job\'s add cannot drop it while Undo waits for the lock', /recentAdds\.entries\.removeIf \{ now - it\.value\.at > RECENT_ADD_MS \* 4 \}/.test(jobs));

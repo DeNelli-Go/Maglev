@@ -87,8 +87,12 @@ export function VideoWorkBanners() {
       setJobs([]);
       return;
     }
+    // A "failed" job whose code is DUPLICATE is left from a build that treated "already in Transfers" as a failure.
+    // It is no failure: forget it, so its red line never stays across restarts.
+    const stale = res.jobs.filter((j) => j.state === 'failed' && j.code === 'DUPLICATE');
+    for (const j of stale) void maglevEngine.videoWorkDismiss(j.id);
     setQueues(res.queues);
-    setJobs(res.jobs);
+    setJobs(stale.length ? res.jobs.filter((j) => !stale.includes(j)) : res.jobs);
   }, []);
 
   // Polls only while this screen is in front.

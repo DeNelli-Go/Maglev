@@ -408,7 +408,7 @@ object VideoJobs {
         }
         // The engine's own duplicate check compares file links, and a video site's file links change on every read, so a
         // video already in Transfers is found by its page link and kind instead.
-        if (inTransfers(url, audio != null)) { fail(c, id, DUPLICATE); return false }
+        if (inTransfers(url, audio != null)) { alreadyIn(c, id); return false }
         // The picture is fetched before the lock, so a slow thumbnail never holds what the lock protects.
         val cover = if (audio?.wantsCover == true) CoverFetch.fetch(c, info.thumbnail) else null
         try {
@@ -417,7 +417,7 @@ object VideoJobs {
                 if (fresh.optString("state") != "adding") return false
                 // Another job for this page link may have added it since the check above: one live job at a time is not
                 // enough when a failed job is retried beside a new share, so look again right before the add.
-                if (inTransfers(url, audio != null)) { fail(c, id, DUPLICATE); return false }
+                if (inTransfers(url, audio != null)) { alreadyIn(c, id); return false }
                 val res = if (audio != null) {
                     AudioAdd.add(info, audio, url, null, cover)
                 } else {
@@ -427,10 +427,12 @@ object VideoJobs {
                 when {
                     res["ok"] == true -> {
                         VideoWork.delete(c, id)
+                        clearFailedFor(c, url, id)
                         (res["id"] as? String)?.let { remember(id, it) }
                     }
+                    res["code"] == DUPLICATE -> alreadyIn(c, id)
                     else -> {
-                        val ended = if (res["code"] == "DUPLICATE") DUPLICATE else (res["code"] as? String) ?: VideoSites.FAILED
+                        val ended = (res["code"] as? String) ?: VideoSites.FAILED
                         markFailed(fresh, ended)
                         VideoWork.save(c, fresh)
                         // Posted under the lock Cancel deletes under, so a cancelled job can't get its alert back.
@@ -468,6 +470,34 @@ object VideoJobs {
         // Undo landed while the queue was being written (the job file was already gone): the queue must not run on.
         if (cancelled && queue != null) PlaylistQueue.takeBack(c, queue)
         return false
+    }
+
+    /**
+     * The video is already in Transfers: that is an answer, not a failure. The job ends with the "Already in Maglev"
+     * notice and leaves no failed line behind (a red "Couldn't add the video" that no later download would clear).
+     */
+    private fun alreadyIn(c: Context, id: String) {
+        synchronized(VideoWork.lock) {
+            val j = VideoWork.load(c, id) ?: return
+            val url = j.optString("url")
+            // Posted before the delete, under the lock Cancel deletes under, so a cancelled job gets no notice.
+            notify(c, j, DUPLICATE, null)
+            VideoWork.delete(c, id)
+            clearFailedFor(c, url, id)
+        }
+    }
+
+    /** A video that went in settles every earlier failed job for the same page link: its line and notice are stale. */
+    private fun clearFailedFor(c: Context, url: String, exceptId: String) {
+        synchronized(VideoWork.lock) {
+            VideoWork.all(c).filter {
+                it.optString("kind") == "job" && it.optString("state") == "failed" && it.optString("id") != exceptId &&
+                    VideoWork.pageLinkMatches(it.optString("url"), url)
+            }.forEach {
+                VideoWork.delete(c, it.optString("id"))
+                VideoNotices.cancel(c, it.optString("id"))
+            }
+        }
     }
 
     private fun remember(jobId: String, downloadId: String) = keep(jobId, RecentAdd(downloadId, System.currentTimeMillis()))
