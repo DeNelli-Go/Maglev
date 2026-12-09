@@ -2561,6 +2561,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     ["swipe", "gesture", "slide", "pause", "resume", "remove", "delete", "transfers", "downloads", "list"],
   ),
   e(
+    "appearance-vibration",
+    "Vibration",
+    "interface",
+    "Appearance",
+    ["vibration", "haptic", "haptics", "buzz", "vibrate", "feedback"],
+  ),
+  e(
     "appearance-file-icons",
     "Show file type icons in Transfers",
     "interface",
