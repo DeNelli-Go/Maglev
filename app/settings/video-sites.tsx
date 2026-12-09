@@ -55,7 +55,7 @@ export default function VideoSitesSettings() {
   const [signedSites, setSignedSites] = useState<string[]>([]);
   const { permissionStatus, refreshPermissions } = useMaglevEngine();
   // Unknown until the first read: treated as on, so the caption doesn't flash a warning.
-  // A blocked Problems channel counts as off too: a failure after the bar would have nowhere to show, so every share
+  // A blocked Needs you channel counts as off too: a failure after the bar would have nowhere to show, so every share
   // opens the card.
   const permissionGranted = permissionStatus ? permissionStatus.notifications === 'granted' : true;
   const alertsBlocked = permissionStatus?.videoAlerts === 'denied';
@@ -105,7 +105,9 @@ export default function VideoSitesSettings() {
         {prefs.shareAction === 'download' && !notificationsOn ? (
           <ListRow
             title={videoSitesCopy.shareAction.turnOnNotifications}
-            onPress={() => void maglevEngine.openNotificationSettings(permissionGranted ? 'problems' : 'completed')}
+            // Kotlin opens Maglev's own notification page while they are off as a whole, else the Needs you channel;
+            // coming back re-reads both, so the caption and the share card follow at once.
+            onPress={() => void maglevEngine.openNotificationSettings('problems')}
             accessibilityHint="Opens Android settings"
           />
         ) : null}

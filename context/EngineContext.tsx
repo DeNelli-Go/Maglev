@@ -73,6 +73,61 @@ export interface EngineNotice {
   message: string;
   actionLabel?: string;
   onAction?: () => void;
+  /**
+   * Stays its whole time: a notice raised meanwhile waits until it ends instead of replacing it. For an Undo raised by
+   * the person's own swipe, which another notice arriving a moment later (a batch ending) would otherwise swap away
+   * before it can be tapped.
+   */
+  keep?: boolean;
+  /** Something failed: while notices wait in line, an error shows before any other, and none is ever dropped. */
+  error?: boolean;
+  /**
+   * When its action stops working (a batch's Undo window ends, in ms since the epoch). One that waited past it shows
+   * without its action; one that waited less keeps only what is left. A notice without it gets its whole time.
+   */
+  expiresAt?: number;
+}
+
+/** A notice waiting in line, its time on screen, and when it was raised. */
+interface WaitingNotice {
+  next: Omit<EngineNotice, 'id'>;
+  ms: number;
+  at: number;
+}
+
+/** A notice with an action shows for at least this long, or the action is gone before it can be tapped. */
+const MIN_NOTICE_MS = 1000;
+/** The most notices that wait in line; past it the oldest that is not an error goes. */
+const MAX_WAITING = 6;
+
+/**
+ * Puts a notice in line (at its front when [first]). The same words already waiting are not told twice, unless either
+ * has an action: two batches of the same size read alike, and each one's Undo must survive.
+ */
+export function enqueueNotice(queue: WaitingNotice[], w: WaitingNotice, first = false): void {
+  if (queue.some((q) => q.next.message === w.next.message && !q.next.onAction && !w.next.onAction)) return;
+  if (first) queue.unshift(w);
+  else queue.push(w);
+  while (queue.length > MAX_WAITING) {
+    const drop = queue.findIndex((q) => !q.next.error);
+    if (drop < 0) break;
+    queue.splice(drop, 1);
+  }
+}
+
+/**
+ * Takes the next notice out of line, errors first, with the time it gets now: one with a deadline keeps only what is
+ * left of it, or loses its action once too little is left. Null when nothing waits.
+ */
+export function nextWaiting(queue: WaitingNotice[], now: number, plainMs: number): { next: Omit<EngineNotice, 'id'>; ms: number } | null {
+  if (queue.length === 0) return null;
+  const err = queue.findIndex((q) => q.next.error);
+  const [w] = queue.splice(err >= 0 ? err : 0, 1);
+  if (w.next.expiresAt == null) return { next: w.next, ms: w.ms };
+  const left = w.next.expiresAt - now;
+  if (left >= MIN_NOTICE_MS) return { next: w.next, ms: Math.min(w.ms, left) };
+  const { actionLabel: _label, onAction: _action, expiresAt: _end, ...plain } = w.next;
+  return { next: plain, ms: plainMs };
 }
 
 type TapKind = Extract<PendingKind, 'pause' | 'resume'>;
@@ -435,19 +490,61 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const lastSave = useRef(0);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const showNotice = useCallback((next: Omit<EngineNotice, 'id'>, autoDismissMs: number | null = ERROR_NOTICE_MS) => {
+  // The kept notice on screen (its id), the notices that wait for it to end, and the notice on screen with its time.
+  const noticeHold = useRef<number | null>(null);
+  const noticeQueue = useRef<WaitingNotice[]>([]);
+  const noticeShown = useRef<WaitingNotice & { id: number } | null>(null);
+  const putNotice = useCallback((next: Omit<EngineNotice, 'id'>, autoDismissMs: number | null) => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     noticeTimer.current = null;
     const id = ++noticeSeq.current;
     setNotice({ ...next, id });
+    noticeHold.current = next.keep && autoDismissMs != null ? id : null;
+    noticeShown.current = autoDismissMs != null ? { id, next, ms: autoDismissMs, at: Date.now() } : null;
     if (autoDismissMs != null) {
-      noticeTimer.current = setTimeout(() => setNotice((n) => (n && n.id === id ? null : n)), autoDismissMs);
+      noticeTimer.current = setTimeout(() => {
+        setNotice((n) => (n && n.id === id ? null : n));
+        if (noticeHold.current === id) noticeHold.current = null;
+      }, autoDismissMs);
     }
   }, []);
+
+  // Whenever the screen has no notice, the next waiting one shows: after a kept notice's time, a dismiss, or a removal's
+  // Undo clearing itself.
+  useEffect(() => {
+    if (notice) return;
+    noticeShown.current = null;
+    noticeHold.current = null;
+    const w = nextWaiting(noticeQueue.current, Date.now(), ERROR_NOTICE_MS);
+    if (w) putNotice(w.next, w.ms);
+  }, [notice, putNotice]);
+
+  const showNotice = useCallback((next: Omit<EngineNotice, 'id'>, autoDismissMs: number | null = ERROR_NOTICE_MS) => {
+    const now = Date.now();
+    const cur = noticeShown.current;
+    const left = cur ? cur.ms - (now - cur.at) : 0;
+    // Holds on screen: a kept notice (a swipe's Undo) and an error still in its time. A plain timed notice waits in
+    // line behind them, and behind anything already waiting, so a stream of toasts cannot starve the line or push an
+    // error off before it is read. An error, a kept notice and a removal's Undo (no timeout, it clears itself by id)
+    // still go at once.
+    const held = noticeHold.current != null || (!!cur?.next.error && left > 0);
+    if (!next.keep && !next.error && autoDismissMs != null && (held || noticeQueue.current.length > 0)) {
+      enqueueNotice(noticeQueue.current, { next, ms: autoDismissMs, at: now });
+      return;
+    }
+    // What goes at once never drops an error: one it replaces goes back to the front of the line for the rest of its
+    // time. An error also takes the slot from a swipe's Undo, which comes back after it with what is left of its own
+    // time rather than making a failed Pause or Remove wait the whole Undo window.
+    if (cur && left >= MIN_NOTICE_MS && (cur.next.error || (cur.next.keep && next.error))) {
+      enqueueNotice(noticeQueue.current, { next: cur.next, ms: left, at: now }, true);
+    }
+    putNotice(next, autoDismissMs);
+  }, [putNotice]);
 
   const dismissNotice = useCallback(() => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     noticeTimer.current = null;
+    noticeHold.current = null;
     setNotice(null);
   }, []);
 
@@ -797,7 +894,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const endTap = useCallback(
     (group: number, ok: boolean, failure?: string) => {
       updatePending((m) => (ok ? confirmGroup(m, group) : dropGroup(m, group)));
-      if (!ok && failure) showNotice({ message: failure });
+      if (!ok && failure) showNotice({ message: failure, error: true });
     },
     [updatePending, showNotice]
   );
@@ -852,7 +949,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const label = nameOf(id);
       const { res, last } = await sendTap(id, 'pause');
       if (!last) return true; // a later tap took over; it reports for the burst
-      if (!res.ok) showNotice({ message: notices.engine.pauseFailed(label) });
+      if (!res.ok) showNotice({ message: notices.engine.pauseFailed(label), error: true });
       return res.ok;
     },
     [nameOf, sendTap, showNotice]
@@ -950,9 +1047,9 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const failedAt = results.slice(0, ids.length).findIndex((ok) => !ok);
       if (failedAt >= 0) {
         const failed = results.slice(0, ids.length).filter((ok) => !ok).length;
-        showNotice({ message: failed === 1 ? notices.engine.removeFailed(names[failedAt]) : notices.engine.removeFailedMany(failed) });
+        showNotice({ message: failed === 1 ? notices.engine.removeFailed(names[failedAt]) : notices.engine.removeFailedMany(failed), error: true });
       } else if (failedDl.length > 0) {
-        showNotice({ message: failedDl.length === 1 ? notices.engine.removeFailed(names[ids.length]) : notices.engine.removeFailedMany(failedDl.length) });
+        showNotice({ message: failedDl.length === 1 ? notices.engine.removeFailed(names[ids.length]) : notices.engine.removeFailedMany(failedDl.length), error: true });
       }
     },
     [showNotice, dropFromLive, beginTap, endTap]
@@ -1204,7 +1301,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const downloadCall = useCallback(
     async (label: string, call: () => Promise<EngineResult>) => {
       const res = await call();
-      if (!res.ok) showNotice({ message: res.debugMessage || notices.engine.downloadActionFailed(label) });
+      if (!res.ok) showNotice({ message: res.debugMessage || notices.engine.downloadActionFailed(label), error: true });
       return res.ok;
     },
     [showNotice]

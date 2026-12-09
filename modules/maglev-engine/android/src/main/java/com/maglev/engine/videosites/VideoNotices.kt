@@ -1,6 +1,5 @@
 package com.maglev.engine.videosites
 
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -11,67 +10,73 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.maglev.engine.R
 import com.maglev.engine.service.MaglevTorrentService
+import com.maglev.engine.service.NoticeGate
+import com.maglev.engine.service.Notifications
 import com.maglev.engine.share.ShareHandoff
 import org.json.JSONObject
 
 /**
  * Notifications for video work that runs with no screen open: the playlist queue's progress and result, and (with the
- * Quick card) a background job that couldn't add its video. A failure is never silent: it posts here with the reason
- * and one action, and Transfers keeps a line for it until dismissed, so notifications being off still can't hide it.
+ * Quick card) a background job that couldn't add its video. A failure is never silent: Transfers keeps a row for it
+ * until it's removed, so notifications being off still can't hide it, and it always posts here with the reason and
+ * one action.
  *
- * Progress goes on the quiet Transfers channel. An ending with something that went wrong goes on "Problems"; an ending
- * where every video was added goes on "Completed".
+ * Progress goes on the quiet Downloading channel, a result that needs you on Needs you, and a plain "Added …" on
+ * Finished, silently, for 10 seconds. While Transfers is on screen the progress and "Added …" are not posted: the
+ * message bar and the toast say them (handbook/designs/message-bar.md).
  */
 object VideoNotices {
-    const val CH_PROBLEMS = "maglev_problems"
-    private const val CH_TRANSFERS = "transfers"
-    private const val CH_COMPLETED = "completed"
+    private const val CH_TRANSFERS = Notifications.CH_TRANSFERS
+    private const val CH_COMPLETED = Notifications.CH_COMPLETED
+    private const val CH_NEEDS_YOU = Notifications.CH_NEEDS_YOU
 
     /**
      * The one id every "Added …" confirmation shares, so a new batch replaces the last one instead of leaving another
-     * notice in the shade. It sits outside [idFor]'s band (8000 and up) and the other fixed ids, so it can't collide.
+     * notice in the shade. Below every hashed band and apart from the other fixed ids.
      */
     const val ID_ADDED = 4100
 
-    /** How long a plain confirmation stays: it asks for nothing, and the download already shows in Transfers. */
+    /** How long a plain confirmation stays: it asks for nothing, and the downloads already show in Transfers. */
     const val ADDED_TIMEOUT_MS = 10_000L
 
     /** One notification per queue or job, so its progress, then its result, replace each other in place. */
-    fun idFor(workId: String): Int = 8000 + (workId.hashCode() and 0x3FFF)
+    fun idFor(workId: String): Int = Notifications.banded(Notifications.VIDEO_BAND, workId)
 
     /** The result notice's id: the one shared [ID_ADDED] for a plain confirmation, the queue's own otherwise. */
     fun resultId(queueId: String, allAdded: Boolean): Int = if (allAdded) ID_ADDED else idFor(queueId)
 
     /**
+     * The ids of Maglev's notices in the shade now, read once per list so Transfers knows which ended queue still has
+     * its Needs you notice up. Null when Android can't say.
+     */
+    fun showingIds(c: Context): Set<Int>? = try {
+        (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).activeNotifications.map { it.id }.toSet()
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
      * True when a job's failure would reach the user: Maglev's notifications are on (POST_NOTIFICATIONS granted on
-     * Android 13 and later, and not turned off) and the Problems channel isn't blocked. A share with Download right away
+     * Android 13 and later, and not turned off) and the Needs you channel isn't blocked. A share with Download right away
      * on checks this first; without it, a failure after the bar would only be a line in Transfers, so the card opens.
      */
     fun canPost(c: Context): Boolean = try {
         if (!NotificationManagerCompat.from(c).areNotificationsEnabled()) {
             false
-        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            true
         } else {
             ensureChannel(c)
-            val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            (nm.getNotificationChannel(CH_PROBLEMS)?.importance ?: NotificationManager.IMPORTANCE_NONE) != NotificationManager.IMPORTANCE_NONE
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                true
+            } else {
+                val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                (nm.getNotificationChannel(CH_NEEDS_YOU)?.importance ?: NotificationManager.IMPORTANCE_NONE) != NotificationManager.IMPORTANCE_NONE
+            }
         }
     } catch (t: Throwable) {
         false
     }
 
-    fun ensureChannel(c: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(CH_PROBLEMS) != null) return
-        nm.createNotificationChannel(
-            NotificationChannel(CH_PROBLEMS, "Problems", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "A video Maglev couldn't add, and why"
-            },
-        )
-        com.maglev.engine.service.Notifications.ensureChannels(c)
-    }
+    fun ensureChannel(c: Context) = Notifications.ensureChannels(c)
 
     /** Opens [route] in the app through the one-shot store, like every other notification tap. */
     private fun open(c: Context, route: String, code: Int): PendingIntent = PendingIntent.getActivity(
@@ -95,8 +100,12 @@ object VideoNotices {
 
     fun queueRoute(queueId: String) = "choose-videos?queue=" + Uri.encode(queueId)
 
-    /** "Adding 3 of 24…" with Stop adding, while the queue runs. */
+    /** "Adding 3 of 24…" with Stop adding, while the queue runs and Transfers isn't on screen (its row says it there). */
     fun queueProgress(c: Context, queueId: String, at: Int, total: Int) {
+        if (NoticeGate.screenShows(c)) {
+            cancel(c, queueId)
+            return
+        }
         post(
             c, idFor(queueId),
             NotificationCompat.Builder(c, CH_TRANSFERS)
@@ -113,28 +122,40 @@ object VideoNotices {
         )
     }
 
-    /** The queue's result: "Added 22 of 24. 2 couldn't be downloaded." with Show details. */
+    /**
+     * The queue's result. Everything in: "Added all 8 links." on Finished, silent, gone after 10 s, under the one shared
+     * [ID_ADDED]. Something to fix: "Added 22 of 24. 2 couldn't be downloaded." on Needs you with Show details, until
+     * handled. While Transfers is on screen the confirmation is not posted (the toast says it), and the progress goes.
+     */
     fun queueEnded(c: Context, q: JSONObject) {
         val id = q.optString("id")
+        val state = q.optString("state")
         val counts = QueueText.counts(q)
         // An Undo ends with the app's own notice; nothing is posted for it.
-        if (q.optString("state") == "undone") return
-        val state = q.optString("state")
+        if (state == "undone") {
+            cancel(c, id)
+            return
+        }
         val allAdded = QueueText.allAdded(state, counts)
-        val problem = counts.added < counts.total
-        val b = NotificationCompat.Builder(c, if (problem) CH_PROBLEMS else CH_COMPLETED)
-            .setSmallIcon(if (problem) android.R.drawable.stat_sys_warning else R.drawable.ic_tile_maglev)
+        // Only the confirmation is skipped while Transfers shows it; a result that needs you is always posted, since
+        // its row can be filtered out or scrolled away.
+        if (allAdded && NoticeGate.screenShows(c)) {
+            cancel(c, id)
+            return
+        }
+        val nid = resultId(id, allAdded)
+        val b = NotificationCompat.Builder(c, if (allAdded) CH_COMPLETED else CH_NEEDS_YOU)
+            .setSmallIcon(if (allAdded) R.drawable.ic_tile_maglev else android.R.drawable.stat_sys_warning)
             .setContentTitle(QueueText.result(state, counts, q.optBoolean("batch")))
             .setAutoCancel(true)
-            .setCategory(if (problem) NotificationCompat.CATEGORY_ERROR else NotificationCompat.CATEGORY_STATUS)
-            .setContentIntent(open(c, queueRoute(id), resultId(id, allAdded)))
-            .addAction(0, "Show details", open(c, queueRoute(id), resultId(id, allAdded) + 1))
-        // A notice that only says everything was added is confirmation, not work: it goes by itself, and a later
-        // batch's confirmation takes its place under the same id. A result that needs the user keeps its queue's id.
-        if (allAdded) b.setTimeoutAfter(ADDED_TIMEOUT_MS)
-        post(c, resultId(id, allAdded), b.build())
-        // The confirmation has an id of its own, so the queue's own progress notice has to go by hand. A result that
-        // needs the user keeps the queue's id and replaces that progress in place.
+            .setCategory(if (allAdded) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_ERROR)
+            .setContentIntent(open(c, queueRoute(id), nid))
+            .addAction(0, "Show details", open(c, queueRoute(id), nid + 1))
+        // A confirmation is not work: it goes by itself, quietly, and a later batch's takes its place.
+        if (allAdded) b.setSilent(true).setTimeoutAfter(ADDED_TIMEOUT_MS)
+        post(c, nid, b.build())
+        // The confirmation has an id of its own, so the queue's progress notice goes by hand. A result that needs you
+        // keeps the queue's id and replaces that progress in place.
         if (allAdded) cancel(c, id)
     }
 
@@ -158,7 +179,7 @@ object VideoNotices {
      * the job's line until it's dismissed.
      */
     fun jobFailed(c: Context, jobId: String, title: String, body: String, actionLabel: String?, route: String?, retry: Boolean) {
-        val b = NotificationCompat.Builder(c, CH_PROBLEMS)
+        val b = NotificationCompat.Builder(c, CH_NEEDS_YOU)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle(title)
             .setContentText(body)

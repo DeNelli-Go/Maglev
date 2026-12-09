@@ -148,6 +148,11 @@ async function main() {
   check('add link: the recognised-link line is no hook below the early returns', /const recognised = recognisedLink\(text\);/.test(srcOf('app/add-download.tsx')));
   check('morph button: the resting height grows with the label', /rest\.value = Math\.max\(BUTTON_H/.test(srcOf('components/ui/MorphButton.tsx')));
   check('copy: the announcement goes to screen readers', /announceForAccessibility/.test(srcOf('components/motion/useCopied.ts')));
+  const messageBar = srcOf('components/transfers/MessageBar.tsx');
+  check('message bar: its content measures on its own, so the height never settles short or at nothing', /content: \{ position: 'absolute'/.test(messageBar) && /<View onLayout=\{onLayout\} style=\{styles\.content\}>/.test(messageBar));
+  check('message bar: with Remove animations on, the height is set at once', /if \(reduce\) height\.value = target;/.test(messageBar) && /entering=\{reduce \? undefined/.test(messageBar));
+  check('message bar: the train runs only in the lane right of the text', /onLayout=\{onLaneLayout\}/.test(messageBar) && /<BarTrain[^>]*left=\{lane\.x\}/.test(messageBar));
+  check('message bar: the hide Undo is kept, only an error takes its slot and it comes back after', /keep: true,\s*\},\s*UNDO_BASE_MS/.test(srcOf('components/transfers/useMessageBar.ts')) && /const held = noticeHold\.current != null/.test(srcOf('context/EngineContext.tsx')) && /cur\.next\.keep && next\.error/.test(srcOf('context/EngineContext.tsx')));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);

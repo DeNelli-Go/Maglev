@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, Linking, RefreshControl, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, Linking, RefreshControl, StyleSheet, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { FlashList } from '@shopify/flash-list';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,7 +22,6 @@ import { cardIconModel, type SubtitleTarget } from '../../components/subtitles/f
 import { recallTarget, stateFor } from '../../components/subtitles/stateStore';
 import { RefreshTrain } from '../../components/transfers/RefreshTrain';
 import { HIDDEN_SPINNER_OFFSET } from '../../constants/touches';
-import { ClipboardChip } from '../../components/transfers/ClipboardChip';
 import { AddMenuSheet } from '../../components/add/AddMenuSheet';
 import { ClearFinishedSheet } from '../../components/transfers/ClearFinishedSheet';
 import { DeleteSheet } from '../../components/transfers/DeleteSheet';
@@ -32,16 +31,19 @@ import { TransfersMenuSheet } from '../../components/transfers/TransfersMenuShee
 import { SortSheet } from '../../components/transfers/SortSheet';
 import { TeachingEmptyState } from '../../components/transfers/TeachingEmptyState';
 import { FILTERS, TransferFilter, countByFilter, debridMatchesFilter, downloadMatchesFilter, finishedTransfers, isHeldByFiles, magnetHash, matchesFilter, mergeTransfers, sortTorrents, splitDebridChildren, type DebridRow, type TransferItem } from '../../components/transfers/model';
-import { Banner, Button, EmptyBlock, IconButton, TextField } from '../../components/ui/index';
+import { Button, EmptyBlock, IconButton, TextField } from '../../components/ui/index';
 import { ProgressMotionContext, type ProgressMotion } from '../../components/ui/ProgressBar';
 import { steadyResolvingSecs } from '../../components/transfers/snapshots';
 import { lowSpaceWarning, usableFreeOf, type LowSpaceWarning } from '../../components/transfers/lowSpace';
-import { BlockBanner } from '../../components/transfers/BlockBanner';
-import { BoostStrip } from '../../components/transfers/BoostStrip';
-import { VideoWorkBanners } from '../../components/transfers/VideoWorkBanners';
+import { MessageBar, type Arrival } from '../../components/transfers/MessageBar';
+import { useMessageBar } from '../../components/transfers/useMessageBar';
+import { batchCanUndo, useVideoWork } from '../../components/transfers/useVideoWork';
+import { WorkRows, filterRows, rowShown, useWorkRows } from '../../components/transfers/WorkRows';
+import { TRAIN_MS } from '../../components/brand/BarTrain';
+import { batchUndoWindowMs } from '../../utils/undoWindow';
 import { BlockContextProvider, queueLimitOf, useActiveBlocks } from '../../utils/blocks/useActiveBlocks';
 import * as DocumentPicker from 'expo-document-picker';
-import { maglevEngine, openQuickShare, type DownloadSnapshot } from 'maglev-engine';
+import { maglevEngine, openQuickShare, type DownloadSnapshot, type VideoQueue } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
 import { useEngineActions, useEngineState, useEngineTelemetry, type TransferTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
@@ -54,7 +56,7 @@ import type { DownloadAction } from '../../utils/downloadCopy';
 import { BulkVerb, bulkSummary, selectionKey, splitSelection } from '../../utils/bulkSummary';
 import { useSearchPrefs } from '../../utils/prefs/search';
 import { TransferSort, loadTransferSort, saveTransferSort, useTransferNameLines } from '../../utils/prefs/transfers';
-import { empty, notices, playCopy, transfersMenuCopy } from '../../constants/copy';
+import { empty, messageBarCopy, notices, playCopy, transfersMenuCopy } from '../../constants/copy';
 import { clipboardRoute, clipboardUsesCard } from '../../constants/clipboardCopy';
 import { dismissClip, isDismissedClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
@@ -73,6 +75,41 @@ const LIST_END = 96;
 
 /** How often free space is read while Transfers is on screen. */
 const FREE_SPACE_EVERY_MS = 30_000;
+
+/** The arrival's line, rail and train last as long as the train's run (glide, dock, sparks), then the bar folds. */
+const ARRIVAL_HOLD_MS = TRAIN_MS;
+
+/** How long a "went in" toast without Undo stays; one with Undo stays for exactly what is left of the batch's window. */
+const ADDED_TOAST_MS = 4000;
+/** Less than this left of the batch's Undo window and the toast offers no Undo. */
+const UNDO_TOAST_MIN_MS = 1000;
+
+/** How far down the list may be scrolled and still count as at its top: the rows for links being added sit there. */
+const AT_TOP_DP = 48;
+
+/**
+ * Tells Kotlin whether Transfers is what the person sees, so the adding progress, "Added …" and "N saved" notices
+ * never repeat what the screen already shows (handbook/designs/message-bar.md). [shows] is false under another
+ * filter, a name filter or a list scrolled down, since the rows and toasts may then be out of sight. Kotlin also
+ * checks its process is in front, so a missed "false" never hides one, and it never skips a Needs you notice.
+ */
+function useTransfersOnScreen(shows: boolean) {
+  useEffect(() => {
+    const say = (state: string | null | undefined) => void maglevEngine.setTransfersOnScreen(shows && state === 'active').catch(() => {});
+    say(AppState.currentState);
+    const sub = AppState.addEventListener('change', say);
+    return () => {
+      sub.remove();
+      void maglevEngine.setTransfersOnScreen(false).catch(() => {});
+    };
+  }, [shows]);
+}
+
+/**
+ * Whether the move from the old Problems channel was told, for this app run: the native side gives the note once per
+ * install, and this keeps a remount from asking again.
+ */
+let needsYouNoteAsked = false;
 
 /**
  * The value as it was when the screen lost focus. Tabs stay mounted, so without this every
@@ -176,7 +213,6 @@ export default function TransfersScreen() {
   const [stopOpen, setStopOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [fileError, setFileError] = useState<string | null>(null);
   const [clearOpen, setClearOpen] = useState(false);
 
   const all = telemetry.torrents;
@@ -196,7 +232,6 @@ export default function TransfersScreen() {
   const finished = useMemo(() => finishedTransfers(all, plainDownloads, debridRows), [all, plainDownloads, debridRows]);
   const finishedCount = finished.torrents.length + finished.downloads.length + finished.debrid.length;
 
-  const counts = useMemo(() => countByFilter(all, plainDownloads, debridRows), [all, plainDownloads, debridRows]);
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = all.filter((t) => matchesFilter(t, filter) && (!q || t.name.toLowerCase().includes(q)));
@@ -213,7 +248,81 @@ export default function TransfersScreen() {
     () => all.some((t) => t.state === 'PAUSED') || downloads.some((d) => d.state === 'paused'),
     [all, downloads],
   );
-  const nothingHere = all.length === 0 && downloads.length === 0 && debridRows.length === 0;
+  // Changes only when the list crosses the line, so scrolling doesn't re-render the screen.
+  const [atTop, setAtTop] = useState(true);
+  const onListScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    setAtTop(e.nativeEvent.contentOffset.y <= AT_TOP_DP);
+  }, []);
+  useTransfersOnScreen(focused && filter === 'all' && !query.trim() && atTop);
+
+  // Someone who had blocked the old Problems channel hears once where those notices went now, with the way to mute it.
+  useEffect(() => {
+    if (!focused || needsYouNoteAsked) return;
+    needsYouNoteAsked = true;
+    void maglevEngine.takeNeedsYouNote().then((tell) => {
+      if (!tell) return;
+      showNotice(
+        {
+          message: messageBarCopy.notices.needsYou,
+          actionLabel: messageBarCopy.openSettings,
+          onAction: () => void maglevEngine.openNotificationSettings('problems'),
+        },
+        8000,
+      );
+    });
+  }, [focused, showNotice]);
+
+  // A batch or playlist where everything went in gets one toast, never a box; seen adding on the bar, it gets the train.
+  const [arrival, setArrival] = useState<Arrival | null>(null);
+  const addingVisibleRef = useRef(false);
+  // The toast's Undo goes through the same path as the bar's and the row's, so it says how it went.
+  const undoRef = useRef<(id: string) => Promise<void>>(async () => {});
+  const onAllAdded = useCallback(
+    (q: VideoQueue, sawItAdding: boolean, endedInView: boolean, othersAdding: boolean) => {
+      const now = Date.now();
+      // The toast offers Undo for exactly what is left of the batch's window, and not at all when less than a second
+      // is left: an Undo that ends before it can be tapped, or outlives the window, only ends in a refusal.
+      const undoLeft = batchCanUndo(q, now) ? (q.createdAt as number) + batchUndoWindowMs() - now : 0;
+      const canUndo = undoLeft >= UNDO_TOAST_MIN_MS;
+      // One that ended out of sight with nothing left to undo was told by its notification (or by nobody asking):
+      // a late toast for it would be news twice. One that ended between two reads while Transfers stayed in front
+      // may have had its notice skipped for the screen, so the toast says it even though no read saw it adding.
+      if (!sawItAdding && !canUndo && !endedInView) return;
+      showNotice(
+        canUndo
+          ? {
+              message: messageBarCopy.notices.added(q.total, !!q.batch),
+              actionLabel: messageBarCopy.undo,
+              onAction: () => void undoRef.current(q.id),
+              expiresAt: now + undoLeft,
+            }
+          : { message: messageBarCopy.notices.added(q.total, !!q.batch) },
+        canUndo ? undoLeft : ADDED_TOAST_MS,
+      );
+      // With Remove animations on the arrival still shows: the line with its check and the full rail, with no train.
+      // Not while another batch is still adding: "All 8 links added" and a full rail would stand over its count.
+      if (sawItAdding && !othersAdding && addingVisibleRef.current) setArrival({ id: Date.now(), label: messageBarCopy.arrived(q.total, !!q.batch) });
+    },
+    [showNotice],
+  );
+  useEffect(() => {
+    if (!arrival) return;
+    const timer = setTimeout(() => setArrival(null), ARRIVAL_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [arrival]);
+  const work = useVideoWork(onAllAdded);
+  undoRef.current = work.undo;
+  const allWorkRows = useWorkRows(work);
+  const workRows = useMemo(() => filterRows(allWorkRows, filter, query), [allWorkRows, filter, query]);
+  // The pills count the work rows too, so a failed shared video under Errors shows in that count and in All.
+  const counts = useMemo(() => {
+    const c = countByFilter(all, plainDownloads, debridRows);
+    for (const f of FILTERS) c[f.id] += allWorkRows.filter((r) => rowShown(r.working, f.id)).length;
+    return c;
+  }, [all, plainDownloads, debridRows, allWorkRows]);
+
+  const nothingHere = all.length === 0 && downloads.length === 0 && debridRows.length === 0 && allWorkRows.length === 0;
+  const noTransfers = all.length === 0 && downloads.length === 0 && debridRows.length === 0;
 
   // Why transfers are held: one list for the banner and every card's line.
   const activeBlocks = useActiveBlocks();
@@ -510,9 +619,27 @@ export default function TransfersScreen() {
     if (clipboardMagnet) dismissClip(clipboardMagnet);
     clearClipboardMagnet();
   }, [clipboardMagnet, clearClipboardMagnet]);
+  const onFreeSpace = useCallback(() => void openStorageSettings(), []);
+
+  // Everything that holds and is not one download, folded into the one bar above the list.
+  const bar = useMessageBar({
+    work,
+    blocks: activeBlocks,
+    hasTransfers: !noTransfers,
+    hasUnfinished,
+    hasSeedEligible,
+    lowSpace,
+    onFreeSpace,
+    oneConnection: downloads.some((d) => d.state === 'downloading' && d.boostOff === true),
+    clip: clipboardMagnet && clipboardIsNew && !selectionMode ? clipboardMagnet : null,
+    onAddClip: addClipboard,
+    onDismissClip: dismissClipboard,
+    arriving: !!arrival,
+  });
+  addingVisibleRef.current = focused && bar.shown && bar.addingVisible;
+  const listHeader = useMemo(() => (workRows.length ? <WorkRows rows={workRows} /> : null), [workRows]);
 
   const openFile = useCallback(async () => {
-    setFileError(null);
     try {
       const res = await DocumentPicker.getDocumentAsync({
         type: ['application/x-bittorrent', 'application/octet-stream', '*/*'],
@@ -521,14 +648,14 @@ export default function TransfersScreen() {
       if (res.canceled || !res.assets?.length) return;
       const asset = res.assets[0];
       if (!/\.torrent$/i.test(asset.name)) {
-        setFileError(notices.inline.notTorrentFile);
+        showNotice({ message: notices.inline.notTorrentFile });
         return;
       }
       router.push({ pathname: '/add-torrent', params: { source: asset.uri } });
     } catch {
-      setFileError(notices.inline.openFileFailed);
+      showNotice({ message: notices.inline.openFileFailed });
     }
-  }, [router]);
+  }, [router, showNotice]);
 
   const toggleSearch = useCallback(() => {
     setSearchOpen((open) => {
@@ -671,22 +798,10 @@ export default function TransfersScreen() {
         </View>
       ) : null}
 
-      <VideoWorkBanners />
-
-      {!nothingHere ? (
-        <BlockBanner
-          blocks={activeBlocks}
-          hasUnfinished={hasUnfinished}
-          hasSeedEligible={hasSeedEligible}
-          lowSpace={lowSpace}
-          onFreeSpace={() => void openStorageSettings()}
-        />
-      ) : null}
-
-      {!nothingHere ? <BoostStrip oneConnection={downloads.some((d) => d.state === 'downloading' && d.boostOff === true)} /> : null}
+      <MessageBar shown={bar.shown} items={bar.items} rail={bar.rail} arrival={arrival} onDismiss={bar.dismiss} />
 
       {/* Off by default (Settings → Appearance → Speed totals); Pause all / Resume all also live in the notification. */}
-      {settings.appearance.showSpeedTotals && !nothingHere ? (
+      {settings.appearance.showSpeedTotals && !noTransfers ? (
         <SpeedTelemetryHeader
           downloadBytes={telemetry.totalDownloadSpeedBytes}
           uploadBytes={telemetry.totalUploadSpeedBytes}
@@ -695,16 +810,6 @@ export default function TransfersScreen() {
           onPauseAll={() => void pauseAll()}
           onResumeAll={() => void resumeAll()}
         />
-      ) : null}
-
-      {clipboardMagnet && clipboardIsNew && !selectionMode ? (
-        <ClipboardChip link={clipboardMagnet} onAdd={addClipboard} onDismiss={dismissClipboard} />
-      ) : null}
-
-      {fileError && all.length === 0 ? (
-        <View style={styles.fileError}>
-          <Banner tone="warning" title={fileError} onDismiss={() => setFileError(null)} />
-        </View>
       ) : null}
 
       {nothingHere ? (
@@ -717,7 +822,7 @@ export default function TransfersScreen() {
               <Button label="Clear finished" icon="trash" variant="secondary" fullWidth onPress={() => setClearOpen(true)} />
             </View>
           ) : null}
-          {visible.length === 0 && shownDownloads.length === 0 && shownDebrid.length === 0 ? (
+          {visible.length === 0 && shownDownloads.length === 0 && shownDebrid.length === 0 && workRows.length === 0 ? (
             <View style={styles.noMatch}>
               <EmptyBlock
                 icon="filter"
@@ -746,11 +851,14 @@ export default function TransfersScreen() {
               renderItem={renderItem}
               extraData={selectedIds}
               onScrollBeginDrag={closeOpenSwipe}
+              onScroll={onListScroll}
+              scrollEventThrottle={100}
               refreshControl={
                 // The platform spinner is invisible: the Maglev train above the list is the indicator.
                 <RefreshControl refreshing={refreshing} onRefresh={pullRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" progressViewOffset={HIDDEN_SPINNER_OFFSET} />
               }
               ItemSeparatorComponent={Separator}
+              ListHeaderComponent={listHeader}
               contentContainerStyle={listContentStyle}
               maintainVisibleContentPosition={NO_ANCHOR}
               showsVerticalScrollIndicator={false}
@@ -854,7 +962,6 @@ const makeStyles = (c: ThemeColors) =>
     root: { flex: 1, backgroundColor: c.bg },
     clearRow: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
     searchWrap: { paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
-    fileError: { paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
     noMatch: { flex: 1, justifyContent: 'center' },
     listContent: { paddingTop: spacing.xs, paddingBottom: LIST_END },
   });

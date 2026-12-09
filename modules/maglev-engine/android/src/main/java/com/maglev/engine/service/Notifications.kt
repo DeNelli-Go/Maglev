@@ -69,7 +69,8 @@ object Notifications {
     const val CH_COMPLETED = "completed"
     const val ID_ONGOING = 4101
     const val ID_TIMEOUT = 4102
-    const val CH_REMINDERS = "maglev_reminders"
+    /** Needs you. The id is the old Reminders channel's, so a choice made for it carries over. */
+    const val CH_NEEDS_YOU = "maglev_reminders"
     const val ID_SCHEDULE_READY = 4103
     const val GROUP_COMPLETED = "maglev_completed"
     /** One per download: the summary and a notification for each download, shown as one group. */
@@ -78,22 +79,54 @@ object Notifications {
     /** The one notification, with the one sound, when a batch of downloads is over. */
     const val ID_BATCH_DONE = 4109
 
+    /**
+     * The channels keep their old ids on purpose: Android keeps each channel's sound, importance and block per id and
+     * lets an app change only the name and description, so renaming them keeps every choice people made.
+     * Downloading (`transfers`), Needs you (`maglev_reminders`) and Finished (`completed`); Updates and Watches have
+     * their own. Rules: handbook/designs/message-bar.md.
+     */
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val transfers = NotificationChannel(CH_TRANSFERS, "Transfers", NotificationManager.IMPORTANCE_LOW).apply {
-            description = "Ongoing downloads and seeding"
+        val transfers = NotificationChannel(CH_TRANSFERS, "Downloading", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "One quiet notice for everything that is downloading or being added"
             setShowBadge(false)
         }
-        val completed = NotificationChannel(CH_COMPLETED, "Completed", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "Finished downloads and alerts"
+        val completed = NotificationChannel(CH_COMPLETED, "Finished", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "Downloads that finished, with one sound per batch"
         }
-        val reminders = NotificationChannel(CH_REMINDERS, "Reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "Scheduled downloads and new feed matches that need a tap to start"
+        val reminders = NotificationChannel(CH_NEEDS_YOU, "Needs you", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "Only when you need to do something, with the fix as its button"
         }
         nm.createNotificationChannel(transfers)
         nm.createNotificationChannel(completed)
         nm.createNotificationChannel(reminders)
+        NoticeGate.migrateOnce(context)
+    }
+
+    /*
+     * Hashed ids, one band of 0x10000 per kind so no two kinds can ever share an id. The fixed ids (4100 to 4109, 4998,
+     * 4999) sit below every band. Debrid (0x0100_0000), One per download (0x0200_0000) and copy failed (0x0300_0000)
+     * keep their bands.
+     */
+    private const val NOTE_BAND = 0x0400_0000
+    private const val FEED_BAND = 0x0500_0000
+    private const val TORRENT_ERROR_BAND = 0x0600_0000
+    /** Watches (WatchNotifier and utils/watch/logic.ts compute the same id). */
+    const val WATCH_BAND = 0x0700_0000
+    /** Playlist queues, link batches and shared-video jobs (VideoNotices). */
+    const val VIDEO_BAND = 0x0800_0000
+
+    /** The kind's band plus the low 16 bits of the key's hash. */
+    fun banded(band: Int, key: String): Int = band + (key.hashCode() and 0xFFFF)
+
+    /** The feed notices still showing go once their matches are being downloaded. */
+    fun cancelFeedMatches(context: Context) {
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            for (n in nm.activeNotifications) if (n.id in FEED_BAND until FEED_BAND + 0x10000) nm.cancel(n.id)
+        } catch (_: Exception) {
+        }
     }
 
     /**
@@ -370,7 +403,7 @@ object Notifications {
      * one sound, so this stays quiet. Two or more showing at once get a group summary.
      */
     /** The id of [notifyNote]'s notice for a download, so removing the download can take it away. */
-    fun noteId(id: String): Int = 5000 + (id.hashCode() and 0xFFFF)
+    fun noteId(id: String): Int = banded(NOTE_BAND, id)
 
     /**
      * The id of [notifyCopyFailed]'s notice. It has its own range so a later note about the same download (its
@@ -401,18 +434,16 @@ object Notifications {
     fun notifyCopyFailed(context: Context, id: String, name: String) {
         val nid = copyFailedId(id)
         val settings = contentIntent(context, route = "settings/storage")
-        val b = NotificationCompat.Builder(context, CH_COMPLETED)
+        val b = NotificationCompat.Builder(context, CH_NEEDS_YOU)
             .setSmallIcon(R.drawable.ic_tile_maglev)
             .setContentTitle(name)
             .setContentText(DownloadNoticeText.COPY_FAILED)
-            .setSilent(true)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setGroup(GROUP_COMPLETED)
             .setContentIntent(settings)
         if (settings != null) b.addAction(0, DownloadNoticeText.STORAGE_SETTINGS, settings)
         post(context, nid, b.build())
-        postCompletedSummary(context, nid, name)
     }
 
     private fun postCompletedSummary(context: Context, newId: Int, newName: String) {
@@ -448,6 +479,19 @@ object Notifications {
         }
     }
 
+    /** Opens Maglev's own notification page in Android settings, where all its notifications are turned on. Null on success. */
+    fun openAppSettings(context: Context): String? = try {
+        // Literals of Settings.ACTION_APP_NOTIFICATION_SETTINGS and EXTRA_APP_PACKAGE (both API 26; they work from 21).
+        val intent = Intent("android.settings.APP_NOTIFICATION_SETTINGS")
+            .putExtra("android.provider.extra.APP_PACKAGE", context.packageName)
+            .putExtra("app_package", context.packageName)
+            .putExtra("app_uid", context.applicationInfo.uid)
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        null
+    } catch (e: Exception) {
+        e.message ?: "Notification settings are not available"
+    }
+
     /** Opens the system settings page for a channel, or the app notification page below API 26. Null on success. */
     fun openChannelSettings(context: Context, channel: String): String? {
         ensureChannels(context)
@@ -470,7 +514,7 @@ object Notifications {
     fun notifyTimeout(context: Context) {
         post(
             context, ID_TIMEOUT,
-            NotificationCompat.Builder(context, CH_COMPLETED)
+            NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
                 .setContentTitle("Paused after 6 hours in the background. Open Maglev to continue.")
                 .setAutoCancel(true)
@@ -483,7 +527,7 @@ object Notifications {
     fun notifyScheduleReady(context: Context) {
         post(
             context, ID_SCHEDULE_READY,
-            NotificationCompat.Builder(context, CH_REMINDERS)
+            NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(R.drawable.ic_tile_maglev)
                 .setContentTitle("Scheduled downloads are ready")
                 .setContentText("Tap to start them.")
@@ -497,8 +541,8 @@ object Notifications {
     /** Background-start refused for a feed drain. One notification per rule. */
     fun notifyFeedMatches(context: Context, ruleId: String, ruleName: String, count: Int) {
         post(
-            context, 6000 + (ruleId.hashCode() and 0xFFFF),
-            NotificationCompat.Builder(context, CH_REMINDERS)
+            context, banded(FEED_BAND, ruleId),
+            NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(R.drawable.ic_tile_maglev)
                 .setContentTitle("$count new from $ruleName")
                 .setContentText("Tap to download.")
@@ -522,7 +566,7 @@ object Notifications {
     fun notifyStorage(context: Context, id: Int, title: String) {
         post(
             context, id,
-            NotificationCompat.Builder(context, CH_REMINDERS)
+            NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
                 .setContentTitle(title)
                 .setAutoCancel(true)
@@ -537,7 +581,7 @@ object Notifications {
     fun notifyContinue(context: Context, count: Int) {
         post(
             context, ID_CONTINUE,
-            NotificationCompat.Builder(context, CH_REMINDERS)
+            NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(R.drawable.ic_tile_maglev)
                 .setContentTitle(com.maglev.engine.RestartEntryPolicy.reminderTitle(count))
                 .setAutoCancel(true)
@@ -555,7 +599,7 @@ object Notifications {
         val title = if (count == 1) "1 download needs a new link" else "$count downloads need a new link"
         post(
             context, ID_NEEDS_LINK,
-            NotificationCompat.Builder(context, CH_REMINDERS)
+            NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(R.drawable.ic_tile_maglev)
                 .setContentTitle(title)
                 .setContentText("Open Maglev to paste the link again.")
@@ -567,12 +611,12 @@ object Notifications {
         )
     }
 
-    /** "{name} stopped: {message}" on the Completed channel, grouped. Tap opens the torrent. */
+    /** "{name} stopped: {message}" on Needs you, grouped. Tap opens the torrent. Only while Maglev is not in front. */
     fun notifyTorrentError(context: Context, id: String, title: String) {
-        val nid = 7000 + (id.hashCode() and 0xFFFF)
+        val nid = banded(TORRENT_ERROR_BAND, id)
         post(
             context, nid,
-            NotificationCompat.Builder(context, CH_COMPLETED)
+            NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
                 .setContentTitle(title)
                 .setAutoCancel(true)
@@ -589,7 +633,7 @@ object Notifications {
             if (count < 2) return
             post(
                 context, ID_ERRORS_SUMMARY,
-                NotificationCompat.Builder(context, CH_COMPLETED)
+                NotificationCompat.Builder(context, CH_NEEDS_YOU)
                     .setSmallIcon(android.R.drawable.stat_sys_warning)
                     .setContentTitle("$count downloads stopped")
                     .setGroup(GROUP_ERRORS)
@@ -606,8 +650,8 @@ object Notifications {
 
     /**
      * Notification id of a debrid job's stop, stable per job so it updates in place and can be cleared. Its own band,
-     * far above the others (the fixed 4xxx ids and the hashed ones from 5000 up to 8000 + 0xFFFF), so a debrid alert
-     * never replaces a finished download, a feed match, a torrent error, a watch or a video-site notice.
+     * like every hashed kind, so a debrid alert never replaces a finished download, a feed match, a torrent error, a
+     * watch or a video-site notice.
      */
     fun debridId(jobId: String): Int = DEBRID_ID_BASE + (jobId.hashCode() and 0xFFFF)
     private const val DEBRID_ID_BASE = 0x0100_0000
@@ -619,7 +663,7 @@ object Notifications {
     fun notifyDebridStopped(context: Context, jobId: String, title: String, text: String): Boolean =
         post(
             context, debridId(jobId),
-            NotificationCompat.Builder(context, CH_COMPLETED)
+            NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(android.R.drawable.stat_sys_warning)
                 .setContentTitle(title)
                 .setContentText(text)

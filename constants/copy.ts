@@ -684,7 +684,6 @@ export const linkBatchCopy = {
     later: 'Link · checked when added',
   },
   notices: {
-    adding: (n: number) => `Queued ${n} ${n === 1 ? 'link' : 'links'}.`,
     added: (ok: number, total: number) => `Added ${ok} of ${total} links.`,
     someFailed: (n: number) => `${n} couldn't be added.`,
   },
@@ -733,6 +732,13 @@ export const linkBatchCopy = {
   summaryUndone: 'Removed the links you added.',
   detailsTitle: 'Links',
   notAFile: 'Not a file, and no video on the page.',
+  /** A link that isn't a video page and couldn't be added, by its kind, on the details screen. */
+  failedByKind: {
+    file: "Couldn't download this file. Try again.",
+    stream: "Couldn't download this file. Try again.",
+    torrent: "Couldn't add this torrent. Try again.",
+    link: "Couldn't use this link. Try again.",
+  },
   /** Why a file or link entry failed, by the check's own code. Anything not listed reads as the one-link message. */
   failures: {
     NETWORK: "Can't reach this site. Check the address.",
@@ -2369,3 +2375,46 @@ export const existingFile = {
   percent: (n: number) => `${n}%`,
   height: (h: number) => `${h}p`,
 };
+
+/** The message bar above Transfers: one line for what is not one download (see handbook/designs/message-bar.md). */
+export const messageBarCopy = {
+  notices: {
+    hidden: 'Message bar hidden.',
+    /** Once, for someone who had blocked the old Problems channel: where those notices went. */
+    needsYou: "Videos and links that couldn't be added now send a notification.",
+    undoFailed: "Couldn't remove the links you added. Try again.",
+    /** Undo was tapped after the batch's window ended (or on a list that can't be undone): nothing to try again. */
+    undoEnded: 'Undo has ended. The links you added stay.',
+    /** A batch or playlist where everything went in: the one toast it gets. */
+    added: (n: number, batch: boolean) => {
+      const noun = batch ? 'link' : 'video';
+      return n === 1 ? `Added 1 ${noun}.` : `Added all ${n} ${noun}s.`;
+    },
+  },
+  undo: 'Undo',
+  tryAgain: 'Try again',
+  openSettings: 'Open settings',
+  /** A batch's or playlist's line while it is being added (folded, each item's words joined). One link has no count. */
+  adding: (done: number, total: number, noun: 'links' | 'videos' | null) =>
+    total === 1 ? `Adding 1 ${noun === 'videos' ? 'video' : 'link'}` : `Adding ${done} of ${total}${noun ? ` ${noun}` : ''}`,
+  /** The bar's line while the train docks. */
+  arrived: (n: number, batch: boolean) => {
+    const noun = batch ? 'link' : 'video';
+    return n === 1 ? `1 ${noun} added` : `All ${n} ${noun}s added`;
+  },
+  lowSpace: 'Low space',
+  copiedLink: 'Copied link',
+  label: (n: number, line: string) => `Message bar, ${n} ${n === 1 ? 'item' : 'items'}. ${line}`,
+  openHint: 'Shows the details.',
+  foldHint: 'Hides the details.',
+  hide: 'Hide the message bar',
+} as const;
+
+/** Rows in the Transfers list for links and videos that aren't transfers yet. */
+export const workRowCopy = {
+  links: 'Links',
+  remove: 'Remove',
+  freeSpace: 'Free up space',
+  update: 'Update',
+  openHint: 'Opens the details.',
+} as const;

@@ -1572,6 +1572,22 @@ export interface MaglevEngineApi {
   /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
   videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
   /**
+   * Whether Transfers is what the person sees (Maglev in front, Transfers focused, the All filter, no name filter, the
+   * list at its top). While it is, Kotlin skips the adding progress, "Added …" and "N saved" notices (never a Needs you
+   * one), and opening Transfers clears the reminders that only said "open Maglev".
+   */
+  setTransfersOnScreen(onScreen: boolean): Promise<void>;
+  /**
+   * True once per install, for someone who had blocked the old Problems channel before the update: Transfers tells
+   * them those notices now come under Needs you. Reading it clears it. False without the native module.
+   */
+  takeNeedsYouNote(): Promise<boolean>;
+  /**
+   * True when Android's animator duration scale is 0 (Developer options, or Remove animations on phones that set only
+   * that scale). The app's reduce-motion flag reads it with React Native's own; false without the native module.
+   */
+  animationsOff(): Promise<boolean>;
+  /**
    * Stops a background video job at any state (Cancel on its banner): a read is killed, and a video the job added in
    * the last 30 s is removed with its partial files. `{}` once the job is gone, or was already.
    */
@@ -1906,6 +1922,8 @@ export interface VideoQueue {
   noSite?: boolean | null;
   /** True on a running queue that holds a grant to use your account (it shows Stop using my account). */
   usesAccount?: boolean;
+  /** True while the queue's notice is in the shade (or Android can't say): Transfers never clears its row then. */
+  noticeShowing?: boolean;
   /** What the queue was started with, so a plain Try again keeps it. */
   quality?: VideoQueueQuality;
   /** The audio settings an Audio queue started with, so a plain Try again keeps them. */
