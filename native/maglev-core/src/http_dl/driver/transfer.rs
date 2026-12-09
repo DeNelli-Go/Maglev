@@ -229,8 +229,10 @@ impl Downloads {
         };
         // A share link needs its file address before any request for bytes, on one connection or several: a failed
         // read is retried or ends on its error, and no part ever asks the share link's page for bytes. A file address
-        // that is refused later is read again once per transfer; a second refusal is judged as on any link.
+        // that is refused is read again; once bytes have moved on the new address, a later refusal reads it again too
+        // (a long download outlives several signatures). A refusal straight after a read is judged as on any link.
         let share = share_link::is_share_link(&self.update(&id, |r, _| r.url.clone()).unwrap_or_default());
+        // The share link was just read again and no byte has moved since.
         let mut read_again = false;
         loop {
             if share {
@@ -245,13 +247,14 @@ impl Downloads {
             // from it.
             let Parts::Split { segs, fresh } = tokio::task::block_in_place(|| self.choose_parts(&id)) else { break };
             let host = self.update(&id, |r, _| host_of(&r.url)).unwrap_or_default();
+            let held_before = self.update(&id, |r, _| r.held).unwrap_or(0);
             match self.run_parts(&id, &client, segs, fresh, &host, share && !read_again).await {
                 PartsEnd::Done | PartsEnd::Stop => return,
                 PartsEnd::Fallback => break,
                 PartsEnd::Expired => {
                     // The parts were refused at the file address: read the share link again and split on from the
-                    // saved layout.
-                    read_again = true;
+                    // saved layout. A run that moved bytes first may do this again next time.
+                    read_again = self.update(&id, |r, _| r.held).unwrap_or(0) <= held_before;
                     self.update(&id, |_, l| l.direct = None);
                     if self.state_of(&id) != Some(State::Downloading) {
                         return;
@@ -369,7 +372,14 @@ impl Downloads {
                             }
                         }
                     }
-                    match self.stream_body(&id, resp, &file, offset, size, &mut clock).await {
+                    let streamed = self.stream_body(&id, resp, &file, offset, size, &mut clock).await;
+                    if let Streamed::Done(pos) | Streamed::Broken(pos) | Streamed::Stalled(pos) = &streamed {
+                        if *pos > offset {
+                            // Bytes moved on this address: a later refusal is it running out again, worth a read.
+                            read_again = false;
+                        }
+                    }
+                    match streamed {
                         Streamed::Stopped => return,
                         Streamed::Done(pos) => {
                             let complete = size.map(|s| pos >= s).unwrap_or(true);

@@ -1669,3 +1669,6 @@ mod spread_tests;
 
 #[cfg(test)]
 mod sort_tests;
+
+#[cfg(test)]
+mod share_tests;
