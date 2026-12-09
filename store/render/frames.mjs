@@ -27,7 +27,7 @@ export const FRAMES = [
     board: {
       look: { mode: 'light', accent: 'pink', font: 'retro' },
       phone: core.transfersScreen,
-      panels: [settings.modePanel, settings.accentPanel, settings.fontPanel, settings.wifiOnlyPanel, (L) => settings.speedPanel(L), settings.schedulePanel],
+      panels: [settings.modePanel, settings.accentPanel, settings.fontPanel, settings.wifiOnlyPanel, settings.schedulePanel, settings.autoDownloadPanel],
     },
   },
 ];

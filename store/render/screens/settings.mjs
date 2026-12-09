@@ -64,26 +64,6 @@ export function fontPanel(L) {
 }
 
 // ---------------------------------------------------------------- rules and limits
-/**
- * Settings > Speed and sharing, its Download and Upload limit sliders (components/settings/SpeedSection.tsx,
- * SliderSetting.tsx, ui/StepSlider.tsx): label bodyStrong 14 and the value in a raised 44 dp pill; a 44 dp
- * slider whose 4 dp track is inset 22 dp, filled in the accent to a 20 dp thumb with a page-colour ring.
- */
-export function speedPanel(L, { down = 5, up = null } = {}) {
-  const F = 'components/settings/SpeedSection.tsx';
-  const src = inline(F, 'const SPEED_STOPS = [0.25, 0.5, 1, 2, 3, 5, 7.5, 10, 15, 20, 30, 50, 75, 100, Infinity];');
-  const STOPS = JSON.parse(src.slice(src.indexOf('['), src.indexOf(']') + 1).replace('Infinity', 'null')).map((v) => v ?? Infinity);
-  const slider = (label, mb) => {
-    const f = STOPS.indexOf(mb) / (STOPS.length - 1);
-    return `<div class=sld><div class=sh><span class=lab>${inline(F, label)}</span><span class=pill>${mb === Infinity ? 'No limit' : `${mb} MB/s`}</span></div><div class=trk><i></i><b style="width:calc((100% - 44px) * ${f})"></b><u style="left:calc(22px + (100% - 44px) * ${f} - 10px)"></u></div></div>`;
-  };
-  return panel(slider('Download limit', down) + (up == null ? '' : slider('Upload limit', up)),
-    `.sld{padding:16px;display:flex;flex-direction:column;gap:4px}.sh{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.pill{min-height:44px;min-width:44px;padding:0 12px;border-radius:10px;background:var(--raised);display:flex;align-items:center;font-weight:500;font-size:14px;font-variant-numeric:tabular-nums}
-.trk{position:relative;height:44px}.trk i,.trk b{position:absolute;left:22px;top:20px;height:4px;border-radius:2px}.trk i{right:22px;background:var(--border)}.trk b{background:var(--accent)}
-.trk u{position:absolute;top:12px;width:20px;height:20px;border-radius:50%;background:var(--accent);border:2px solid var(--bg)}`);
-}
-
 /** Settings > Network (app/settings/network.tsx), its first row. */
 export function wifiOnlyPanel() {
   const F = 'app/settings/network.tsx';
@@ -96,3 +76,8 @@ export function schedulePanel() {
   return panel(listRow(inline(S, 'Use a schedule'), { sub: inline(S, 'Pause or slow downloads at set times.'), ic: 'schedule', acc: toggle(true) }));
 }
 
+/** Settings > Auto-download (app/settings/feeds.tsx), its first row. */
+export function autoDownloadPanel() {
+  const F = 'app/settings/feeds.tsx';
+  return panel(listRow(inline(F, 'Download new items automatically'), { sub: inline(F, 'Checks your feeds in the background and adds matching torrents.'), ic: 'feeds', acc: toggle(true) }));
+}
