@@ -1900,6 +1900,8 @@ export interface VideoQueue {
   noSite?: boolean | null;
   /** True on a running queue that holds a grant to use your account (it shows Stop using my account). */
   usesAccount?: boolean;
+  /** True while the queue's notice is in the shade (or Android can't say): Transfers never clears its row then. */
+  noticeShowing?: boolean;
   /** What the queue was started with, so a plain Try again keeps it. */
   quality?: VideoQueueQuality;
   /** The audio settings an Audio queue started with, so a plain Try again keeps them. */

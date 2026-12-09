@@ -117,9 +117,13 @@ object VideoWork {
     /** `videoWorkList()`: the queues and jobs that still have something to show, for Transfers. */
     fun list(c: Context): Map<String, Any?> {
         val items = synchronized(lock) { all(c) }
+        val showing = VideoNotices.showingIds(c)
         // `usesAccount`: the queue has a grant to use your account, so its card on Transfers offers Stop using my account.
         val queues = items.filter { it.optString("kind") == "queue" }.map {
             val row = LinkedHashMap(PlaylistQueue.toMap(it))
+            // Its result notice is still in the shade (unknown counts as showing): Transfers keeps its row, so the
+            // notice's Show details still finds the queue.
+            row["noticeShowing"] = showing?.contains(VideoNotices.idFor(it.optString("id"))) ?: true
             row["usesAccount"] = it.optString("state") == "running" && try {
                 com.maglev.engine.videosites.signin.SignInGrants.sitesOf(c, it.optString("id")).isNotEmpty()
             } catch (_: Throwable) {

@@ -46,6 +46,16 @@ object VideoNotices {
     fun resultId(queueId: String, allAdded: Boolean): Int = if (allAdded) ID_ADDED else idFor(queueId)
 
     /**
+     * The ids of Maglev's notices in the shade now, read once per list so Transfers knows which ended queue still has
+     * its Needs you notice up. Null when Android can't say.
+     */
+    fun showingIds(c: Context): Set<Int>? = try {
+        (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).activeNotifications.map { it.id }.toSet()
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
      * True when a job's failure would reach the user: Maglev's notifications are on (POST_NOTIFICATIONS granted on
      * Android 13 and later, and not turned off) and the Needs you channel isn't blocked. A share with Download right away
      * on checks this first; without it, a failure after the bar would only be a line in Transfers, so the card opens.

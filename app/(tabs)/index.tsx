@@ -275,11 +275,12 @@ export default function TransfersScreen() {
   // The toast's Undo goes through the same path as the bar's and the row's, so it says how it went.
   const undoRef = useRef<(id: string) => Promise<void>>(async () => {});
   const onAllAdded = useCallback(
-    (q: VideoQueue, sawItAdding: boolean) => {
+    (q: VideoQueue, sawItAdding: boolean, endedInView: boolean) => {
       const canUndo = batchCanUndo(q, Date.now());
       // One that ended out of sight with nothing left to undo was told by its notification (or by nobody asking):
-      // a late toast for it would be news twice.
-      if (!sawItAdding && !canUndo) return;
+      // a late toast for it would be news twice. One that ended between two reads while Transfers stayed in front
+      // may have had its notice skipped for the screen, so the toast says it even though no read saw it adding.
+      if (!sawItAdding && !canUndo && !endedInView) return;
       const undoLeft = canUndo ? (q.createdAt as number) + batchUndoWindowMs() - Date.now() : 0;
       showNotice(
         canUndo

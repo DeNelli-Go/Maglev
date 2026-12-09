@@ -6,6 +6,7 @@ import { useEngineActions } from '../../context/EngineContext';
 import { addedCount, retryableEntries } from '../../utils/videoPlaylist';
 import { batchUndoWindowMs } from '../../utils/undoWindow';
 import { refreshBatchUndoTimeout } from '../../utils/batchUndoNative';
+import { markSeenQueues, seenQueues } from '../../utils/prefs/seenQueues';
 
 const POLL_MS = 4000;
 /** While a batch or playlist is adding or being undone: the bar's count follows each link, not every fourth second. */
@@ -39,15 +40,16 @@ export function endedWithProblems(q: VideoQueue): boolean {
 }
 
 /**
- * The ended queues whose row should go now: one that was already waiting when this app run began (a summary from
- * before a restart is not news), and every one but the newest of its kind (a batch or a playlist), so an "Added 3 of
- * 5" never stacks under a later one. A batch inside its Undo window stays, since Undo needs the saved list.
+ * The ended queues whose row should go now: one the person already saw in an earlier app run ([carried]: a summary
+ * from before a restart is not news), and every one but the newest of its kind (a batch or a playlist), so an "Added 3
+ * of 5" never stacks under a later one. A batch inside its Undo window stays, since Undo needs the saved list, and so
+ * does one whose Needs you notice is still in the shade: its Show details opens that queue, which must still be there.
  */
 export function staleQueueIds(queues: readonly VideoQueue[], carried: ReadonlySet<string>, now: number): string[] {
   const ended = queues.filter(endedWithProblems);
   const newest = (batch: boolean) => Math.max(-1, ...ended.filter((q) => !!q.batch === batch).map((q) => q.createdAt ?? 0));
   return ended
-    .filter((q) => !batchCanUndo(q, now) && (carried.has(q.id) || (q.createdAt ?? 0) < newest(!!q.batch)))
+    .filter((q) => !batchCanUndo(q, now) && q.noticeShowing !== true && (carried.has(q.id) || (q.createdAt ?? 0) < newest(!!q.batch)))
     .map((q) => q.id);
 }
 
@@ -79,8 +81,9 @@ export function listStoppedLine(q: VideoQueue): string | null {
 const told = new Set<string>();
 
 /**
- * The ended queues the first read of this app run found: they come from an earlier run, so their rows are cleared
- * (see staleQueueIds) instead of coming back after every restart. Null until that first read.
+ * The ended queues the first read of this app run found that an earlier run already showed as a row (seenQueues):
+ * they are cleared (see staleQueueIds) instead of coming back after every restart. One that ended unseen, in the
+ * background or before Maglev was opened, is not in it and keeps its row. Null until that first read.
  */
 let carriedIds: Set<string> | null = null;
 
@@ -104,9 +107,11 @@ export interface VideoWork {
  * come from the native side, so on a build without it (an error from the bridge) there is nothing.
  *
  * [onAllAdded] runs once per queue that ended with everything in, with whether this screen saw it adding: that is
- * the toast and, when it was seen, the train. Such a queue never becomes a row.
+ * the toast and, when it was seen, the train. [endedInView] is true for one that started and ended between two reads
+ * while Transfers stayed focused: Kotlin may have skipped its "Added …" notice for the screen, so the toast says it.
+ * Such a queue never becomes a row.
  */
-export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) => void): VideoWork {
+export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, endedInView: boolean) => void): VideoWork {
   const [queues, setQueues] = useState<VideoQueue[]>([]);
   const [jobs, setJobs] = useState<VideoJob[]>([]);
   const [retryRefused, setRetryRefused] = useState<Record<string, boolean>>({});
@@ -118,6 +123,13 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
   const removing = useRef<Set<string>>(new Set());
   const onAllAddedRef = useRef(onAllAdded);
   onAllAddedRef.current = onAllAdded;
+  /** Each focus of Transfers gets a new number; [on] is false while another screen is in front. */
+  const focus = useRef({ n: 0, on: false });
+  /** The queue ids of the last read applied, and the focus it was made in. */
+  const lastRead = useRef<{ n: number; on: boolean; ids: Set<string> } | null>(null);
+  /** Reads overlap (the poll and a button's own read): only one started after the last applied may apply. */
+  const readSeq = useRef(0);
+  const appliedSeq = useRef(0);
   const { showNotice } = useEngineActions();
 
   useEffect(() => {
@@ -125,14 +137,28 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
   }, []);
 
   const load = useCallback(async () => {
+    const seq = ++readSeq.current;
     const res = await maglevEngine.videoWorkList();
+    // An older read that comes back after a newer one would put back what the newer one already moved past.
+    if (seq < appliedSeq.current) return;
+    appliedSeq.current = seq;
     if (!res.ok) {
       setQueues([]);
       setJobs([]);
       return;
     }
     const wasLive = live.current;
-    if (!carriedIds) carriedIds = new Set(res.queues.filter(endedWithProblems).map((q) => q.id));
+    const prev = lastRead.current;
+    const at = { ...focus.current };
+    const watched = !!prev && prev.on && at.on && prev.n === at.n;
+    lastRead.current = { ...at, ids: new Set(res.queues.map((q) => q.id)) };
+    const ended = res.queues.filter(endedWithProblems);
+    if (!carriedIds) {
+      const seenBefore = seenQueues();
+      carriedIds = new Set(ended.filter((q) => seenBefore.has(q.id)).map((q) => q.id));
+    }
+    // The rows this read puts on Transfers are seen; on the next app run they are old news.
+    if (at.on) markSeenQueues(ended.map((q) => q.id), new Set(res.queues.map((q) => q.id)));
     live.current = new Set(res.queues.filter(queueLive).map((q) => q.id));
     busyQueues.current = res.queues.some((q) => q.state === 'running' || q.state === 'undoing');
     for (const q of res.queues) {
@@ -141,7 +167,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
       if (told.has(q.id) || !queueAllAdded(q)) continue;
       told.add(q.id);
       // An Undo says "Removed …" itself; only a real "everything went in" is told.
-      if (q.state !== 'undone') onAllAddedRef.current(q, wasLive.has(q.id));
+      if (q.state !== 'undone') onAllAddedRef.current(q, wasLive.has(q.id), watched && !wasLive.has(q.id) && !(prev?.ids.has(q.id) ?? false));
     }
     setQueues(res.queues);
     setJobs(res.jobs);
@@ -151,6 +177,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
     useCallback(() => {
       let alive = true;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      focus.current = { n: focus.current.n + 1, on: true };
       const tick = async () => {
         await load();
         if (alive) timer = setTimeout(() => void tick(), busyQueues.current ? BUSY_POLL_MS : POLL_MS);
@@ -158,6 +185,7 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean) =
       void tick();
       return () => {
         alive = false;
+        focus.current = { ...focus.current, on: false };
         if (timer) clearTimeout(timer);
       };
     }, [load]),
