@@ -78,6 +78,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `addTrackers(id, urls)`, `removeTracker(id, url)` | `nativeAddTrackers`, `nativeRemoveTracker` | |
 | `exportTorrent(id)` | `nativeExportTorrent` | Kotlin picks the destination path. `shareExportedTorrent(path)` is Kotlin. |
 | `setTorrentLimits(id, {downBps, upBps})` | `nativeSetTorrentLimits` | 0 means no limit. |
+| `setTorrentStopWhenDone(id, value)` | `nativeSetTorrentStopWhenDone` | "Stop when done" for one torrent: `true`, `false`, or `null` to follow Settings. Saved in `maglev_meta.json`. A finished torrent it now applies to stops in the next pass; turning it off starts nothing. Only error: `NOT_FOUND`. |
 | `moveStorage(id, target)` | `nativeMoveStorage` | `target` is `{kind:'default'}` or `{kind:'tree', uri}`. The state is `MOVING` while it runs. |
 | `setGlobalLimits(down, up)` | `nativeSetGlobalLimits` | Applies live. |
 | `applyConfig(config)` | `nativeApplyConfig` | `{restartRequired}`. |
@@ -418,6 +419,7 @@ All live in `native/maglev-core/src/jni.rs` (the filter exports in `native/magle
 | `nativeDelete` | `id`, `deleteFiles` |
 | `nativeSetIncludedFiles`, `nativeRemoveFiles` | `id`, `indicesJson` |
 | `nativeSetFilePriorities`, `nativeSetTorrentLimits` | `id`, `json` |
+| `nativeSetTorrentStopWhenDone` | `id`, `json`: `true`, `false` or `null` |
 | `nativeAddTrackers` | `id`, `urlsJson` |
 | `nativeRemoveTracker` | `id`, `url` |
 | `nativeExportTorrent` | `id`, `destPath` |
@@ -485,6 +487,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
   "max_active_downloads": 3, "max_active_seeds": 3, "max_connections_per_torrent": 50,
   "download_limit_bps": 0, "upload_limit_bps": 0,      // 0 = no limit
   "seed_ratio_limit": 0, "seed_time_limit_mins": 0,     // 0 = none
+  "stop_when_done": false,                              // finished torrents stop instead of seeding; live, no restart
   "peer_timeout_secs": 600,                             // seconds to wait for peers before no_peers; 0 = never give up
   "proxy_url": null,                                    // socks5h://user:pass@host:port or null
   "ip_filter_path": null,
@@ -503,6 +506,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 | `name` | The torrent's name, or "Unnamed torrent" until metadata arrives. |
 | `state` | `TorrentState` (below). |
 | `pausedBy` | `null`, `user`, `seed_limit`, a rule tag, or a health tag. |
+| `stopWhenDone` | This torrent's own "Stop when done" choice (`true` or `false`), or `null` when it follows Settings. Absent from an older engine. |
 | `finished` | Every included piece is present. Completion keys off this flag's false → true edge, never off `state`. |
 | `progressBytes`, `totalBytes`, `includedBytes`, `heldBytes`, `uploadedBytes` | Bytes. |
 | `allSkipped` | `true` when the torrent has its file list and every file is skipped (for example all were removed). Then `state` is `PAUSED` with no `pausedBy`, `finished` is `false`, `totalBytes` and `includedBytes` are 0, and the planner never starts it. The card says "All files skipped". Absent from an older engine. |
@@ -590,7 +594,7 @@ Phone checks for a stream-only sound: SoundCloud Audio only as M4A gives a `.m4a
 | Type | Values | Decided by |
 |---|---|---|
 | `TorrentState` | `INITIALIZING`, `QUEUED`, `DOWNLOADING`, `SEEDING`, `PAUSED`, `CHECKING`, `ERROR`, `COMPLETED`, `MOVING` | Rust. `scheduler.rs` plans queue, seed limits and rule pauses; `engine.rs` sets `MOVING`. |
-| `PausedBy` | `user`, `seed_limit` (set when the ratio or time limit is reached); rule tags `wifi_only`, `battery`, `charging_only`, `schedule`, `network_unvalidated`, `vpn_required`, `seed_metered`, `fgs_timeout`; health tags | Rust stores it. Kotlin decides the rule tags. |
+| `PausedBy` | `user`, `seed_limit` (set when the ratio or time limit is reached, or by "Stop when done"); rule tags `wifi_only`, `battery`, `charging_only`, `schedule`, `network_unvalidated`, `vpn_required`, `seed_metered`, `fgs_timeout`; health tags | Rust stores it. Kotlin decides the rule tags. |
 | `HealthTag` | `files_missing`, `files_foreign`, `files_mismatch`, `files_changed`, `storage_full`, `storage_unavailable`, `no_peers` | Rust (`file_health.rs`, `storage_guard.rs`, the folder check in `engine.rs`, the gate in `engine/gate.rs`), Kotlin storage health. `files_missing`, `files_foreign` and `files_mismatch` are Needs your choice. `files_mismatch`: files of Maglev's own were in the folder before the add, librqbit's check has ended, and some match no piece while holding data (a file of zeros is not one). Set before anything is written: until the check ends, and while the tag holds, the planner doesn't start the torrent. Model: [`specs/continue-existing-files/`](../specs/continue-existing-files/). |
 | `DownloadState` | `resolving`, `queued`, `downloading`, `paused`, `verifying`, `finished`, `needs_link`, `error` | Rust, `http_dl/machine.rs`: a pure `step(state, event)` with a unit test per transition. A finished download whose file is gone stays `finished` with `fileMissing` (Kotlin). |
 | `EngineStatus.kind` | `starting`, `ready`, `unavailable` | TS bridge. |
@@ -600,6 +604,7 @@ State rules Rust enforces:
 - At most `max_active_downloads` torrents are `DOWNLOADING`; the rest wait as `QUEUED` and start in `addedAt` order. `0` means no limit. The same holds for seeds.
 - A finished torrent with no free seed slot becomes `COMPLETED`, never `QUEUED`. `QUEUED` is only for unfinished torrents.
 - Reaching the ratio or time limit pauses with `pausedBy: seed_limit`, and the state shows `COMPLETED`. A user resume waives the limit for that torrent.
+- "Stop when done" (`stop_when_done` in the config, or the torrent's own `stopWhenDone`, which wins) stops a finished torrent in the same way, `pausedBy: seed_limit` and `COMPLETED`, in the first pass after it finishes or after the switch is turned on. It is checked before the waiver, and a resume of a finished torrent it applies to keeps `seed_limit` and waives nothing. A `seed_limit` torrent that librqbit runs again (an engine restart out of an error) is paused again in the same step and by the planner.
 - A rule pause never overrides a user pause. Lifting a rule resumes only the torrents that carry that rule's tag.
 - `storage_full` never stops a finished torrent (seeding writes nothing). `seed_metered` only touches finished torrents.
 - "Resume anyway" can override `wifi_only`, `battery`, `charging_only`, `schedule` and `seed_metered`. It never overrides storage, VPN, offline or unvalidated-network blocks.
