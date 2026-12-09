@@ -966,6 +966,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (e.state === 'start' && getData(id).blockedRedirects?.length) {
         patch(id, (d) => { d.blockedRedirects = undefined; });
       }
+      // A retry that ends with neither a page nor a new error must not leave Try again disabled for good.
+      if (e.state === 'end' && getData(id).loadRetrying) patch(id, (d) => void (d.loadRetrying = false));
     },
     onDownloadRequest: (id, e) => {
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
