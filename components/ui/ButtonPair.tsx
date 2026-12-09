@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { LayoutChangeEvent, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { spacing } from '../../constants/theme';
 
 export interface ButtonPairProps {
@@ -23,8 +23,15 @@ export function ButtonPair({ children }: ButtonPairProps) {
   useEffect(() => setStack(false), [fontScale]);
   const basis = stack ? '100%' : MIN_HALF * Math.max(1, fontScale);
   const wrap = () => setStack(true);
+  // The row keeps its width whether stacked or not, so a new width (rotation, split screen) is the cue to measure the labels again.
+  const width = useRef(0);
+  const onLayout = (e: LayoutChangeEvent) => {
+    const w = Math.round(e.nativeEvent.layout.width);
+    if (width.current && w !== width.current) setStack(false);
+    width.current = w;
+  };
   return (
-    <View style={styles.row}>
+    <View style={styles.row} onLayout={onLayout}>
       {React.Children.map(children, (child) => (child ? <View style={[styles.half, { flexBasis: basis }]}>{React.isValidElement(child) ? React.cloneElement(child as React.ReactElement<any>, { compact: !stack, onLabelWrap: wrap }) : child}</View> : null))}
     </View>
   );

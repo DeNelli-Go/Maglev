@@ -469,21 +469,23 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   }, []);
 
   // A tab opened from a page sends that page as its Referer on the first load. An opener's address is read when the tab
-  // opens, because the opener moves on afterwards.
+  // opens, because the opener moves on afterwards. A pop-up request already carries the address of the page that asked
+  // ([sourceUrl]), which is the right one even when the opener has moved on since the card appeared.
   const rememberReferrer = useCallback(
-    (id: string | null, opener: string | null | undefined, url: string | undefined) => {
+    (id: string | null, opener: string | null | undefined, url: string | undefined, sourceUrl?: string) => {
       const cur = tabs.ref.current;
-      const ref = id && opener && cur ? referrerFor(getTab(cur, opener)?.url, url) : null;
+      const from = sourceUrl || (opener && cur ? getTab(cur, opener)?.url : undefined);
+      const ref = id && opener ? referrerFor(from, url) : null;
       if (id && ref) initialReferrers.set(id, ref);
     },
     [tabs],
   );
 
   const openTabChecked = useCallback(
-    (opts: { url?: string; opener?: string | null; background?: boolean; group?: string | null }) => {
+    (opts: { url?: string; opener?: string | null; background?: boolean; group?: string | null; sourceUrl?: string }) => {
       const r = tabs.open(opts);
       if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
-      else rememberReferrer(r.id, opts.opener, opts.url);
+      else rememberReferrer(r.id, opts.opener, opts.url, opts.sourceUrl);
       return r;
     },
     [tabs, showNotice, rememberReferrer],
@@ -673,7 +675,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const runRequest = useCallback(
     (id: string, req: PopupRequest) => {
       if (req.kind === 'window') {
-        openTabChecked({ url: req.url, opener: id, group: linkGroup(id) });
+        openTabChecked({ url: req.url, opener: id, group: linkGroup(id), sourceUrl: req.sourceUrl });
       } else if (req.kind === 'redirect') {
         view(id)?.followRedirect(req.url).catch(() => {});
       } else {
@@ -900,8 +902,14 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         }
         if (e.sslRefused) d.refused = 'ssl';
         else if (e.sslRefused === false && d.refused === 'ssl') d.refused = null;
-        // The load-error page stays until the next load starts (the view clears loadFailed then).
-        if (e.loadFailed === false) d.loadError = null;
+        // The load-error page stays until the next load starts (the view clears loadFailed then). After Try again it
+        // stays until the new load shows a page, so WebView's raw error page never shows in between.
+        if (e.loadFailed === false && (!d.loadRetrying || e.committed === true || !e.loading)) {
+          d.loadError = null;
+          d.loadRetrying = false;
+        }
+        // The first load has used the Referer up; a later wake or remount must not send it again.
+        if (!e.loading && e.url && e.url !== 'about:blank') initialReferrers.delete(id);
         // The blocked page stays over the empty page it replaced, and goes once the tab is somewhere else.
         if (d.blockedPage && e.url && e.url !== d.blockedPage.url) d.blockedPage = null;
         // A blocked page is the empty page Maglev put in its place: what you were kept from doesn't belong in History.
@@ -953,11 +961,13 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       patch(id, (d) => void (d.blocked = e.page));
     },
     onBlockedPage: (id, e) => patch(id, (d) => void (d.blockedPage = e)),
-    onLoadError: (id, e) => patch(id, (d) => void (d.loadError = e)),
+    onLoadError: (id, e) => patch(id, (d) => void ((d.loadError = e), (d.loadRetrying = false))),
     onReloadState: (id, e) => {
       if (e.state === 'start' && getData(id).blockedRedirects?.length) {
         patch(id, (d) => { d.blockedRedirects = undefined; });
       }
+      // A retry that ends with neither a page nor a new error must not leave Try again disabled for good.
+      if (e.state === 'end' && getData(id).loadRetrying) patch(id, (d) => void (d.loadRetrying = false));
     },
     onDownloadRequest: (id, e) => {
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
@@ -1026,7 +1036,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // A tapped pop-up from a sign-in tab opens as a child tab with the bar, with no prompt, whatever the pop-up policy.
       if (e.kind === 'window' && e.gesture && signInForTab(id)) {
         const r = tabs.openFromTab(id, e.url);
-        rememberReferrer(r.id, id, e.url);
+        rememberReferrer(r.id, id, e.url, e.sourceUrl);
         if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
         return;
       }
@@ -1095,11 +1105,12 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       }
       const id = r.id;
       if (!id) return;
+      rememberReferrer(id, activeIdRef.current, url);
       const cur = tabs.ref.current;
       const name = (cur && getGroup(cur, r.groupId)?.name) || '';
       afterSheetCloses(() => showNotice({ message: browserTabs.groups.openedInGroup(name), actionLabel: browserTabs.switchTo, onAction: () => tabs.select(id) }, 5000));
     },
-    [showNotice, tabs],
+    [showNotice, tabs, rememberReferrer],
   );
   /** The URL waiting for the create sheet: the tab on screen has no group yet, so one is made of it and the new tab. */
   const [linkGroupUrl, setLinkGroupUrl] = useState<string | null>(null);
@@ -1317,13 +1328,13 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const leaveLoadError = () => {
     haptic('tap');
     const id = activeIdRef.current;
-    patch(id, (d) => void (d.loadError = null));
+    patch(id, (d) => void ((d.loadError = null), (d.loadRetrying = false)));
     if (page?.canGoBack) view()?.goBack();
     else tabs.update(id, { url: '', title: '' });
   };
   const retryLoadError = () => {
     haptic('tap');
-    patch(activeIdRef.current, (d) => void (d.loadError = null));
+    patch(activeIdRef.current, (d) => void (d.loadRetrying = true));
     view()?.reload();
   };
 
@@ -1660,7 +1671,7 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           />
         ) : null}
         {loadError && hasPage ? (
-          <LoadErrorPage url={loadError.url} kind={loadError.kind} onTryAgain={retryLoadError} onGoBack={leaveLoadError} />
+          <LoadErrorPage url={loadError.url} kind={loadError.kind} busy={data.loadRetrying} onTryAgain={retryLoadError} onGoBack={leaveLoadError} />
         ) : null}
         {visitExempt && hasPage && !blockedPage ? (
           <View style={styles.visitNote}>

@@ -67,6 +67,7 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<any>(null);
   const [page, setPage] = useState<string | null>(initialGroup ?? null);
   const [tabMenu, setTabMenu] = useState<string | null>(null);
   const [picker, setPicker] = useState<string | null>(null);
@@ -209,7 +210,7 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
           {browserTabs.switcher.title}
         </Text>
         <Button label={browserTabs.switcher.newTab} icon="plus" variant="secondary" onPress={() => onNewTab()} />
-        <IconButton icon="more" accessibilityLabel={browserTabs.switcher.menuLabel} onPress={() => setMenuOpen(true)} />
+        <IconButton icon="more" accessibilityLabel={browserTabs.switcher.menuLabel} pressableRef={menuRef} onPress={() => setMenuOpen(true)} />
       </View>
       <FlatList
         data={entries}
@@ -218,7 +219,7 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
         contentContainerStyle={styles.list}
         renderItem={({ item }) => (item.kind === 'tab' ? renderTab(item.tab) : renderGroup(item.group, item.tabs))}
       />
-      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={browserTabs.switcher.menuLabel}>
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={browserTabs.switcher.menuLabel} returnFocusRef={menuRef}>
         <ListRow
           icon="grid-3x2"
           title={G.newGroup}

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
@@ -61,7 +61,11 @@ function ListRowBody({
   pressableRef,
 }: ListRowProps) {
   const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  // At a large font the trailing value (a time, a file name) is squeezed into 45% of the row and loses its end,
+  // so it moves under the title and gets the full width.
+  const valueBelow = !!value && !accessory && selected === undefined && fontScale >= 1.3;
   const tint = destructive ? colors.danger : colors.text;
   useDebugButton(title, disabled ? undefined : onPress);
 
@@ -86,6 +90,11 @@ function ListRowBody({
             {title}
           </Text>
         )}
+        {valueBelow ? (
+          <Text style={styles.valueBelow} numberOfLines={3}>
+            {value}
+          </Text>
+        ) : null}
         {subtitle ? (
           <Text style={[styles.subtitle, subtitleTone === 'danger' && { color: colors.danger }]} >
             {subtitle}
@@ -100,7 +109,7 @@ function ListRowBody({
         </View>
       ) : (
         <>
-          {value ? (
+          {value && !valueBelow ? (
             <Text style={styles.value} numberOfLines={1}>
               {value}
             </Text>
@@ -171,5 +180,6 @@ const makeStyles = (c: ThemeColors) =>
     titleLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm },
     titleShrink: { flexShrink: 1 },
     subtitle: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
+    valueBelow: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginTop: 2 },
     value: { ...type.body, fontSize: type.size.md, color: c.textMuted, maxWidth: '45%' },
   });

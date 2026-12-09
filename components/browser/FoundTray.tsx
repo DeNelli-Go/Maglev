@@ -11,6 +11,7 @@ import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { Button, Chip, EmptyBlock, PressableScale, Sheet } from '../ui';
 import { useFoundSize } from './useFoundSize';
+import { stripSiteSuffix } from './defaultName';
 import { BATCH_CAP, allSelected, canSelect, selectAllIds, toggleSelected } from './foundBatch';
 import { FILTER_LABEL, chosenFilter, countByKind, defaultFilter, effectiveFilter, foundDetail, foundSizeLabel, isInstaller, pageKeyOf, sortFound, sourceLabel, splitSmall, streamHostLabel, visibleFilters, type FoundFilter } from './foundFilter';
 
@@ -57,7 +58,9 @@ function Row({
   const probed = useFoundSize(item, userAgent, probeStream);
   const detail = foundDetail({ ...item, height: item.height ?? probed.height });
   const sizeText = foundSizeLabel(probed);
-  const meta = [sizeText, detail, streamHostLabel({ ...item, height: item.height ?? probed.height }), sourceLabel(item)].filter(Boolean).join(' · ');
+  // A page's title ends with its site ("Me at the zoo - YouTube"); the row's line already names the site, so the name drops it once.
+  const shownName = item.stream ? stripSiteSuffix(item.name, item.pageUrl) : item.name;
+  const meta = [sizeText, detail, streamHostLabel({ ...item, height: item.height ?? probed.height }), sourceLabel(item, shownName)].filter(Boolean).join(' · ');
   return (
     <View style={styles.rowWrap}>
       <PressableScale
@@ -81,7 +84,7 @@ function Row({
         </View>
         <View style={styles.main}>
           <Text style={styles.name} numberOfLines={1}>
-            {item.name}
+            {shownName}
           </Text>
           <Text style={styles.meta} numberOfLines={1}>
             {meta}

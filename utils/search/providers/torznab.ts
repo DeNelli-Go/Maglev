@@ -112,7 +112,7 @@ export function createTorznabProvider(cfg: TorznabConfig, apiKey: string): Searc
       const code = TORZNAB_CODES[category];
       if (code) url += `&cat=${code}`;
       url += `&limit=${ctx.limit}&offset=${(page - 1) * ctx.limit}`;
-      const text = await httpText(url, { signal: ctx.signal, accept: 'application/rss+xml, application/xml, text/xml' });
+      const text = await httpText(url, { signal: ctx.signal, accept: 'application/rss+xml, application/xml, text/xml', hasApiKey: apiKey.length > 0 });
       return parse(text, { baseUrl: ctx.baseUrl, category, hideAdult: ctx.hideAdult, limit: ctx.limit }, id);
     },
   };

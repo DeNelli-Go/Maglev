@@ -973,7 +973,7 @@ export default function AddDownloadScreen() {
   return (
     <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
       <TextField
-        label="Link to a file"
+        label="Link"
         value={text}
         onChangeText={onChangeText}
         placeholder="Paste a link"
@@ -984,7 +984,7 @@ export default function AddDownloadScreen() {
         onSubmitEditing={() => canSubmit && void submit(text)}
         error={message ?? undefined}
         help={recognised ? recognisedCopy.line(recognised) : undefined}
-        accessibilityLabel="Link to a file"
+        accessibilityLabel="Link"
       />
       <View style={styles.actions}>
         <Button label="Paste" icon="clipboard" variant="secondary" onPress={() => void handlePaste()} />

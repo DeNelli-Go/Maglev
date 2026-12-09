@@ -42,6 +42,7 @@ import { router } from 'expo-router';
 import { notices, quickShareCopy } from '../constants/copy';
 import { OPEN_TORRENT_LABEL, resumableIds, resumeFailedOnFiles, resumeFailureNotice } from '../components/transfers/resumeRules';
 import { isAddableLink } from '../utils/addableLink';
+import { duplicateIsPendingRemoval, type PendingRow } from '../utils/pendingDuplicate';
 import { noteRemoved, recordSnapshot } from '../utils/stats';
 import { getCatchCopiedLinks } from '../utils/prefs/clipboard';
 import { smoothDownloadsSpeed } from '../utils/downloadCopy';
@@ -957,14 +958,46 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [showNotice, dropFromLive, beginTap, endTap]
   );
 
-  const flushRemoval = useCallback(() => {
+  const flushRemoval = useCallback((): Promise<void> => {
     const p = pendingRemoval.current;
-    if (!p) return;
+    if (!p) return Promise.resolve();
     clearTimeout(p.timer);
     pendingRemoval.current = null;
     setNotice((n) => (n && n.id === p.noticeId ? null : n));
-    void runRemoval(p.ids, p.names, p.downloadIds);
+    return runRemoval(p.ids, p.names, p.downloadIds);
   }, [runRemoval]);
+
+  /**
+   * A removed row is hidden at once but the engine deletes it only when the Undo window ends, so adding the same link
+   * or torrent in that window answers DUPLICATE for something the person no longer sees. When the duplicate is the
+   * row waiting to go (or the engine did not say which one), the removal finishes now and the add runs once more.
+   */
+  const addAfterPendingRemoval = useCallback(
+    async <T extends { ok: boolean; code?: string; id?: string }>(source: string | null, add: () => Promise<T>): Promise<T> => {
+      const res = await add();
+      const p = pendingRemoval.current;
+      if (res.ok || res.code !== 'DUPLICATE' || !p) return res;
+      const rows: PendingRow[] = [
+        ...liveRef.current.torrents.filter((t) => p.ids.includes(t.id)).map((t) => ({ id: t.id })),
+        ...downloadsRef.current.filter((d) => p.downloadIds.includes(d.id)).map((d) => ({ id: d.id, urlDisplay: d.urlDisplay, pageUrl: d.pageUrl })),
+      ];
+      if (!duplicateIsPendingRemoval(res.id, source, rows)) return res;
+      await flushRemoval();
+      const again = await add();
+      // The re-added row has the id the removal confirmed, which would keep hiding it until the hold times out.
+      const addedId = again.id;
+      if (again.ok && addedId) {
+        updatePending((m) => {
+          if (m[addedId]?.kind !== 'remove') return m;
+          const next = { ...m };
+          delete next[addedId];
+          return next;
+        });
+      }
+      return again;
+    },
+    [flushRemoval, updatePending]
+  );
 
   const undoRemove = useCallback(() => {
     const p = pendingRemoval.current;
@@ -1024,8 +1057,8 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   defaultStoragePathRef.current = defaultStoragePath;
 
   const addTorrent = useCallback(
-    (source: string, options: AddTorrentOptions = {}) => maglevEngine.addTorrent(source, options),
-    []
+    (source: string, options: AddTorrentOptions = {}) => addAfterPendingRemoval(source, () => maglevEngine.addTorrent(source, options)),
+    [addAfterPendingRemoval]
   );
 
   const resolveMetadata = useCallback(
@@ -1035,12 +1068,14 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const startTorrent = useCallback(
     async (magnetUri: string, savePath?: string, sequential: boolean = false, selectedFileIndices?: number[]) => {
-      const res = await maglevEngine.addTorrent(magnetUri, {
-        // The engine owns the default folder (storage policy); only pass an explicit override.
-        outputFolder: savePath && savePath !== defaultStoragePathRef.current ? savePath : null,
-        sequential,
-        onlyFiles: selectedFileIndices && selectedFileIndices.length > 0 ? selectedFileIndices : null,
-      });
+      const res = await addAfterPendingRemoval(magnetUri, () =>
+        maglevEngine.addTorrent(magnetUri, {
+          // The engine owns the default folder (storage policy); only pass an explicit override.
+          outputFolder: savePath && savePath !== defaultStoragePathRef.current ? savePath : null,
+          sequential,
+          onlyFiles: selectedFileIndices && selectedFileIndices.length > 0 ? selectedFileIndices : null,
+        })
+      );
       if (res.ok === false) throw engineError(res.code, res.debugMessage, res.id, (res as { engineStopped?: boolean }).engineStopped);
       return res.id;
     },
@@ -1162,7 +1197,10 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       maglevEngine.resolveFreshStreamLink(frameUrl, foundUrl, userAgent, options, 12_000),
     [],
   );
-  const startDownload = useCallback((url: string, options: DownloadOptions = {}) => maglevEngine.addDownload(url, options), []);
+  const startDownload = useCallback(
+    (url: string, options: DownloadOptions = {}) => addAfterPendingRemoval(url, () => maglevEngine.addDownload(url, options)),
+    [addAfterPendingRemoval]
+  );
   const downloadCall = useCallback(
     async (label: string, call: () => Promise<EngineResult>) => {
       const res = await call();

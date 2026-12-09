@@ -737,6 +737,14 @@ export const linkBatchCopy = {
   summaryUndone: 'Removed the links you added.',
   detailsTitle: 'Links',
   notAFile: 'Not a file, and no video on the page.',
+  /** Why a file or link entry failed, by the check's own code. Anything not listed reads as the one-link message. */
+  failures: {
+    NETWORK: "Can't reach this site. Check the address.",
+    HTTP_404: "This page doesn't exist (404).",
+    HTTP_STATUS: 'The server returned an error.',
+    AUTH_REQUIRED: 'This link needs a sign in.',
+    LINK_REFUSED: 'The site refused this link.',
+  },
   siteStopped: (site: string) => `${site} stopped these. The rest carried on.`,
   shareGone: "This shared list isn't here any more.",
 } as const;
@@ -1415,8 +1423,7 @@ export const updateCopy = {
   notices: {
     invalid: "This update didn't pass Maglev's checks, so it wasn't installed.",
     needsPermission: 'To install updates, allow Maglev to install apps.',
-    restartWarning: 'Maglev restarts to finish. Downloads pick up where they left off.',
-    downloadFailed: "Couldn't download the update. Try again.",
+    restartWarning: 'Maglev closes to install. Tap the notice to open it again.',    downloadFailed: "Couldn't download the update. Try again.",
     blocked: "Can't download right now. Check your connection, then try again.",
     storageFull: "There isn't enough space for the update.",
     installFailed: "Android didn't install the update. Try again.",

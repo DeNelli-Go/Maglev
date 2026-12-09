@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import { Animated, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, type, touch } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
@@ -80,6 +80,7 @@ export function Button({
   buttonRef,
 }: ButtonProps) {
   const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const inactive = disabled || loading;
   useDebugButton(label, inactive ? undefined : onPress);
@@ -116,6 +117,8 @@ export function Button({
       {loading ? (stacked ? <View style={styles.dotsBox}><LoadingDots color={fg} /></View> : <LoadingDots color={fg} />) : icon ? <PixelIcon name={icon} size={20} color={fg} /> : null}
       <Text style={[styles.label, stacked && styles.stackedLabel, { color: fg }]} numberOfLines={stacked ? 1 : undefined}
         onTextLayout={compact && onLabelWrap ? (e) => e.nativeEvent.lines.length > 1 && onLabelWrap() : undefined}
+        // onTextLayout can report one line on the first pass; the measured height is the second witness (two lines are at least 2.4 x the font size).
+        onLayout={compact && onLabelWrap ? (e) => e.nativeEvent.layout.height > type.size.lg * fontScale * 1.9 && onLabelWrap() : undefined}
       >
         {label}
       </Text>
