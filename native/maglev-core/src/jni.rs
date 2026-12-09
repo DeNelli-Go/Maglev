@@ -312,9 +312,10 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRecheck(
     mut env: JNIEnv,
     _class: JClass,
     id: JString,
+    user: jboolean,
 ) -> jstring {
     let out = match read_str(&mut env, &id) {
-        Some(id) => guarded(|| with_engine(|e| result_envelope(e.recheck(&id)))),
+        Some(id) => guarded(|| with_engine(|e| result_envelope(e.recheck(&id, user != 0)))),
         None => bad_argument(),
     };
     reply(&mut env, &out)

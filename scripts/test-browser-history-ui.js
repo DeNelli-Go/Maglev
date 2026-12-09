@@ -68,7 +68,9 @@ console.log('history screen');
 check('screen is registered', /<Stack\.Screen name="browser-history" \/>/.test(layout));
 check('initHistory is called in _layout', /import \{ initHistory \} from '\.\.\/utils\/history'/.test(layout) && /initHistory\(\)\.catch/.test(layout));
 check('rows page 100 at a time', /const PAGE = 100/.test(screen) && /before: last\.lastVisited/.test(screen));
-check('groups Today, Yesterday, weekday-date', /historyCopy\.today/.test(screen) && /historyCopy\.yesterday/.test(screen) && /weekday: 'long'/.test(screen));
+check('every day is a section with a full-date sticky header, Today and Yesterday named', /<SectionList/.test(screen) && /stickySectionHeadersEnabled/.test(screen) && /historyCopy\.todayDate/.test(screen) && /historyCopy\.yesterdayDate/.test(screen) && /weekday: 'short'/.test(screen) && /year: 'numeric'/.test(screen));
+check('day headers are buttons that report expanded and collapse their rows', /accessibilityState=\{\{ expanded: !isCollapsed \}\}/.test(screen) && /collapsed\.has\(day\)/.test(screen) && /historyCopy\.pageCount/.test(screen));
+check('five range chips filter the list through the store window', /RANGES: RangeId\[\] = \['today', 'yesterday', 'week', 'month', 'older'\]/.test(screen) && /before: to/.test(screen) && /setRange\(\(cur\) => \(cur === r \? null : r\)\)/.test(screen));
 check('tapping a row opens /browser with url', /openBrowser\(router, \{ url \}, 'dismissTo'\)/.test(screen));
 check('row menu has Remove and Remove all from host, with a 5 s Undo through restorePages', /historyCopy\.remove\b/.test(screen) && /historyCopy\.removeHost/.test(screen) && /UNDO_MS = 5000/.test(screen) && /restorePages\(removed\)/.test(screen) && /actionLabel: 'Undo'/.test(screen));
 check('Clear opens the range sheet', /<ClearHistorySheet visible=\{clearOpen\} mode="range"/.test(screen));
@@ -80,6 +82,11 @@ const newFiles = ['app/browser-history.tsx', 'components/browser/ClearHistoryShe
 check('history comes only from utils/history', [browser, settings, screen, sheet, sugg].every((s) => !/utils\/history\/(store|db)/.test(s)));
 check('no hex colours in new or edited UI files', [...newFiles.slice(0, 3), 'app/browser.tsx', 'app/settings/browser.tsx'].every((f) => !/#[0-9a-fA-F]{3,8}\b/.test(read(f))));
 check('no fontFamily monospace', ![screen, sheet, sugg].some((s) => /fontFamily/.test(s)));
+
+console.log('range paging');
+check('the first page is cut at the range start, like paging is', /setRows\(from == null \? r : r\.filter\(\(x\) => x\.lastVisited >= from\)\)/.test(screen));
+check('paging is tied to the query that loaded the rows and paused while a new one runs', /pagedRef\.current = null;/.test(screen) && /pagedRef\.current = \{ seq: mine, from, to \}/.test(screen) && /!paged \|\| paged\.seq !== seq\.current/.test(screen));
+check('a page result is dropped unless it still belongs to the same load, and both bounds are checked', /paged\.seq !== seq\.current \|\| pagedRef\.current !== paged/.test(screen) && /x\.lastVisited >= from\) && \(to == null \|\| x\.lastVisited <= to\)/.test(screen));
 
 if (failed) {
   console.error(`\n${failed} check(s) failed`);

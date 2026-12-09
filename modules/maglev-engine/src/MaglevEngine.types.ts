@@ -106,6 +106,8 @@ export interface TorrentTelemetry {
   webSeeds?: number;
   /** Files that were there before the add and read as right after the check, out of the files it downloads. Null when none were there. */
   readyFiles?: { ready: number; of: number } | null;
+  /** While `files_missing` holds the torrent: how many files are gone from disk. 0 when not counted yet or not held. */
+  missingFiles?: number;
   /** True while another app's files are being taken over: the card's button is Cancel. */
   takingOver?: boolean;
   /** Seconds a magnet has been looking for its metadata, null once it has it. */
@@ -497,6 +499,8 @@ export interface Snapshot {
   existing?: ExistingFiles | null;
   /** Files that were already there and read as right once the check ended, out of the files it downloads. Null or absent when none were there. */
   readyFiles?: { ready: number; of: number } | null;
+  /** While `files_missing` holds the torrent: how many files are gone from disk. 0 when not counted yet or not held. */
+  missingFiles?: number;
   /** While `files_mismatch` holds the torrent: indices of the files that were there and match nothing. */
   mismatchFiles?: number[];
   /** While the check of files that were already there hasn't ended: their indices. Empty otherwise. */
