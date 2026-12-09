@@ -12,17 +12,24 @@ import com.maglev.engine.subtitles.SubtitleException
 import com.maglev.engine.subtitles.SubtitleFiles
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * The song's words for one audio save (MP3, Opus or M4A), when the Lyrics setting is on.
  *
- * The lookup starts right after the download is added, so it runs while the sound downloads, and its result waits in
- * `files/lyrics-staging/<downloadId>/` (`synced.lrc` or `plain.txt`). Nothing ever waits for it: the conversion or
- * tag step embeds lyrics already found ([forEmbed]) and embeds none otherwise, and when the download is finished
- * synced lyrics are written next to it as `<name>.lrc` ([place]), a folder picked with the system picker included.
- * Plain lyrics are only embedded: players read a `.lrc` without timestamps as no lyrics.
+ * Only a song gets lyrics work ([Lyrics.isMusic]): without a track, artist or album from the read, or a music site,
+ * nothing is fetched, sent or written. LRCLIB is never asked about a read that used your account or a video the site
+ * says is not public (`lyricsPrivate`); the site's own subtitles may still be tried, as Save subtitles would.
  *
- * Lyrics never fail, delay or mark a download: nothing found, a failed lookup, or one that died with the app writes
+ * The lookup starts right after the download is added, so it runs while the sound downloads, and its result waits in
+ * `files/lyrics-staging/<downloadId>/` (`synced.lrc` or `plain.txt`). The conversion or tag step embeds lyrics
+ * already found ([forEmbed]), waiting at most [EMBED_WAIT_MS] for a lookup still running and embedding none after
+ * that, always as plain text. When the download is finished synced lyrics are written next to it as `<name>.lrc`
+ * ([place]), a folder picked with the system picker included, even when they came too late to embed. Plain lyrics are
+ * only embedded: players read a `.lrc` without timestamps as no lyrics.
+ *
+ * Lyrics never fail or mark a download: nothing found, a failed lookup, or one that died with the app writes
  * nothing and shows nothing. Removing the download deletes its folder ([discard]) and, with its files, the `.lrc`
  * Maglev wrote ([removePlaced]).
  *
@@ -41,9 +48,14 @@ object LyricsStaging {
 
     private val FORMATS = setOf("mp3", "opus", "m4a")
 
+    /** How long the tag step waits for a lookup still running before it writes the file without lyrics. */
+    const val EMBED_WAIT_MS = 10_000L
+
     private val lock = Any()
     /** Download ids whose lookup is running in this process. Guarded by [lock]. */
     private val fetching = HashSet<String>()
+    /** Opened when the lookup of a download id ends (or it is discarded), for [forEmbed]'s wait. Guarded by [lock]. */
+    private val ended = HashMap<String, CountDownLatch>()
     /** Download ids being written out right now. Guarded by [lock]. */
     private val placing = HashSet<String>()
 
@@ -53,8 +65,11 @@ object LyricsStaging {
 
     /**
      * Starts the lookup for the download [downloadId] just added with [opts] (the add's options, snake_case), and
-     * returns at once. Does nothing when the Lyrics setting is off, the add is not an MP3, Opus or M4A save, or it has
-     * no title.
+     * returns at once. Does nothing when the Lyrics setting is off, the add is not an MP3, Opus or M4A save, it has no
+     * title, or it is not a song ([Lyrics.isMusic] on `lyrics_track`, `lyrics_artist`, `audio_album` and `page_url`).
+     * With the read's own track and song artist LRCLIB is asked first and the site's subtitles are the fallback;
+     * otherwise the subtitles come first. `lyrics_private` (a read with your account, or a video that is not public)
+     * leaves LRCLIB out.
      */
     fun start(context: Context, downloadId: String, opts: Map<String, Any?>) {
         if (!QuickSharePrefs.lyrics(context)) return
@@ -63,29 +78,45 @@ object LyricsStaging {
         if (title.isEmpty()) return
         val artist = (opts["audio_artist"] as? String).orEmpty()
         val album = (opts["audio_album"] as? String).orEmpty()
+        val track = (opts["lyrics_track"] as? String).orEmpty()
+        val songArtist = (opts["lyrics_artist"] as? String).orEmpty()
+        val rawPage = opts["page_url"] as? String
+        if (!Lyrics.isMusic(track, songArtist, album, rawPage)) return
         val duration = ((opts["video"] as? Map<*, *>)?.get("duration_sec") as? Number)?.toDouble()
-        val page = (opts["page_url"] as? String)?.takeIf { it.startsWith("https://", ignoreCase = true) }
+        val page = rawPage?.takeIf { it.startsWith("https://", ignoreCase = true) }
         val captions = (opts["lyrics_captions"] as? String)?.takeIf { page != null && it.matches(Regex("[A-Za-z0-9_-]{1,32}")) }
-        val queries = Lyrics.queriesOf(title, artist, album, duration)
+        // Nothing about a signed-in or non-public video goes to a third party.
+        val queries = if (opts["lyrics_private"] == true) emptyList() else Lyrics.queriesOf(title, artist, album, duration, track, songArtist)
         if (captions == null && queries.isEmpty()) return
+        val lrclibFirst = track.isNotBlank() && songArtist.isNotBlank() && queries.isNotEmpty()
         synchronized(lock) {
             val d = dir(context, downloadId)
             d.mkdirs()
             File(d, FETCHING).writeText("")
             fetching += downloadId
+            ended[downloadId] = CountDownLatch(1)
             if (captions != null) VideoSites.reserve(holderOf(downloadId))
         }
         EngineHost.ioScope.launch {
             val found = try {
                 val stillWanted = { dir(context, downloadId).isDirectory }
-                (if (captions != null && page != null) fromCaptions(context, page, captions, downloadId) else null)
-                    ?: if (stillWanted()) Lyrics.lookup(queries) { !stillWanted() } else null
+                val subs = { if (captions != null && page != null && stillWanted()) fromCaptions(context, page, captions, downloadId) else null }
+                val lrclib = { if (queries.isNotEmpty() && stillWanted()) Lyrics.lookup(queries, { !stillWanted() }) else null }
+                if (lrclibFirst) {
+                    val hit = lrclib()
+                    // Not trying the subtitles any more: let go of the hold start() took for them.
+                    if (hit != null && captions != null) VideoSites.cancel(holderOf(downloadId))
+                    hit ?: subs()
+                } else {
+                    subs() ?: lrclib()
+                }
             } catch (t: Throwable) {
                 Log.w(TAG, "lookup ended: ${t.javaClass.simpleName}")
                 null
             }
             synchronized(lock) {
                 fetching -= downloadId
+                ended.remove(downloadId)?.countDown()
                 val d = dir(context, downloadId)
                 // Discarded meanwhile (the download was removed): leave nothing behind.
                 if (!d.isDirectory) return@synchronized
@@ -119,14 +150,22 @@ object LyricsStaging {
     }
 
     /**
-     * The lyrics to write into the file now, or "" when the lookup found none or hasn't answered yet. Never waits:
-     * the conversion goes on without them.
+     * The lyrics to write into the file, as plain text ([Lyrics.plainOf]: an unsynced tag shows timestamps as they are
+     * in many players), or "" when the lookup found none. A lookup still running in this process is waited for, at most
+     * [waitMs] ([EMBED_WAIT_MS]); after that the file is written without lyrics and the `.lrc` still comes. Blocks: call
+     * it on the conversion's own IO thread.
      */
-    fun forEmbed(context: Context, downloadId: String): String = synchronized(lock) {
-        val d = dir(context, downloadId)
-        if (File(d, FETCHING).exists()) return@synchronized ""
-        val f = File(d, SYNCED).takeIf { it.isFile } ?: File(d, PLAIN).takeIf { it.isFile } ?: return@synchronized ""
-        try { f.readText() } catch (_: Throwable) { "" }
+    fun forEmbed(context: Context, downloadId: String, waitMs: Long = EMBED_WAIT_MS): String {
+        val latch = synchronized(lock) { ended[downloadId] }
+        if (latch != null && waitMs > 0) {
+            try { latch.await(waitMs, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        }
+        return synchronized(lock) {
+            val d = dir(context, downloadId)
+            if (File(d, FETCHING).exists()) return@synchronized ""
+            val f = File(d, SYNCED).takeIf { it.isFile } ?: File(d, PLAIN).takeIf { it.isFile } ?: return@synchronized ""
+            try { Lyrics.plainOf(f.readText()) } catch (_: Throwable) { "" }
+        }
     }
 
     /** The download was removed: stop its lookup and delete what it found. */
@@ -134,6 +173,8 @@ object LyricsStaging {
         synchronized(lock) {
             VideoSites.cancel(holderOf(downloadId))
             dir(context, downloadId).deleteRecursively()
+            // A tag step waiting on this lookup goes on at once.
+            ended.remove(downloadId)?.countDown()
         }
     }
 

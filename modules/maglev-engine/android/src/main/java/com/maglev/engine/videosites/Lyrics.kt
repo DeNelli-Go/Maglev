@@ -14,14 +14,17 @@ import kotlin.math.roundToInt
  * `duration` in seconds when known; a record is only given when its duration is within 2 seconds; 404 when there is
  * none; the client names itself in the User-Agent). Free, no key.
  *
- * Best effort: anything that goes wrong is "no lyrics". Blocking network: call it on an IO thread. Nothing here logs
- * a title or an artist.
+ * Only for music ([isMusic]): a talk, a vlog or a lecture with subtitles is not a song, and its title is not sent
+ * anywhere. Best effort: anything that goes wrong is "no lyrics". Blocking network: call it on an IO thread. Nothing
+ * here logs a title or an artist.
  */
 object Lyrics {
     /** How Maglev names itself to LRCLIB, as its docs ask: the app and where it lives. */
     const val USER_AGENT = "Maglev (https://github.com/Kaos599/Maglev)"
     private const val API = "https://lrclib.net/api/get"
     private const val TIMEOUT_MS = 8000
+    /** The whole LRCLIB lookup, every query included, ends by this; what hasn't answered by then is no lyrics. */
+    const val LOOKUP_DEADLINE_MS = 10_000L
     /** A record carries the lyrics twice plus a YAML copy; more than this is not a lyrics record. */
     private const val MAX_RESPONSE = 1024 * 1024
 
@@ -31,6 +34,31 @@ object Lyrics {
     /** Fewer lines than this is a caption track with a few notes on it, not a song's words. */
     private const val MIN_LINES = 4
 
+    /**
+     * Sites whose pages are songs, so a save from them is music even when the read names no track, artist or album.
+     * JioSaavn as in constants/videoHosts.json, YouTube Music as in SignInSites, SoundCloud and the other music stores
+     * yt-dlp reads. A host matches itself and its subdomains.
+     */
+    private val MUSIC_HOSTS = listOf(
+        "music.youtube.com", "jiosaavn.com", "saavn.com", "soundcloud.com", "bandcamp.com", "audiomack.com",
+        "mixcloud.com", "deezer.com", "music.apple.com", "tidal.com", "music.amazon.com", "napster.com",
+    )
+
+    /** True when [url] is a page on a music site ([MUSIC_HOSTS]). */
+    internal fun isMusicHost(url: String?): Boolean {
+        val host = url?.let { Regex("""^https?://(?:[^/?#@]*@)?([^/?#:]+)""", RegexOption.IGNORE_CASE).find(it.trim()) }
+            ?.groupValues?.get(1)?.lowercase()?.trimEnd('.')?.removePrefix("www.")?.removePrefix("m.") ?: return false
+        return MUSIC_HOSTS.any { host == it || host.endsWith(".$it") }
+    }
+
+    /**
+     * Whether a save is a song: the read named its track, artist or album (yt-dlp's `track`, `artist`/`artists`,
+     * `album`; an uploader alone is not an artist), or the page is on a music site. Anything else gets no lyrics work at
+     * all: no subtitles fetched, no LRCLIB request, nothing written.
+     */
+    fun isMusic(track: String?, artist: String?, album: String?, pageUrl: String?): Boolean =
+        !track.isNullOrBlank() || !artist.isNullOrBlank() || !album.isNullOrBlank() || isMusicHost(pageUrl)
+
     /** What to ask for. [durationSec] is whole seconds, null when unknown. */
     data class Query(val track: String, val artist: String, val album: String?, val durationSec: Int?)
 
@@ -38,24 +66,29 @@ object Lyrics {
     data class Found(val text: String, val synced: Boolean)
 
     /**
-     * The questions to ask LRCLIB, best first, at most two. A song artist from the site is taken as it is; an uploader
-     * loses a " - Topic" or "VEVO" ending. A title like "Artist - Song (Official Video)" gives a second try with the
-     * artist and song from the title, which is how most music videos are named.
+     * The questions to ask LRCLIB, best first, at most two. The read's own song name and song artist ([track],
+     * [songArtist]) come first when it has both. Then the title with [artist] (the song artist, else the uploader, which
+     * loses a " - Topic" or "VEVO" ending), and a title like "Artist - Song (Official Video)" split into artist and song,
+     * which is how most music videos are named.
      */
-    fun queriesOf(title: String, artist: String, album: String, durationSec: Double?): List<Query> {
+    fun queriesOf(title: String, artist: String, album: String, durationSec: Double?, track: String = "", songArtist: String = ""): List<Query> {
         val secs = durationSec?.takeIf { it >= 1 && it <= 3600 }?.roundToInt()
         val out = ArrayList<Query>(2)
+        fun add(q: Query) {
+            if (out.size < 2 && out.none { it.track.equals(q.track, true) && it.artist.equals(q.artist, true) }) out += q
+        }
+        val albumOrNull = album.trim().ifEmpty { null }
+        val ownSong = track.trim()
+        val ownArtist = songArtist.trim()
+        if (ownSong.isNotEmpty() && ownArtist.isNotEmpty()) add(Query(ownSong, ownArtist, albumOrNull, secs))
         val song = cleanTitle(title)
         val who = cleanArtist(artist)
-        if (song.isNotEmpty() && who.isNotEmpty()) out += Query(song, who, album.trim().ifEmpty { null }, secs)
+        if (song.isNotEmpty() && who.isNotEmpty()) add(Query(song, who, albumOrNull, secs))
         val dash = title.indexOf(" - ")
         if (dash > 0) {
             val left = cleanArtist(title.substring(0, dash))
             val right = cleanTitle(title.substring(dash + 3))
-            if (left.isNotEmpty() && right.isNotEmpty()) {
-                val q = Query(right, left, null, secs)
-                if (out.none { it.track.equals(q.track, true) && it.artist.equals(q.artist, true) }) out += q
-            }
+            if (left.isNotEmpty() && right.isNotEmpty()) add(Query(right, left, null, secs))
         }
         return out
     }
@@ -74,11 +107,17 @@ object Lyrics {
             .replace(Regex("""\s*VEVO$"""), "")
             .trim()
 
-    /** Asks LRCLIB each query in turn; the first record with words wins. An instrumental record ends the search. */
-    fun lookup(queries: List<Query>, isCancelled: () -> Boolean = { false }): Found? {
+    /**
+     * Asks LRCLIB each query in turn; the first record with words wins. An instrumental record ends the search. The
+     * whole lookup ends by [LOOKUP_DEADLINE_MS]: each request gets only the time left, and one still reading then is
+     * dropped.
+     */
+    fun lookup(queries: List<Query>, isCancelled: () -> Boolean = { false }, now: () -> Long = System::currentTimeMillis): Found? {
+        val deadline = now() + LOOKUP_DEADLINE_MS
         for (q in queries) {
             if (isCancelled()) return null
-            val body = get(urlOf(q)) ?: continue
+            if (deadline - now() < MIN_REQUEST_MS) return null
+            val body = get(urlOf(q), deadline, now) ?: continue
             val r = parse(body)
             if (r === INSTRUMENTAL) return null
             if (r != null) return r
@@ -94,6 +133,9 @@ object Lyrics {
         return b.toString()
     }
 
+    /** Less time than this left is not worth a request. */
+    private const val MIN_REQUEST_MS = 500L
+
     private val INSTRUMENTAL = Found("", false)
 
     /** One LRCLIB record: its synced lyrics, else its plain ones. Null when it has neither or can't be read. */
@@ -106,11 +148,12 @@ object Lyrics {
         return null
     }
 
-    /** The body of a 200 answer, or null for anything else (404 is "no record"). */
-    private fun get(link: String): String? = try {
+    /** The body of a 200 answer by [deadline], or null for anything else (404 is "no record"). */
+    private fun get(link: String, deadline: Long, now: () -> Long): String? = try {
+        val left = (deadline - now()).coerceIn(1L, TIMEOUT_MS.toLong()).toInt()
         val conn = URL(link).openConnection() as HttpURLConnection
-        conn.connectTimeout = TIMEOUT_MS
-        conn.readTimeout = TIMEOUT_MS
+        conn.connectTimeout = left
+        conn.readTimeout = left
         conn.instanceFollowRedirects = false
         conn.setRequestProperty("User-Agent", USER_AGENT)
         conn.setRequestProperty("Accept", "application/json")
@@ -125,10 +168,10 @@ object Lyrics {
                         val n = s.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
-                        if (out.size() > MAX_RESPONSE) return@use
+                        if (out.size() > MAX_RESPONSE || now() > deadline) return@use
                     }
                 }
-                if (out.size() > MAX_RESPONSE) null else out.toString("UTF-8")
+                if (out.size() > MAX_RESPONSE || now() > deadline) null else out.toString("UTF-8")
             }
         } finally {
             conn.disconnect()
@@ -140,7 +183,44 @@ object Lyrics {
     private val CUE_TIME = Regex("""^\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->""")
     private val TAGS = Regex("""<[^>]*>""")
     private val MUSIC_MARKS = Regex("""[♪♫♬♩]""")
-    private val ONLY_BRACKETED = Regex("""^[(\[].*[)\]]$""")
+    /** One whole-line cue in a single pair of brackets ("(applause)", "[Music]"); "(Ooh) hold on (hold on)" is words. */
+    private val ONLY_BRACKETED = Regex("""^(\([^()]*\)|\[[^\[\]]*\])$""")
+    private val ENTITY = Regex("""&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]{2,8});""")
+    private val NAMED = mapOf(
+        "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to " ",
+        "hellip" to "…", "mdash" to "—", "ndash" to "–", "lsquo" to "‘", "rsquo" to "’", "ldquo" to "“", "rdquo" to "”",
+    )
+
+    /**
+     * HTML character references in a caption line as text: numeric ones (`&#39;`, `&#x2019;`) and the common named ones.
+     * An unknown name or a code point that isn't a character stays as it was.
+     */
+    internal fun decodeEntities(s: String): String = ENTITY.replace(s) { m ->
+        val e = m.groupValues[1]
+        when {
+            e.startsWith("#x") || e.startsWith("#X") -> codePointText(e.substring(2).toIntOrNull(16)) ?: m.value
+            e.startsWith("#") -> codePointText(e.substring(1).toIntOrNull()) ?: m.value
+            else -> NAMED[e] ?: m.value
+        }
+    }
+
+    private fun codePointText(cp: Int?): String? =
+        if (cp == null || cp == 0 || cp > 0x10FFFF || cp in 0xD800..0xDFFF) null else String(Character.toChars(cp))
+
+    private val LRC_STAMP = Regex("""^(\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?])+""")
+    private val LRC_META = Regex("""^\s*\[[a-zA-Z#]+:[^\]]*]\s*$""")
+
+    /**
+     * The words of LRC as plain lines, for the tags inside the file: many players show an unsynced lyrics tag as it is,
+     * timestamps included. Timestamps and LRC's own header lines (`[ar:…]`, `[length:…]`) go; plain text is returned
+     * unchanged.
+     */
+    fun plainOf(lyrics: String): String =
+        lyrics.replace("\r\n", "\n").split('\n')
+            .filterNot { LRC_META.matches(it) }
+            .map { LRC_STAMP.replace(it, "").trim() }
+            .joinToString("\n")
+            .trim()
 
     /**
      * A WebVTT or SRT subtitle file as synced LRC, or null when it doesn't read as a song's words: fewer than
@@ -156,7 +236,7 @@ object Lyrics {
             if (at < 0) continue
             val ms = millisOf(CUE_TIME.find(rows[at])!!.groupValues[1]) ?: continue
             val words = rows.drop(at + 1)
-                .map { TAGS.replace(it, "").replace(MUSIC_MARKS, "").replace("&amp;", "&").replace("&nbsp;", " ").trim() }
+                .map { decodeEntities(TAGS.replace(it, "")).replace(MUSIC_MARKS, "").replace(Char(0xA0), ' ').trim() }
                 .filter { it.isNotEmpty() && !ONLY_BRACKETED.matches(it) }
                 .joinToString(" ")
                 .replace(Regex("""\s+"""), " ")

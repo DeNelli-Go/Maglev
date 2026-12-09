@@ -56,7 +56,7 @@ internal object OpusRoute {
 
     /**
      * What goes into the tags: [cover] is a JPEG already sized for a tag (see [Mp3Converter.prepareCover]), empty for none;
-     * [lyrics] the song's words (plain, or LRC with timestamps), empty for none.
+     * [lyrics] the song's words as plain text (no LRC timestamps), empty for none.
      */
     class Spec(val title: String, val artist: String, val cover: ByteArray, val lyrics: String = "")
 
