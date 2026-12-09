@@ -100,9 +100,12 @@ const MIN_NOTICE_MS = 1000;
 /** The most notices that wait in line; past it the oldest that is not an error goes. */
 const MAX_WAITING = 6;
 
-/** Puts a notice in line (at its front when [first]); the same words already waiting are not told twice. */
+/**
+ * Puts a notice in line (at its front when [first]). The same words already waiting are not told twice, unless either
+ * has an action: two batches of the same size read alike, and each one's Undo must survive.
+ */
 export function enqueueNotice(queue: WaitingNotice[], w: WaitingNotice, first = false): void {
-  if (queue.some((q) => q.next.message === w.next.message)) return;
+  if (queue.some((q) => q.next.message === w.next.message && !q.next.onAction && !w.next.onAction)) return;
   if (first) queue.unshift(w);
   else queue.push(w);
   while (queue.length > MAX_WAITING) {
@@ -517,17 +520,23 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [notice, putNotice]);
 
   const showNotice = useCallback((next: Omit<EngineNotice, 'id'>, autoDismissMs: number | null = ERROR_NOTICE_MS) => {
-    // A kept notice is not replaced while it runs: every other notice waits in line for it. A removal's Undo (no
-    // timeout, it clears itself by id) and another kept notice still go at once, and what waits keeps waiting.
-    if (noticeHold.current != null && !next.keep && autoDismissMs != null) {
-      enqueueNotice(noticeQueue.current, { next, ms: autoDismissMs, at: Date.now() });
+    const now = Date.now();
+    const cur = noticeShown.current;
+    const left = cur ? cur.ms - (now - cur.at) : 0;
+    // Holds on screen: a kept notice (a swipe's Undo) and an error still in its time. A plain timed notice waits in
+    // line behind them, and behind anything already waiting, so a stream of toasts cannot starve the line or push an
+    // error off before it is read. An error, a kept notice and a removal's Undo (no timeout, it clears itself by id)
+    // still go at once.
+    const held = noticeHold.current != null || (!!cur?.next.error && left > 0);
+    if (!next.keep && !next.error && autoDismissMs != null && (held || noticeQueue.current.length > 0)) {
+      enqueueNotice(noticeQueue.current, { next, ms: autoDismissMs, at: now });
       return;
     }
-    // A swipe's kept notice pushing an error off the screen puts the error back in line for the rest of its time.
-    const cur = noticeShown.current;
-    if (next.keep && cur && cur.next.error) {
-      const left = cur.ms - (Date.now() - cur.at);
-      if (left >= MIN_NOTICE_MS) enqueueNotice(noticeQueue.current, { next: cur.next, ms: left, at: Date.now() }, true);
+    // What goes at once never drops an error: one it replaces goes back to the front of the line for the rest of its
+    // time. An error also takes the slot from a swipe's Undo, which comes back after it with what is left of its own
+    // time rather than making a failed Pause or Remove wait the whole Undo window.
+    if (cur && left >= MIN_NOTICE_MS && (cur.next.error || (cur.next.keep && next.error))) {
+      enqueueNotice(noticeQueue.current, { next: cur.next, ms: left, at: now }, true);
     }
     putNotice(next, autoDismissMs);
   }, [putNotice]);

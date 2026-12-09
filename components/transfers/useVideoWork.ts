@@ -7,10 +7,16 @@ import { addedCount, retryableEntries } from '../../utils/videoPlaylist';
 import { UNDO_BASE_MS, batchUndoWindowMs } from '../../utils/undoWindow';
 import { refreshBatchUndoTimeout } from '../../utils/batchUndoNative';
 import { markSeenQueues, seenQueues } from '../../utils/prefs/seenQueues';
+import { ABSENCE_GRACE_MS } from './messageBarModel';
 
 const POLL_MS = 4000;
 /** While a batch or playlist is adding or being undone: the bar's count follows each link, not every fourth second. */
 const BUSY_POLL_MS = 1000;
+/**
+ * Failed reads that span longer than this clear the lists: a gone engine must not leave a live "Adding 3 of 8" bar.
+ * Shorter than it, the last good lists stay, like the bar's own grace for an item that flickers out for a read.
+ */
+const FAILED_READS_CLEAR_MS = ABSENCE_GRACE_MS + POLL_MS;
 
 /** Entries of a batch that have a final result. The line counts these, never the position in the list. */
 export function batchDone(q: VideoQueue): number {
@@ -132,6 +138,8 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
   /** Reads overlap (the poll and a button's own read): only one started after the last applied may apply. */
   const readSeq = useRef(0);
   const appliedSeq = useRef(0);
+  /** When the current run of failed reads began; null after a good read. */
+  const failingSince = useRef<number | null>(null);
   const { showNotice } = useEngineActions();
 
   useEffect(() => {
@@ -145,8 +153,20 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
     if (seq < appliedSeq.current) return;
     appliedSeq.current = seq;
     // A failed read keeps what the last good one showed: emptying the lists for one read would make every adding item
-    // leave and come back as new, which brings back a message bar the person swiped away.
-    if (!res.ok) return;
+    // leave and come back as new, which brings back a message bar the person swiped away. Reads that keep failing
+    // past the grace mean the engine is gone, so the lists clear instead of showing work that no longer runs.
+    if (!res.ok) {
+      const now = Date.now();
+      if (failingSince.current == null) failingSince.current = now;
+      if (now - failingSince.current > FAILED_READS_CLEAR_MS) {
+        live.current = new Set();
+        busyQueues.current = false;
+        setQueues([]);
+        setJobs([]);
+      }
+      return;
+    }
+    failingSince.current = null;
     const wasLive = live.current;
     const prev = lastRead.current;
     const at = { ...focus.current };

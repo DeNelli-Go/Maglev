@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -185,18 +185,6 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
   const lineColor = arriving ? colors.accentText : first ? toneColor(first.tone) : colors.text;
   const count = view.items.length;
 
-  // A screen reader hears the bar when it gains an item: the header line is a live region too, assertive while its
-  // first item is a danger one (storage full stops every download).
-  const heard = useRef(0);
-  useEffect(() => {
-    if (arriving) return;
-    const before = heard.current;
-    heard.current = shown ? count : 0;
-    if (shown && count > before) AccessibilityInfo.announceForAccessibility(copy.label(count, line));
-    // Only a rise in the count speaks; line is read as it is then.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [count, shown, arriving]);
-
   return (
     // Folded away, its last items stay drawn at height 0 until they fade: a screen reader must not find them there.
     <Animated.View
@@ -230,6 +218,8 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
                 accessibilityLabel={arriving ? line : copy.label(count, line)}
                 accessibilityHint={open ? copy.foldHint : copy.openHint}
                 accessibilityState={{ expanded: open }}
+                // The only way a screen reader hears the bar change: a second, explicit announcement would read the
+                // same words twice, and again on every remount or Undo. Assertive while a danger item leads.
                 accessibilityLiveRegion={first?.tone === 'danger' ? 'assertive' : 'polite'}
                 accessibilityActions={arriving || !canHide ? [] : [{ name: 'dismiss', label: copy.hide }]}
                 onAccessibilityAction={(e) => {
