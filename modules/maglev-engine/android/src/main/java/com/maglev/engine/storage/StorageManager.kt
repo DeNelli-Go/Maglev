@@ -174,13 +174,22 @@ object StorageManager {
 
     /** A marker is valid only for the same torrent, output folder and destination tree. */
     fun isCopied(context: Context, id: String, folder: String, tree: String): Boolean =
-        prefs(context).getStringSet(KEY_COPIED, emptySet())?.contains(copiedKey(id, folder, tree)) == true
+        copiedSet(context).contains(copiedKey(id, folder, tree))
+
+    /**
+     * The copied markers, read once and kept: the poll asks for every finished row on every tick. Dropped on each write
+     * (see [markCopied] and the cleanup below), so a reader never keeps an old set.
+     */
+    @Volatile private var copiedCache: Set<String>? = null
+    private fun copiedSet(context: Context): Set<String> =
+        copiedCache ?: HashSet(prefs(context).getStringSet(KEY_COPIED, emptySet()) ?: emptySet<String>()).also { copiedCache = it }
 
     fun markCopied(context: Context, id: String, folder: String, tree: String) {
         val p = prefs(context)
         val next = HashSet(p.getStringSet(KEY_COPIED, emptySet()) ?: emptySet())
         next.add(copiedKey(id, folder, tree))
         p.edit().putStringSet(KEY_COPIED, next).apply()
+        copiedCache = null
     }
 
     private fun copiedUriKey(id: String) = "copied_uri:$id"
@@ -349,9 +358,10 @@ object StorageManager {
         if (p.contains(copiedUriKey(id))) { ed.remove(copiedUriKey(id)); touched = true }
         if (p.contains(copiedPrefixKey(id))) { ed.remove(copiedPrefixKey(id)); touched = true }
         val next = HashSet(p.getStringSet(KEY_COPIED, emptySet()) ?: emptySet())
-        if (next.removeAll { it.startsWith("$id|") }) { ed.putStringSet(KEY_COPIED, next); touched = true }
+        if (next.removeAll { it.startsWith("$id|") }) { ed.putStringSet(KEY_COPIED, next); touched = true; copiedCache = null }
         val fb = HashSet(p.getStringSet(KEY_SORT_FALLBACK, emptySet()) ?: emptySet())
         if (fb.remove(id)) { ed.putStringSet(KEY_SORT_FALLBACK, fb); touched = true }
         if (touched) ed.apply()
+        copiedCache = null
     }
 }
