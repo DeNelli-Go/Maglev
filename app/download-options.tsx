@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { consumeTrustedShare, maglevEngine, sanitizeFileName, type SignInMode, type SignInUse } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
@@ -24,7 +24,7 @@ import { useBrowserPrefs } from '../utils/prefs/browser';
 import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { photoFormatOf } from '../utils/stats/media';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
-import { isSignInCode, openSignInTab, startFailureText } from '../utils/signIn';
+import { isSignInCode, openSignInTab, startFailureText, takeSignedInBack } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
 import {
   OPTIONS_COPY as C, activeModeOf, allQueueQuality, answerIsFresh, containerName, modeChoices, modeOptions, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, splitSubtitles,
@@ -355,6 +355,15 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
     // Refs carry what changes between renders (the typed name, the subtitle settings); a changed value must not restart a read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [url, since, router, cancelRead],
+  );
+
+  // Back from the sign-in tab with a sign-in Maglev just recorded: read once more with your account, so the person lands
+  // on the video instead of on the sign-in block again. A tap on Back that recorded nothing leaves the block as it is.
+  const blockedSite = phase === 'error' && errorCode && isSignInCode(errorCode) ? errorDetails?.site?.trim() || null : null;
+  useFocusEffect(
+    useCallback(() => {
+      if (blockedSite && takeSignedInBack(blockedSite)) void startRead(true, null, false, false, 'on');
+    }, [blockedSite, startRead]),
   );
 
   // Opening: a playlist link goes to its picker; a link the Quick card vouched for reads at once, taking over the

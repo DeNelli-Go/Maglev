@@ -180,6 +180,20 @@ export function signInStatusLabel(word: SignInStatusWord): string {
   return signInCopy.status[word];
 }
 
+// Sites whose sign-in tab just recorded a sign-in (Signed in? Back to the video), until the screen that opened the tab
+// takes the word once. In memory only: a restart forgets it, and the screen then shows the block with "Signed in to {site}".
+const signedInBack = new Set<string>();
+
+/** The sign-in tab recorded a sign-in for [site]; the screen under it reads again when it comes back into view. */
+export function noteSignedInBack(site: string): void {
+  signedInBack.add(site);
+}
+
+/** True once after [noteSignedInBack] for [site]. */
+export function takeSignedInBack(site: string): boolean {
+  return signedInBack.delete(site);
+}
+
 /** The page the sign-in tab opens first: YouTube's own, else the video's page when it belongs to the site, else the site's home. */
 export const YOUTUBE_SIGN_IN_PAGE = 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F';
 

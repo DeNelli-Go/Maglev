@@ -69,6 +69,7 @@ import { isVideoPageUrl, isVideoSiteUrl, videoSiteName } from '../utils/videoSit
 import { activeTab, backTarget, getTab, isBlank, liveTabs, switcherOrder } from '../utils/browser/tabs';
 import * as popupsApi from '../utils/browser/popups';
 import { redirectSiteKey, setRedirectBlock } from '../utils/browser/siteRules';
+import { noteSignedInBack } from '../utils/signIn';
 import { appendBlockedRedirect, type BlockedRedirect } from '../utils/browser/blockedRedirects';
 import { redirectPair } from '../utils/browser/redirects';
 import {
@@ -369,7 +370,8 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const token = signInTokens.current.get(site) ?? null;
       signInTokens.current.delete(site);
       try {
-        await maglevEngine.signInRecordTab(site, token);
+        const r = await maglevEngine.signInRecordTab(site, token);
+        if (r.ok && r.recorded) noteSignedInBack(site);
       } catch {
         // Nothing is recorded; the opener still reads again.
       }
