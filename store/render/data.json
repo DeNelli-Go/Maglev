@@ -32,7 +32,15 @@
       {
         "kind": "torrent",
         "name": "Sintel",
-        "state": "INITIALIZING"
+        "state": "SEEDING",
+        "mainFile": "Sintel/Sintel.mp4",
+        "totalSizeBytes": 129241752,
+        "includedBytes": 129241752,
+        "downloadedBytes": 129241752,
+        "progressPercent": 100,
+        "uploadSpeedBytes": 412000,
+        "peersTotal": 23,
+        "peersConnected": 6
       },
       {
         "kind": "download",
@@ -255,8 +263,8 @@
   },
   "boost": {
     "speed": 6396313,
-    "used": 327155712,
-    "limit": 1000000000,
+    "used": 1300000000,
+    "limit": 2000000000,
     "cards": [
       {
         "kind": "download",
@@ -388,10 +396,5 @@
     "include": "1080p",
     "exclude": "2160p 4k",
     "episodesNewOnly": false
-  },
-  "appearance": {
-    "scroll": 0,
-    "accent": "lime",
-    "font": "clean"
   }
 }

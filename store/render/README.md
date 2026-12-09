@@ -31,7 +31,7 @@ Pillow 11.2 or newer; `sharp` is not in the app's dependencies.
 |---|---|
 | Words | `constants/copy.ts`, `utils/subtitles/copy.ts`, `utils/browser/hardening.ts`. Transfers cards take their status line, button and file icon from the app's own model (`components/transfers/model.ts`, `utils/downloadCopy.ts`, `utils/cardIcon.ts`). Words written inline in a component are checked with `inline(file, text)` in `lib/app.mjs`: the render stops if the app no longer says them. |
 | Colours | `buildColors()` from `constants/theme.ts`, the default OLED theme with the lime accent |
-| Fonts | Inter and Silkscreen from `node_modules/@expo-google-fonts` (the Clean font style); Space Mono only where Settings › Appearance previews the Retro and Mono styles |
+| Fonts | Inter and Silkscreen from `node_modules/@expo-google-fonts` (the Clean font style) |
 | Icons | `components/icons.generated.ts` (Pixelarticons) and the tab glyphs in `components/tabs/tabGlyphs.ts` |
 | Tab bar | `defaultTabPrefs()` and `visibleTabs()` from `components/tabs/tabPrefs.ts`, labels from `app/(tabs)/_layout.tsx` |
 | Sizes, speeds, time left | `constants/format.ts` and `utils/rates.ts`, from the bytes and seconds in `data.json` |

@@ -1,6 +1,6 @@
-// Settings screens: Appearance (font style, accent) and a feed auto-download rule.
+// Settings screens: Appearance's app icons and a feed auto-download rule.
 // Layout numbers name the component they come from.
-import { copy, accents, fontStyles, icon, inline } from '../lib/app.mjs';
+import { copy, appIcons, iconPreviews, icon, inline } from '../lib/app.mjs';
 import { statusBar, gesture, header, esc } from '../lib/page.mjs';
 
 // components/settings/SettingsParts.tsx SettingsPage (padding 16, gap 16) and Card (surface, 1px border, radius 14,
@@ -17,36 +17,28 @@ const SETTINGS_CSS = `.page{flex:1;overflow:hidden;position:relative}.pin{positi
 const listRow = (title, { sub, ic, acc = '' } = {}) =>
   `<div class=lrow>${ic ? `<div class=tile>${icon(ic, 16)}</div>` : ''}<div class=tx><div class=t>${esc(title)}</div>${sub ? `<div class=s>${esc(sub)}</div>` : ''}</div>${acc}</div>`;
 
-/** Settings > Appearance (app/settings/interface.tsx), scrolled `scroll` dp down: Mode, Accent, Font. */
-export function appearanceScreen(D) {
-  const F = 'app/settings/interface.tsx';
-  const A = D.appearance;
-  const modes = ['OLED', 'Dim', 'Light', 'System'].map((m) => inline(F, m));
-  const ACCENTS = [['lime', 'Lime'], ['cyan', 'Cyan'], ['pink', 'Pink'], ['orange', 'Orange'], ['violet', 'Violet'], ['blue', 'Blue'], ['amber', 'Amber'], ['mint', 'Mint']];
-  // The icon beside each font style (interface.tsx FONT_ICONS).
-  inline(F, "{ clean: 'interface', retro: 'grid', mono: 'file' }");
-  const FONT_ICONS = { clean: 'interface', retro: 'grid', mono: 'file' };
-  // A font style's sample line is drawn in that style's own mono font (constants/fontStyles.ts).
-  const sampleFont = (v) => (fontStyles.fontFamilies[v].mono === fontStyles.FONT_NAMES.spaceMono ? "400 12px/17px 'Space Mono'" : '500 12px/17px Inter');
-  const FC = copy.fontStyleCopy;
+/**
+ * Settings > Appearance scrolled to its last card, App icon (components/settings/AppIconSection.tsx): every
+ * launcher icon in constants/appIcons.ts, drawn from assets/app-icons/previews.ts, the default one ringed.
+ */
+export function appIconScreen() {
+  const { APP_ICONS, DEFAULT_APP_ICON } = appIcons;
+  const { APP_ICON_PREVIEWS, APP_ICON_PREVIEW_VIEWBOX } = iconPreviews;
+  const preview = (id) =>
+    `<svg width=56 height=56 viewBox="${APP_ICON_PREVIEW_VIEWBOX}">${APP_ICON_PREVIEWS[id].map(([fill, d, evenOdd, transform]) => `<path d="${d}" fill="${fill}"${evenOdd ? ' fill-rule="evenodd"' : ''}${transform ? ` transform="${transform}"` : ''}/>`).join('')}</svg>`;
   return {
     css: `${SETTINGS_CSS}
-/* components/ui/SegmentedControl.tsx: 44 high, padding 3, gap 3, radius 10; segment radius 7, label bodyStrong 13 */
-.segc{display:flex;height:44px;padding:3px;gap:3px;border-radius:10px;background:var(--surface);border:1px solid var(--border)}
-.segc span{flex:1;display:flex;align-items:center;justify-content:center;border-radius:7px;font-weight:600;font-size:13px;color:var(--muted)}
-.segc span.on{background:var(--accent);color:var(--on-accent)}
-/* interface.tsx swatches: two rows of four, rowGap 12; ring 44, border 2, radius 12; swatch 34, radius 8; label 12 */
-.swatches{display:flex;flex-wrap:wrap;row-gap:12px}.sw{width:25%;display:flex;flex-direction:column;align-items:center;gap:4px}
-.ring{width:44px;height:44px;border-radius:12px;border:2px solid transparent;display:flex;align-items:center;justify-content:center}.ring.on{border-color:var(--text)}
-.ring b{width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--on-accent)}
-.sw .n{font-size:12px;color:var(--muted)}.sw .n.on{color:var(--text)}
-.fonts{display:flex;flex-direction:column;gap:8px}.rc .rd{white-space:pre-line}.rc .smp{color:var(--text)}`,
-    body: `${statusBar()}${header(inline(F, 'Appearance'))}<div class=page><div class=pin style="top:-${A.scroll}px"><div class=scard>
-<div class=block><div class=lab>${inline(F, 'Mode')}</div><div class=segc>${modes.map((m, i) => `<span class="${i === 0 ? 'on' : ''}">${m}</span>`).join('')}</div><div class=capt>${inline(F, "System follows your phone's dark or light setting.")}</div></div>
-<div class="block ablock"><div class=lab>${inline(F, 'Accent')}</div><div class=swatches>${ACCENTS.map(([k, l]) => `<div class=sw><div class="ring${k === A.accent ? ' on' : ''}"><b style="background:${accents[k].bright}">${k === A.accent ? icon('check', 16) : ''}</b></div><div class="n${k === A.accent ? ' on' : ''}">${inline(F, l)}</div></div>`).join('')}</div></div>
-<div class=block><div class=lab>${FC.label}</div><div class=fonts>${FC.options.map((o) => `<div class="rc${o.value === A.font ? ' on' : ''}"><div class=ibox>${icon(FONT_ICONS[o.value], 20)}</div><div class=main><div class=rt>${o.title}</div><div class=rd>${esc(o.description)}
-<span class=smp style="font:${sampleFont(o.value)}">${FC.sampleName} · ${FC.sampleSize}</span></div></div><div class=radio></div></div>`).join('')}</div><div class=capt>${FC.hint}</div></div>
-</div></div></div>${gesture()}`,
+/* AppIconSection.tsx: padding 16, gap 8; grid of four, rowGap 12; ring 66 (preview 56, ring 2, gap 3); name xs 11 muted */
+.aisec{padding:16px;display:flex;flex-direction:column;gap:8px}
+.aig{display:flex;flex-wrap:wrap;row-gap:12px}.aic{width:25%;min-height:44px;display:flex;flex-direction:column;align-items:center;gap:4px}
+.air{width:66px;height:66px;border-radius:50%;border:2px solid transparent;display:flex;align-items:center;justify-content:center}.air.on{border-color:var(--accent)}
+.aip{width:56px;height:56px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 0.5px rgba(255,255,255,0.1)}.aip svg{display:block}
+.ain{font-size:11px;line-height:14px;color:var(--muted);text-align:center;padding:0 2px}.ain.on{color:var(--text)}`,
+    // The card above (Tabs) has scrolled away: the App icon card sits 4 dp under the header.
+    body: `${statusBar()}${header(inline('app/settings/interface.tsx', 'Appearance'))}<div class=page><div class=pin style="top:-12px"><div class=scard><div class=aisec>
+<div class=lab>${copy.appIconCopy.label}</div>
+<div class=aig>${APP_ICONS.map(({ id, name }) => `<div class=aic><div class="air${id === DEFAULT_APP_ICON ? ' on' : ''}"><div class=aip>${preview(id)}</div></div><div class="ain${id === DEFAULT_APP_ICON ? ' on' : ''}">${esc(name)}</div></div>`).join('')}</div>
+<div class=capt>${copy.appIconCopy.hint}</div></div></div></div></div>${gesture()}`,
   };
 }
 
