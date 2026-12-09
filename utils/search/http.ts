@@ -33,10 +33,14 @@ export interface HttpOptions {
   contentType?: string;
   /** Extra request headers (for example X-Requested-With). */
   headers?: Record<string, string>;
+  /** True when the request carries a key the user entered for this source (a user-added Torznab source). */
+  hasApiKey?: boolean;
 }
 
 /** The plain notice for a source that answered a search with a refusal (a 401/403 that is no bot check). */
 export const REFUSED_MESSAGE = 'This source refused the search';
+/** A 401 from a user-added source that was sent an API key: the key is the likely cause, so the notice says so. */
+export const API_KEY_REFUSED_MESSAGE = 'This source refused the search. Check its API key.';
 
 /** Words a bot-check page carries (DDoS-Guard, Cloudflare, captcha walls). A plain maintenance page has none. */
 const BOT_CHECK_MARKERS = /ddos-guard|ddos guard|cloudflare|cf-chl|challenge-platform|just a moment|checking your browser|captcha|attention required|enable javascript and cookies|sucuri|verify you are human/i;
@@ -77,7 +81,8 @@ export async function httpText(url: string, opts: HttpOptions): Promise<string> 
   // A 401/403 is a refusal whatever its body: say so in plain words instead of "HTTP 403". Only a page that
   // shows a bot check (and is no Cloudflare check Maglev can open, caught above) reads as one.
   if (res.status === 401 || res.status === 403) {
-    throw new ProviderError('blocked', botCheck ? 'Blocked by a bot check' : REFUSED_MESSAGE, res.status);
+    const refused = res.status === 401 && opts.hasApiKey ? API_KEY_REFUSED_MESSAGE : REFUSED_MESSAGE;
+    throw new ProviderError('blocked', botCheck ? 'Blocked by a bot check' : refused, res.status);
   }
   if (res.status === 503 && botCheck) throw new ProviderError('blocked', 'Blocked by a bot check', res.status);
   // A 502/503/504 without bot-check markers is the site being down (a maintenance page), not a bot check.

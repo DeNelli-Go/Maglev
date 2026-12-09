@@ -1363,8 +1363,7 @@ export const updateCopy = {
   notices: {
     invalid: "This update didn't pass Maglev's checks, so it wasn't installed.",
     needsPermission: 'To install updates, allow Maglev to install apps.',
-    restartWarning: 'Maglev closes to install. Tap the notice to open it again.',
-    downloadFailed: "Couldn't download the update. Try again.",
+    restartWarning: 'Maglev closes to install. Tap the notice to open it again.',    downloadFailed: "Couldn't download the update. Try again.",
     blocked: "Can't download right now. Check your connection, then try again.",
     storageFull: "There isn't enough space for the update.",
     installFailed: "Android didn't install the update. Try again.",

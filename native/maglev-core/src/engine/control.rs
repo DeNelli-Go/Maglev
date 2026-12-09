@@ -390,7 +390,7 @@ impl MaglevEngine {
         Ok(())
     }
 
-    pub fn set_included_files(&self, id: &str, indices_json: &str) -> Result<(), EngineError> {
+    pub fn set_included_files(self: &Arc<Self>, id: &str, indices_json: &str) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         self.reject_if_moving(&id)?;
         let h = self.find(hash).ok_or_else(EngineError::not_found)?;
@@ -452,7 +452,7 @@ impl MaglevEngine {
     }
 
     /// `nativeSetFilePriorities`: the include set and the download order change together.
-    pub fn set_file_priorities(&self, id: &str, json: &str) -> Result<(), EngineError> {
+    pub fn set_file_priorities(self: &Arc<Self>, id: &str, json: &str) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         self.reject_if_moving(&id)?;
         let h = self.find(hash).ok_or_else(EngineError::not_found)?;

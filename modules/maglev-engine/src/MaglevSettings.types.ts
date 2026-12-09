@@ -221,7 +221,8 @@ export const SETTINGS_SCHEMA_VERSION = 5;
 /**
  * The incoming port a new install starts with. A build can ask for another one through its app config
  * (`extra.defaultListenPort`): the pull request build installs next to the real app, and two apps on one phone
- * can't both listen on 6881. A port the user typed is never changed.
+ * can't both listen on 6881. A port the user typed is never changed, except that a pull request build moves a saved
+ * 6881 (the old shared default) to its own port once.
  */
 export const DEFAULT_LISTEN_PORT = 6881;
 
