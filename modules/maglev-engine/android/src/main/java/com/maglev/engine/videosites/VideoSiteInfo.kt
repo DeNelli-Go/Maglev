@@ -542,13 +542,16 @@ object VideoSiteInfo {
 
     /**
      * True when the answer came from a read with your account ([VideoSites.READ_WITH_ACCOUNT]) or yt-dlp says the video
-     * is anything but public (`unlisted`, `private`, `needs_auth`, …). No `availability` counts as public: most sites
-     * don't say. As `lyricsPrivateOf` in utils/videoSites.ts.
+     * is anything but public (`unlisted`, `private`, `needs_auth`, …). No `availability` counts as public on most
+     * sites, which don't say, but as private on a music site ([Lyrics.isMusicHost], by `webpage_url` or
+     * `original_url`): SoundCloud, Bandcamp and the like have unlisted and secret-link tracks that read just like public
+     * ones. As `lyricsPrivateOf` in utils/videoSites.ts.
      */
     internal fun lyricsPrivateOf(r: JSONObject): Boolean {
         if (r.optBoolean(VideoSites.READ_WITH_ACCOUNT, false)) return true
         val availability = str(r, "availability")?.trim()?.lowercase().orEmpty()
-        return availability.isNotEmpty() && availability != "public"
+        if (availability.isEmpty()) return Lyrics.isMusicHost(str(r, "webpage_url")?.ifEmpty { null } ?: str(r, "original_url"))
+        return availability != "public"
     }
 
     /**

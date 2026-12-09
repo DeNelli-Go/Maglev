@@ -2205,6 +2205,8 @@ export const audioCopy = {
   mp3Caption: 'Variable adapts to the sound. A fixed bitrate above the source makes a bigger file, not a better one.',
   lyricsLabel: 'Lyrics',
   lyricsCaption: 'Save song lyrics next to the audio and inside it, when they can be found.',
+  /** The second line under the Lyrics toggle: exactly what leaves the phone (see LyricsStaging.kt). */
+  lyricsSent: "When the site has no lyrics, LRCLIB gets the song's name, artist, album and length. Never for private videos.",
   mp3Rates: { variable: 'Variable', '320': '320 kbps', '256': '256 kbps', '192': '192 kbps', '128': '128 kbps', '96': '96 kbps' },
   /** Download options: the section titles above the ladder, the format chips and the MP3 chips. */
   soundQuality: 'Sound quality',

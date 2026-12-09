@@ -25,16 +25,16 @@ class LyricsTest {
         assertFalse(Lyrics.isMusic(null, null, null, null))
     }
 
-    @Test fun theReadsOwnTrackAndArtistAreAskedFirstAndTwoQueriesAtMost() {
-        val q = Lyrics.queriesOf("Band - Song (Official Video)", "Band", "Album", 201.4, track = "Song", songArtist = "Band")
-        assertEquals(listOf(Lyrics.Query("Song", "Band", "Album", 201), Lyrics.Query("Band - Song", "Band", null, 201)), q)
-        // A single query with an album gets a second try without it, duration kept.
-        val one = Lyrics.queriesOf("Song", "Band", "Album", 201.0)
-        assertEquals(listOf(Lyrics.Query("Song", "Band", "Album", 201), Lyrics.Query("Song", "Band", null, 201)), one)
-        val two = Lyrics.queriesOf("Uploader - Other (Live)", "Uploader VEVO", "", 90.0, track = "Real Song", songArtist = "Real Band")
-        assertEquals(listOf(Lyrics.Query("Real Song", "Real Band", null, 90), Lyrics.Query("Uploader - Other", "Uploader", null, 90)), two)
-        val split = Lyrics.queriesOf("Band - Song [4K]", "Some Channel - Topic", "", null)
-        assertEquals(listOf(Lyrics.Query("Band - Song", "Some Channel", null, null), Lyrics.Query("Song", "Band", null, null)), split)
+    @Test fun onlyTheReadsOwnTrackArtistAndAlbumAreAsked() {
+        // With an album, a second try without it, duration kept.
+        assertEquals(
+            listOf(Lyrics.Query("Song", "Band", "Album", 201), Lyrics.Query("Song", "Band", null, 201)),
+            Lyrics.queriesOf(" Song ", "Band", "Album", 201.4),
+        )
+        assertEquals(listOf(Lyrics.Query("Song", "Band", null, null)), Lyrics.queriesOf("Song", "Band", " ", null))
+        // No song name or no song artist from the read: LRCLIB is not asked.
+        assertEquals(emptyList<Lyrics.Query>(), Lyrics.queriesOf("", "Band", "Album", 90.0))
+        assertEquals(emptyList<Lyrics.Query>(), Lyrics.queriesOf("Song", " ", "Album", 90.0))
     }
 
     @Test fun theLookupStopsAtItsDeadlineWithoutARequest() {
@@ -95,6 +95,10 @@ class LyricsTest {
         assertTrue(VideoSiteInfo.lyricsPrivateOf(JSONObject().put(VideoSites.READ_WITH_ACCOUNT, true)))
         assertFalse(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("availability", "public")))
         assertFalse(VideoSiteInfo.lyricsPrivateOf(JSONObject()))
+        // A music site that doesn't say is taken as private: its unlisted and secret-link tracks look the same.
+        assertTrue(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://soundcloud.com/band/song")))
+        assertFalse(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://soundcloud.com/band/song").put("availability", "public")))
+        assertFalse(VideoSiteInfo.lyricsPrivateOf(JSONObject().put("webpage_url", "https://www.youtube.com/watch?v=x")))
     }
 
     @Test fun tagOptionsCarryTheLyricsHints() {

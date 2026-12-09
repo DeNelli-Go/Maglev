@@ -169,7 +169,7 @@ export default function VideoSitesSettings() {
       <Card>
         <ListRow
           title={audioCopy.lyricsLabel}
-          subtitle={audioCopy.lyricsCaption}
+          subtitle={`${audioCopy.lyricsCaption}\n${audioCopy.lyricsSent}`}
           accessory={<Toggle value={prefs.lyrics} onValueChange={(lyrics) => setPrefs({ lyrics })} accessibilityLabel={audioCopy.lyricsLabel} />}
         />
         <ListRow

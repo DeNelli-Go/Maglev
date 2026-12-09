@@ -66,52 +66,21 @@ object Lyrics {
     data class Found(val text: String, val synced: Boolean)
 
     /**
-     * The questions to ask LRCLIB, best first, at most two, the last one without an album. The read's own song name and song artist ([track],
-     * [songArtist]) come first when it has both. Then the title with [artist] (the song artist, else the uploader, which
-     * loses a " - Topic" or "VEVO" ending), and a title like "Artist - Song (Official Video)" split into artist and song,
-     * which is how most music videos are named.
+     * The questions to ask LRCLIB, best first, at most two: the read's own song name and song artist ([track],
+     * [songArtist], never the uploader), with its album when it names one, then the same without the album. Only what the
+     * site's read gave: a title the person typed or edited is never sent, and without both a song name and a song artist
+     * LRCLIB is not asked at all.
      */
-    fun queriesOf(title: String, artist: String, album: String, durationSec: Double?, track: String = "", songArtist: String = ""): List<Query> {
+    fun queriesOf(track: String, songArtist: String, album: String, durationSec: Double?): List<Query> {
         val secs = durationSec?.takeIf { it >= 1 && it <= 3600 }?.roundToInt()
-        val out = ArrayList<Query>(2)
-        fun add(q: Query) {
-            if (out.size < 2 && out.none { it.track.equals(q.track, true) && it.artist.equals(q.artist, true) }) out += q
-        }
-        val albumOrNull = album.trim().ifEmpty { null }
-        val ownSong = track.trim()
-        val ownArtist = songArtist.trim()
-        if (ownSong.isNotEmpty() && ownArtist.isNotEmpty()) add(Query(ownSong, ownArtist, albumOrNull, secs))
-        val song = cleanTitle(title)
-        val who = cleanArtist(artist)
-        if (song.isNotEmpty() && who.isNotEmpty()) add(Query(song, who, albumOrNull, secs))
-        val dash = title.indexOf(" - ")
-        if (dash > 0) {
-            val left = cleanArtist(title.substring(0, dash))
-            val right = cleanTitle(title.substring(dash + 3))
-            if (left.isNotEmpty() && right.isNotEmpty()) add(Query(right, left, null, secs))
-        }
+        val song = track.trim()
+        val who = songArtist.trim()
+        if (song.isEmpty() || who.isEmpty()) return emptyList()
+        val first = Query(song, who, album.trim().ifEmpty { null }, secs)
         // LRCLIB misses a record whose album is named differently from the site's, so the last try names no album; the
         // duration stays, as it keeps a live take or a remix from matching.
-        val last = out.lastOrNull()
-        if (last?.album != null) {
-            if (out.size == 2) out[1] = last.copy(album = null) else out += last.copy(album = null)
-        }
-        return out
+        return if (first.album != null) listOf(first, first.copy(album = null)) else listOf(first)
     }
-
-    /** "Song (Official Video) [4K] | Label" → "Song": bracketed parts and anything after a bar are dropped. */
-    internal fun cleanTitle(s: String): String =
-        s.substringBefore(" | ")
-            .replace(Regex("""\s*[(\[【][^)\]】]*[)\]】]"""), "")
-            .replace(Regex("""\s+"""), " ")
-            .trim()
-
-    /** "Band - Topic" or "BandVEVO" → "Band". */
-    internal fun cleanArtist(s: String): String =
-        s.trim()
-            .removeSuffix(" - Topic")
-            .replace(Regex("""\s*VEVO$"""), "")
-            .trim()
 
     /**
      * Asks LRCLIB each query in turn; the first record with words wins. An instrumental record ends the search. The

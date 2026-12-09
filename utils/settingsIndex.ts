@@ -2774,6 +2774,8 @@ const ALL_SETTINGS: SettingEntry[] = [
       "mp3",
       "musicolet",
       "lrclib",
+      "privacy",
+      "what is sent",
     ],
     undefined, { lead: ["lyrics", "lrc"] },
   ),

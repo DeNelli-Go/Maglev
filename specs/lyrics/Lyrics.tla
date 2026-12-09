@@ -162,17 +162,28 @@ PlaceWrites(d) ==
   /\ UNCHANGED <<st, folder, looking, embed, late, slot, gone, rec, user, userAtStart, lost>>
 
 \* The lock again: record what was written, unless the download was removed meanwhile,
-\* in which case its removal is finished here. The folder goes either way.
-PlaceEnds(d) ==
+\* in which case its removal is finished here. The folder goes, unless adding late lyrics
+\* to the song failed in a way a later try may fix (retry: storage full, a read or write
+\* error) and the download was not removed: then it stays for a later poll.
+PlaceEnds(d, retry) ==
   /\ place[d] \in {"wrote", "skipped"}
   /\ LET handOff == DESIGN # "noHandOff" /\ gone[d] # "no"
          wrote == place[d] = "wrote"
      IN /\ rec' = [rec EXCEPT ![d] = IF wrote /\ ~handOff THEN TRUE ELSE rec[d]]
         /\ mag' = [mag EXCEPT ![d] = IF wrote /\ handOff /\ gone[d] = "files" THEN FALSE ELSE mag[d]]
-  /\ folder' = [folder EXCEPT ![d] = "none"]
+  /\ folder' = [folder EXCEPT ![d] = IF retry /\ gone[d] = "no" THEN folder[d] ELSE "none"]
   /\ place' = [place EXCEPT ![d] = "idle"]
   /\ gone' = [gone EXCEPT ![d] = "no"]
   /\ UNCHANGED <<st, looking, embed, late, slot, user, userAtStart, lost>>
+
+\* placeOne finds the Lyrics setting turned off since the lookup started: it discards the
+\* folder and writes nothing, neither the .lrc nor the late tag.
+PlaceFindsOff(d) ==
+  /\ place[d] = "claimed"
+  /\ folder' = [folder EXCEPT ![d] = "none"]
+  /\ place' = [place EXCEPT ![d] = "idle"]
+  /\ gone' = [gone EXCEPT ![d] = "no"]
+  /\ UNCHANGED <<st, looking, embed, late, slot, mag, rec, user, userAtStart, lost>>
 
 \* You remove the download, keeping its files or not: discard (folder, latch), the
 \* conversion is cancelled, then removePlaced (the recorded .lrc, or a hand-off to a write
@@ -207,7 +218,8 @@ Next ==
        \/ \E f \in BOOLEAN : LookupEnds(d, f) \/ YouRemove(d, f)
        \/ ConversionStarts(d) \/ LyricsRead(d) \/ TenSecondsPass(d) \/ TakesSlot(d) \/ ConversionEnds(d)
        \/ SweepsDeadMarker(d) \/ SweepsAWeekOld(d)
-       \/ PlaceClaims(d) \/ PlaceWrites(d) \/ PlaceEnds(d)
+       \/ PlaceClaims(d) \/ PlaceWrites(d) \/ PlaceFindsOff(d)
+       \/ \E r \in BOOLEAN : PlaceEnds(d, r)
   \/ AndroidKills
 
 Spec == Init /\ [][Next]_vars

@@ -1442,15 +1442,34 @@ export function lyricsCaptionsOf(r: Record<string, unknown>): string | null {
 /** The key Kotlin adds to an answer read with your account (`VideoSites.READ_WITH_ACCOUNT`). yt-dlp has no such key. */
 export const READ_WITH_ACCOUNT = 'maglev_read_with_account';
 
+/** Sites whose pages are songs, as `Lyrics.MUSIC_HOSTS` in Kotlin. A host matches itself and its subdomains. */
+const LYRICS_MUSIC_HOSTS = [
+  'music.youtube.com', 'jiosaavn.com', 'saavn.com', 'soundcloud.com', 'bandcamp.com', 'audiomack.com',
+  'mixcloud.com', 'deezer.com', 'music.apple.com', 'tidal.com', 'music.amazon.com', 'napster.com',
+];
+
+/** True when `url` is a page on a music site (`LYRICS_MUSIC_HOSTS`), as `Lyrics.isMusicHost` in Kotlin. */
+function isLyricsMusicHost(url: unknown): boolean {
+  if (typeof url !== 'string') return false;
+  const m = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)/i.exec(url.trim());
+  if (!m) return false;
+  let host = m[1].toLowerCase().replace(/\.+$/, '');
+  if (host.startsWith('www.')) host = host.slice(4);
+  if (host.startsWith('m.')) host = host.slice(2);
+  return LYRICS_MUSIC_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+}
+
 /**
  * True when the answer came from a read with your account, or yt-dlp says the video is anything but public
  * (`unlisted`, `private`, `needs_auth`, …): the lyrics lookup then asks no outside service. No `availability` counts as
- * public, since most sites don't say. As `VideoSiteInfo.lyricsPrivateOf` in Kotlin.
+ * public on most sites, which don't say, but as private on a music site (by `webpage_url` or `original_url`), whose
+ * unlisted and secret-link tracks read just like public ones. As `VideoSiteInfo.lyricsPrivateOf` in Kotlin.
  */
 export function lyricsPrivateOf(r: Record<string, unknown>): boolean {
   if (r[READ_WITH_ACCOUNT] === true) return true;
   const availability = typeof r.availability === 'string' ? r.availability.trim().toLowerCase() : '';
-  return availability !== '' && availability !== 'public';
+  if (availability === '') return isLyricsMusicHost(typeof r.webpage_url === 'string' ? r.webpage_url : r.original_url);
+  return availability !== 'public';
 }
 
 function subtitlesOf(r: Record<string, unknown>): VideoSiteSubtitle[] {

@@ -2873,7 +2873,8 @@ object EngineHost {
             joinWorkSwept = true
             try {
                 val folders = downloads.mapNotNull { (it["folder"] as? String)?.let { f -> java.io.File(f) } }
-                val n = StreamMuxer.sweepWork(c) + StreamMuxer.sweepTemp(folders)
+                // Lyrics are placed after this in the same poll, so no copy of theirs is being written yet.
+                val n = StreamMuxer.sweepWork(c) + StreamMuxer.sweepTemp(folders) + com.maglev.engine.videosites.LyricsStaging.sweepTemp(folders)
                 if (n > 0) Log.i(TAG, "join: removed $n leftover file(s) from an earlier run")
             } catch (t: Throwable) {
                 Log.w(TAG, "join: couldn't clear leftovers (${t.javaClass.simpleName})")
@@ -2957,6 +2958,7 @@ object EngineHost {
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "opus ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             } else {
                                 val r = Mp3Route.convert(
                                     c, job.id, src, o,
@@ -2965,6 +2967,7 @@ object EngineHost {
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             }
                         } finally {
                             mp3Slot.release()
@@ -3001,6 +3004,7 @@ object EngineHost {
             onProgress = { p -> NativeCore.nativeMuxProgress(id, p) },
         )
         Log.i(TAG, "m4a $id: ${r.bytes / 1024} KiB via ${r.route}, tagged ${r.tagged}")
+        com.maglev.engine.videosites.LyricsStaging.saved(c, id, o)
         return r.moved
     }
 
