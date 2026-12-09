@@ -183,12 +183,15 @@ HealthTriggers(t) ==
         /\ Plan(finished, pausedBy, nextHl, moving, stopWhenDone, limitsWaived, running, queued, limitStop)
   /\ UNCHANGED <<finished, limitsWaived, moving, global, own>>
 
-\* User rechecks or relocates files, clearing the health tag.
+\* User rechecks or relocates files, clearing the health tag. A seed_limit stop that kept its tag through it and
+\* has something to download is released by the engine's next pass (`release_seed_stops` runs every pass, not
+\* only after a file is ticked), folded into this step.
 HealthClears(t) ==
   /\ ~moving[t]
   /\ health[t] /= "none"
   /\ LET nextHl == [health EXCEPT ![t] = "none"]
-         nextPb == IF pausedBy[t] = "health" THEN [pausedBy EXCEPT ![t] = "none"] ELSE pausedBy
+         released == DESIGN /= "addFilesKeepsStop" /\ pausedBy[t] = "seed_limit" /\ ~finished[t]
+         nextPb == IF pausedBy[t] = "health" \/ released THEN [pausedBy EXCEPT ![t] = "none"] ELSE pausedBy
      IN /\ health' = nextHl
         /\ Plan(finished, nextPb, nextHl, moving, stopWhenDone, limitsWaived, running, queued, limitStop)
   /\ UNCHANGED <<finished, limitsWaived, moving, global, own>>
@@ -227,15 +230,24 @@ YouSetOwn(t, v) ==
 \* The user ticks another file of a finished torrent: it has something to download again. A seed_limit stop is
 \* released into the queue (engine tick, `releases_seed_stop`), so it downloads the file and stops again when
 \* it is finished. The rejected design keeps the tag, leaving an unfinished torrent parked as done.
+\* Only a torrent with no health tag is released (a missing SD card leaves it stopped). `gone`: a file it had
+\* downloaded is not on disk any more (a staged copy freed at the stop, say), and it goes to Needs your choice
+\* instead of downloading everything again. The engine releases in the pass right after the tick, which the model
+\* folds into this step.
 YouAddFiles(t) ==
   /\ finished[t]
   /\ ~moving[t]
-  /\ LET nextFin == [finished EXCEPT ![t] = FALSE]
-         nextPb == IF DESIGN /= "addFilesKeepsStop" /\ pausedBy[t] = "seed_limit"
-                   THEN [pausedBy EXCEPT ![t] = "none"] ELSE pausedBy
+  /\ \E gone \in BOOLEAN :
+     LET release == DESIGN /= "addFilesKeepsStop" /\ pausedBy[t] = "seed_limit" /\ health[t] = "none"
+         nextFin == [finished EXCEPT ![t] = FALSE]
+         nextHl == IF release /\ gone THEN [health EXCEPT ![t] = "files_missing"] ELSE health
+         nextPb == IF ~release THEN pausedBy
+                   ELSE IF gone THEN [pausedBy EXCEPT ![t] = "health"]
+                   ELSE [pausedBy EXCEPT ![t] = "none"]
      IN /\ finished' = nextFin
-        /\ Plan(nextFin, nextPb, health, moving, stopWhenDone, limitsWaived, running, queued, limitStop)
-  /\ UNCHANGED <<health, limitsWaived, moving, global, own>>
+        /\ health' = nextHl
+        /\ Plan(nextFin, nextPb, nextHl, moving, stopWhenDone, limitsWaived, running, queued, limitStop)
+  /\ UNCHANGED <<limitsWaived, moving, global, own>>
 
 \* An engine step that has to start librqbit's torrent for a moment: restarting it out of librqbit's error
 \* state, or after a full disk has space again. A held torrent (user or seed_limit) is stopped again in the same
@@ -325,8 +337,9 @@ ResumeKeepsStopped ==
       => pausedBy[t] \in {"user", "seed_limit"}
 
 \* A seed_limit stop is a finished download: a torrent with something left to download is never parked as done.
+\* With a health tag it stays stopped until the tag clears (it is shown as paused, not done).
 SeedLimitOnlyFinished ==
-  \A t \in Torrents : pausedBy[t] = "seed_limit" => finished[t]
+  \A t \in Torrents : pausedBy[t] = "seed_limit" /\ health[t] = "none" => finished[t]
 
 \* A torrent whose own choice is "off" is never stopped by the switch, whatever Settings say: it keeps sharing
 \* (within the seed slots and the ratio and time limits).

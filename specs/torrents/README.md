@@ -66,7 +66,7 @@ Each rule is an invariant in `Torrents.tla`. TLC checks it in every state it can
 | `WaivedNeverSeedLimited` | Once you resume a torrent past its seed limit, the ratio and time limits never stop it again. (Stop when done still can: that is a later choice of yours.) |
 | `NoSeedWhenStopWhenDone` | A finished torrent with Stop when done on never runs, so it uploads nothing. |
 | `ResumeKeepsStopped` | A finished torrent with Stop when done on is always the `seed_limit` stop (**Completed**) or your own pause, whatever Resume, a restart or the switch did; never a torrent the planner may start. |
-| `SeedLimitOnlyFinished` | A `seed_limit` stop is always a finished torrent: one with a file ticked since is released into the queue, never parked as **Completed**. |
+| `SeedLimitOnlyFinished` | A `seed_limit` stop with no health tag is always a finished torrent: one with a file ticked since is released into the queue (or, with a downloaded file gone, sent to Needs your choice), never parked as **Completed**. With a health tag it waits, shown as paused, and is released once the tag clears. |
 | `OwnOffKeepsSharing` | A torrent whose own choice is **off** is never stopped by the switch, even with the switch in Settings on. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
@@ -76,7 +76,7 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 
 | Design | What it did | Result |
 |---|---|---|
-| `Torrents.cfg` | Shipped design (`scheduler.rs` + `engine.rs`): separate download/seed slots, `Action::Park` for finished torrents without a seed slot, health checked before candidates, and `limits_waived` on resume. | All rules hold in all 98,576 reachable states. |
+| `Torrents.cfg` | Shipped design (`scheduler.rs` + `engine.rs`): separate download/seed slots, `Action::Park` for finished torrents without a seed slot, health checked before candidates, and `limits_waived` on resume. | All rules hold in all 115,208 reachable states. |
 | `QueueFinished.cfg` | Sent finished torrents without a seed slot to `Action::Queue` instead of `Action::Park`. | `FinishedNeverQueued` breaks in 2 steps: `"a"` finishes and takes the seed slot, `"b"` finishes and lands in `QUEUED` instead of `COMPLETED`. |
 | `HealthIgnored.cfg` | Planner skipped the health check before assigning slots. | `HealthNeverRuns` breaks in 1 step: missing files trigger on the running torrent and it keeps running. |
 | `WaiverWins.cfg` | Stop when done respected `limits_waived`, and Resume on a finished torrent with the switch on waived the limits as before. | `NoSeedWhenStopWhenDone` breaks in 2 steps: `"a"` finishes and stops, you resume it, and it seeds. |
@@ -93,7 +93,8 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 | `SeedLimitHits` | `scheduler.rs` `seed_limit_hit` → `Action::Pause { reason: "seed_limit" }`. |
 | `Plan` (`StopsNow`) | `scheduler.rs` `stops_when_done` / `seed_limit_hit` (the switch wins over `limits_waived`), and the pass that pauses a `seed_limit` torrent librqbit is running. |
 | `YouSwitchSettings`, `YouSetOwn` | `engine/settings.rs` `apply_config` (`stop_when_done`) and `set_torrent_stop_when_done` (saves the `Option<bool>`, bumps `user_gen`), each followed by `apply_no_seed` and `tick_soon`. `EffOf` is `scheduler.rs` `stops_when_done`. |
-| `YouAddFiles` | `engine/control.rs` `set_included_files` / `set_file_priorities`, then the tick's `releases_seed_stop` (tag cleared, queued). |
+| `YouAddFiles` | `engine/control.rs` `set_included_files` / `set_file_priorities`, then the pass it runs: `engine/tick.rs` `release_seed_stops` (before the plan; health none, folder there, then `files_missing` decides between queued and `files_missing`). |
+| `HealthClears` (its release) | The same `release_seed_stops` on the next pass, which runs every pass. |
 | `EngineRestarts` | `engine/control.rs` `resume_with` (librqbit error state) and `engine/health.rs` `restart_after_disk_full`, each with `repause_if_held`. |
 | `AppRestarts` | Engine start: librqbit restores the torrents, the `seed_limit` tag comes back from `maglev_meta.json`, and the first `tick` plans again. |
 | `YouPause` | `engine.rs` `pause` (`reject_if_moving`, sets `paused_by = "user"`). |
@@ -102,6 +103,9 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 | `MoveStarts`, `MoveFinishes` | `engine.rs` `move_storage` (`TorrentState::Moving`, hidden from planner). |
 
 ## What the model leaves out
+
+- **The pass after a ticked file.** The engine releases a `seed_limit` stop in the pass that `set_included_files` runs right after the change, before that pass plans, so the release and the planner's decision come together. The model folds that pass into `YouAddFiles`. Between the tap and that pass the torrent shows as paused.
+- **Freeing a staged copy at the stop (Kotlin).** In a custom folder, Kotlin deletes the staged files of a finished stop once the copy in the user's folder is verified, and marks the torrent so Resume explains why it can't share again. The mark is set before the delete starts and taken back when nothing was freed, and Resume drops it once the torrent left the stop or its staged files are back. The model has no files on disk; the freed copy is the `gone` choice of `YouAddFiles`, and the engine's own file check (`files_missing`) covers every other path.
 
 - **The moment between finishing and the planner's pass.** The model plans in the same step as the finish. The engine's pass runs every second and can wait on `tick_lock` (a move, a recheck) for longer. Upload is still refused from the finishing piece on: librqbit's own check (`maglev_no_seed`, `MAGLEV_PATCH.md` hunk 32) drops every piece request once the torrent is finished and the switch applies to it, so the pass only changes what the screen shows. The flag is set when a torrent is added or restored and every pass after; a chunk already being written when the last piece is verified can still go out.
 - **Locks.** `resume_with` and `apply_no_seed` read the config and the torrent metadata one after the other, never one inside the other; the tick reads the config once, before it takes the metadata lock.
