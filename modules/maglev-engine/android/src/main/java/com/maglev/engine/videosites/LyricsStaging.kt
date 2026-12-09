@@ -58,6 +58,11 @@ object LyricsStaging {
     private val ended = HashMap<String, CountDownLatch>()
     /** Download ids being written out right now. Guarded by [lock]. */
     private val placing = HashSet<String>()
+    /**
+     * Download ids removed while their `.lrc` was being written, with whether their files went too: [placeOne] then
+     * deletes or keeps what it just wrote instead of recording it. Guarded by [lock].
+     */
+    private val removedWhilePlacing = HashMap<String, Boolean>()
 
     private fun root(context: Context) = File(context.filesDir, "lyrics-staging")
     private fun dir(context: Context, id: String) = File(root(context), id)
@@ -82,7 +87,9 @@ object LyricsStaging {
         val songArtist = (opts["lyrics_artist"] as? String).orEmpty()
         val rawPage = opts["page_url"] as? String
         if (!Lyrics.isMusic(track, songArtist, album, rawPage)) return
-        val duration = ((opts["video"] as? Map<*, *>)?.get("duration_sec") as? Number)?.toDouble()
+        // Download options sends it in `stats` only; a playlist's add also has it in `video`.
+        fun secsIn(key: String) = ((opts[key] as? Map<*, *>)?.get("duration_sec") as? Number)?.toDouble()
+        val duration = secsIn("video") ?: secsIn("stats")
         val page = rawPage?.takeIf { it.startsWith("https://", ignoreCase = true) }
         val captions = (opts["lyrics_captions"] as? String)?.takeIf { page != null && it.matches(Regex("[A-Za-z0-9_-]{1,32}")) }
         // Nothing about a signed-in or non-public video goes to a third party.
@@ -187,16 +194,14 @@ object LyricsStaging {
     fun removePlaced(context: Context, downloadId: String, deleteFiles: Boolean) {
         val prefs = placedPrefs(context)
         val where = synchronized(lock) {
+            // Its .lrc is being written right now: placeOne finishes the removal once the file is there.
+            if (downloadId in placing) removedWhilePlacing[downloadId] = deleteFiles
             val w = prefs.getString(downloadId, null)
             if (w != null) prefs.edit().remove(downloadId).apply()
             w
         }
         if (!deleteFiles || where == null) return
-        try {
-            if (where.startsWith("content://")) SafStorageManager.deleteDocument(context, Uri.parse(where)) else File(where).delete()
-        } catch (t: Throwable) {
-            Log.w(TAG, "could not delete a lyrics file: ${t.javaClass.simpleName}")
-        }
+        deleteWritten(context, where)
     }
 
     /**
@@ -230,7 +235,10 @@ object LyricsStaging {
                 try {
                     placeOne(context, d, id, copiedUri)
                 } finally {
-                    synchronized(lock) { placing.remove(id) }
+                    synchronized(lock) {
+                        placing.remove(id)
+                        removedWhilePlacing.remove(id)
+                    }
                 }
             }
         }
@@ -243,21 +251,42 @@ object LyricsStaging {
         val copied = if (staged) copiedUri(id) else null
         // The song's copy into the user's folder isn't there yet: try again on a later poll.
         if (staged && copied == null) return
-        synchronized(lock) {
+        // The lock is held only to read the staged file: a slow write into a picked folder must not hold up the
+        // lookups, the tag step or a removal.
+        val bytes = synchronized(lock) {
             val synced = File(dir(context, id), SYNCED)
-            if (folder != null && name != null && synced.isFile) {
-                val song = copied ?: File(folder, name).absolutePath
-                val finalName = if (copied != null) DocumentFile.fromSingleUri(context, Uri.parse(copied))?.name ?: name else name
-                val lrc = finalName.substringBeforeLast('.', finalName) + ".lrc"
-                try {
-                    // A .lrc already there is the user's own, or from a player: it is kept.
-                    val written = SubtitleFiles.save(context, song, lrc, synced.readBytes(), replace = false)
-                    placedPrefs(context).edit().putString(id, written).apply()
-                } catch (t: Throwable) {
-                    Log.w(TAG, "could not write the lyrics file: ${(t as? SubtitleException)?.code ?: t.javaClass.simpleName}")
-                }
+            if (folder != null && name != null && synced.isFile) try { synced.readBytes() } catch (_: Throwable) { null } else null
+        }
+        var written: String? = null
+        if (bytes != null && folder != null && name != null) {
+            val song = copied ?: File(folder, name).absolutePath
+            val finalName = if (copied != null) DocumentFile.fromSingleUri(context, Uri.parse(copied))?.name ?: name else name
+            val lrc = finalName.substringBeforeLast('.', finalName) + ".lrc"
+            try {
+                // A .lrc already there is the user's own, or from a player: it is kept.
+                written = SubtitleFiles.save(context, song, lrc, bytes, replace = false)
+            } catch (t: Throwable) {
+                Log.w(TAG, "could not write the lyrics file: ${(t as? SubtitleException)?.code ?: t.javaClass.simpleName}")
             }
+        }
+        val dropWritten = synchronized(lock) {
+            val removed = removedWhilePlacing.remove(id)
+            // Done placing in the same step as recording, so a removal after this finds the record, not a write.
+            placing.remove(id)
+            // Recorded under this download's id only, so removing another download never reaches this file.
+            if (written != null && removed == null) placedPrefs(context).edit().putString(id, written).apply()
             dir(context, id).deleteRecursively()
+            removed == true
+        }
+        // The download was removed with its files while this was written: its .lrc goes too.
+        if (dropWritten) written?.let { deleteWritten(context, it) }
+    }
+
+    private fun deleteWritten(context: Context, where: String) {
+        try {
+            if (where.startsWith("content://")) SafStorageManager.deleteDocument(context, Uri.parse(where)) else File(where).delete()
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not delete a lyrics file: ${t.javaClass.simpleName}")
         }
     }
 }
