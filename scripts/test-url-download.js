@@ -258,7 +258,7 @@ async function main() {
   check('stalled error reads plainly and retries', copy.downloadStatus(err('STALLED')).lead === 'The server stopped sending data.' && kinds(err('STALLED')) === 'retry');
   check('finished offers Open', kinds(d({ state: 'finished' })) === 'open' && copy.downloadAction(d({ state: 'finished' })).label === 'Open');
   check('NO_APP text', copy.openFailureText('NO_APP', 'x') === 'No app on this phone can open this file.');
-  check('other open errors keep their message', copy.openFailureText('INTERNAL', 'Boom') === 'Boom' && copy.openFailureText(undefined) === "Couldn't open that file.");
+  check('other open errors get the plain line, never the engine text', ['INTERNAL', 'ENGINE_UNAVAILABLE', 'WHATEVER', undefined].every((c) => copy.openFailureText(c) === "Couldn't open that file."));
   check('AUTH_REQUIRED error asks for the link again', copy.downloadStatus(err('AUTH_REQUIRED')).lead === 'This link needs you to sign in again. Paste the link again.' && kinds(err('AUTH_REQUIRED')) === 'newLink' && copy.needsNewLink(err('AUTH_REQUIRED')));
   check('codes match exactly', kinds(err('STALLED_X')) === 'retry' && copy.downloadStatus(err('STALLED_X')).lead === 'x');
 

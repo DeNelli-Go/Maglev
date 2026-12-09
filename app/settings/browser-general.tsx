@@ -174,6 +174,16 @@ export default function BrowserGeneralSettings() {
         {isDefault ? <Caption>{copy.openLinksDefaultNote}</Caption> : null}
       </Section>
 
+      <Section title={browserTabs.groups.settingsSection}>
+        <Card>
+          <ListRow
+            title={browserTabs.groups.setting}
+            subtitle={browserTabs.groups.settingSubtitle}
+            accessory={<Toggle value={prefs.openLinksInGroup} onValueChange={(openLinksInGroup) => setPrefs({ openLinksInGroup })} accessibilityLabel={browserTabs.groups.setting} />}
+          />
+        </Card>
+      </Section>
+
       <Section title={h.pages}>
         <Card>
           <ListRow

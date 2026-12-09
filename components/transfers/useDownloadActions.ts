@@ -9,9 +9,9 @@ import {
   SHARE_FAILED_TEXT,
   actionRoute,
   allowDeviceFailureText,
-  openFailureText,
   type DownloadAction,
 } from '../../utils/downloadCopy';
+import { openWithHelp } from '../../utils/openFile';
 import { refreshVideoSiteDownload } from './useVideoSiteRefresh';
 import { downloadTarget, type SubtitleTarget } from '../subtitles/flow';
 
@@ -56,9 +56,7 @@ export function useDownloadActions(): DownloadActions {
 
   const open = useCallback(
     (id: string) => {
-      void maglevEngine.openDownload(id).then((res) => {
-        if (!res.ok) showNotice({ message: openFailureText(res.code, res.debugMessage) });
-      });
+      void openWithHelp(() => maglevEngine.openDownload(id), { showNotice, showFolder: () => maglevEngine.openDownloadFolder(id) });
     },
     [showNotice],
   );
@@ -147,8 +145,8 @@ export function useDownloadActions(): DownloadActions {
           inFlightRef.current.add(d.id);
           // The Update button: update yt-dlp, then the refresh the app already tried by itself; when it can't, the card keeps its text and the page takes a pasted link.
           void refreshVideoSiteDownload(d, refreshDownloadUrl, true)
-            .then((ok) => {
-              if (!ok) showNotice({ message: FRESH_LINK_FAILED_TEXT });
+            .then((res) => {
+              if (!res.ok) showNotice({ message: FRESH_LINK_FAILED_TEXT });
             })
             .finally(() => {
               inFlightRef.current.delete(d.id);
