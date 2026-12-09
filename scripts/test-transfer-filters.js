@@ -38,6 +38,13 @@ async function main() {
   check('seeding has no downloads', ids('seeding') === '');
   check('every download is in exactly one non-all filter', downloads.every((x) => m.FILTERS.filter((f) => f.id !== 'all' && m.downloadMatchesFilter(x, f.id)).length === 1));
 
+  console.log('copy states');
+  const fin = (id, extra) => ({ id, state: 'finished', ...extra });
+  const pend = fin('p', { copyPending: true });
+  const bad = fin('q', { copyFailed: true });
+  check('Finishing (copy pending) shows under downloading only', m.downloadMatchesFilter(pend, 'downloading') && !m.downloadMatchesFilter(pend, 'done') && !m.downloadMatchesFilter(pend, 'errors'));
+  check('copy failed shows under errors only', m.downloadMatchesFilter(bad, 'errors') && !m.downloadMatchesFilter(bad, 'done') && !m.downloadMatchesFilter(bad, 'downloading'));
+
   console.log('counts');
   const torrents = [t('x', 'DOWNLOADING'), t('y', 'SEEDING'), t('z', 'COMPLETED')];
   const c = m.countByFilter(torrents, downloads);

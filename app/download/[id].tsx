@@ -69,7 +69,7 @@ type RemoveStep = 'closed' | 'choose' | 'confirmDelete';
 function barTone(d: DownloadSnapshot): ProgressTone {
   switch (d.state) {
     case 'finished':
-      return d.fileMissing ? 'error' : 'seed';
+      return d.copyFailed || d.fileMissing ? 'error' : d.copyPending ? 'download' : 'seed';
     case 'paused':
       return 'paused';
     case 'error':
@@ -99,6 +99,7 @@ export default function DownloadScreen() {
   const subtitleAvail = useSubtitleAvailability();
 
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<any>(null);
   const [removeStep, setRemoveStep] = useState<RemoveStep>('closed');
   const [limitOpen, setLimitOpen] = useState(false);
   const [subtitleTarget, setSubtitleTarget] = useState<SubtitleTarget | null>(null);
@@ -429,7 +430,7 @@ export default function DownloadScreen() {
           testID="download-header-action"
         />
       ) : null}
-      <IconButton icon="more" accessibilityLabel="More options" onPress={() => setMoreOpen(true)} testID="download-more" />
+      <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} testID="download-more" />
     </>
   );
 
@@ -655,6 +656,7 @@ export default function DownloadScreen() {
 
       {/* Header menu, laid out like the torrent's: quick actions, then Change link…, Speed limit and Find subtitles. */}
       <DownloadMoreSheet
+        returnFocusRef={moreRef}
         visible={moreOpen}
         onClose={() => setMoreOpen(false)}
         title={d.name}
