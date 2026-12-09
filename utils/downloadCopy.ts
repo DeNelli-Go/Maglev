@@ -488,6 +488,8 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       return offersFreshLink(d) ? [A.freshLink, A.newLink] : [A.newLink];
     case 'finished':
       // Open needs the file. When a check found it gone, offer what the torrent banner offers for a deleted file.
+      // While the move into the chosen folder runs there is no file there to open yet.
+      if (d.copyPending) return [];
       return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [A.open];
     case 'error':
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
