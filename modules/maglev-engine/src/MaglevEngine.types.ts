@@ -876,6 +876,8 @@ export interface DownloadSnapshot {
   fileMissing?: boolean;
   /** True on a `finished` download whose move into the chosen folder failed. The file waits in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /** True on a `finished` download still in app storage whose move into the chosen folder has not landed yet. Show Finishing, not Done. */
+  copyPending?: boolean;
   /** Seconds spent downloading and then joining separate video and audio parts (not paused, queued or waiting). 0 for items from before 0.26: show "—". */
   activeSecs?: number;
   /** Unix seconds when the item first finished. 0 until then. */

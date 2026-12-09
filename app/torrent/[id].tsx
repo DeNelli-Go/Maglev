@@ -137,6 +137,7 @@ export default function TorrentDetailScreen() {
   const { detail, pieces, status, error, tick, retry } = useTorrentDetail(id, tab === 'pieces');
 
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<any>(null);
   const [fixOpen, setFixOpen] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -846,7 +847,7 @@ export default function TorrentDetailScreen() {
           onPress={ruleResume ? handleResumeAnyway : handlePlayPause}
         />
       )}
-      <IconButton icon="more" accessibilityLabel="More options" onPress={() => setMoreOpen(true)} />
+      <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
     </>
   ) : null;
 
@@ -1344,7 +1345,8 @@ export default function TorrentDetailScreen() {
         ListFooterComponent={
           tab === 'pieces' ? <PiecesMatrix cells={pieces} totalPieces={detail.pieceCount} /> : undefined
         }
-        contentContainerStyle={styles.content}
+        // The last rows end above the system navigation: Screen leaves the bottom edge to tab bars, and this screen has none.
+        contentContainerStyle={[styles.content, { paddingBottom: spacing.xxxl + insets.bottom }]}
         initialNumToRender={12}
         windowSize={7}
         keyboardShouldPersistTaps="handled"
@@ -1470,6 +1472,7 @@ export default function TorrentDetailScreen() {
         onConfirm={() => sendRemove({ type: 'CONFIRM' })}
       />
       <TorrentMoreSheet
+        returnFocusRef={moreRef}
         visible={moreOpen}
         onClose={() => setMoreOpen(false)}
         state={snap.state}

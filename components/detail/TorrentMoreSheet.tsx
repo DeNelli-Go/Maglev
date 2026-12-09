@@ -27,12 +27,15 @@ interface Props {
   onFindSubtitles?: () => void;
   /** Show in notifications: left out unless the torrent is unfinished. */
   follow?: { on: boolean; onChange: (on: boolean) => void };
+  /** The ⋮ button that opened this sheet: TalkBack focus goes back to it on close. */
+  returnFocusRef?: React.RefObject<any>;
 }
 
 /** Detail overflow: four quick actions, then the settings-like rows, then Fix problems. */
 export function TorrentMoreSheet({
   visible,
   onClose,
+  returnFocusRef,
   state,
   onCopyMagnet,
   onShareMagnet,
@@ -50,7 +53,7 @@ export function TorrentMoreSheet({
   const busy = state === 'CHECKING' || state === 'INITIALIZING' || state === 'MOVING';
   const styles = useMemo(() => makeStyles(), []);
   return (
-    <Sheet visible={visible} onClose={onClose} title="Torrent options">
+    <Sheet visible={visible} onClose={onClose} title="Torrent options" returnFocusRef={returnFocusRef}>
       <IconActionRow
         actions={[
           { key: 'folder', icon: 'folder', label: 'Folder', onPress: onOpenFolder },

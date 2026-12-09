@@ -5,7 +5,7 @@
 import type { FoundItem, FoundKind } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { formatBytes } from '../../constants/format.ts';
 import { hostOf } from '../../utils/browserUrl.ts';
-import { foundStreamItemName, usablePageTitle } from './defaultName.ts';
+import { foundStreamItemName, stripSiteSuffix, usablePageTitle } from './defaultName.ts';
 
 export type FoundFilter = 'all' | FoundKind;
 
@@ -115,8 +115,14 @@ function registrableHost(url: string): string {
 }
 
 /** The line that says where a file came from: the page title, else the site's host. Never the CDN host. */
-export function sourceLabel(item: Pick<FoundItem, 'pageTitle' | 'pageUrl'>): string {
-  return item.pageTitle?.trim() || registrableHost(item.pageUrl);
+export function sourceLabel(item: Pick<FoundItem, 'pageTitle' | 'pageUrl'>, name?: string): string {
+  const title = item.pageTitle?.trim() ?? '';
+  // A row already named after the page says it once: the line then says which site it is.
+  if (title && name) {
+    const stem = name.replace(/\.[A-Za-z0-9]{1,5}$/, '').trim().toLowerCase();
+    if (stem && (stem === title.toLowerCase() || stem === stripSiteSuffix(title, item.pageUrl).toLowerCase())) return registrableHost(item.pageUrl);
+  }
+  return title || registrableHost(item.pageUrl);
 }
 
 const SMALL_MEDIA_BYTES = 1024 * 1024;

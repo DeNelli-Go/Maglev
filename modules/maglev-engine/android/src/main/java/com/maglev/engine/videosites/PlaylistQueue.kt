@@ -982,7 +982,9 @@ object PlaylistQueue {
                 // The server says it is not a file (or refuses a plain request): the page may still hold a video, unless
                 // its site already stopped the batch (a rate limit, an account), which a read would only ask again.
                 "NOT_A_FILE", "LINK_REFUSED" -> if (!failIfSiteStopped(c, qid, eid, url)) runVideo(c, q, e, quiet = true)
-                else -> update(c, qid, eid) { _, y -> y.put("result", BatchRules.resultFor(code)).put("code", BatchRules.failureCode(code)) }
+                else -> update(c, qid, eid) { _, y ->
+                    y.put("result", BatchRules.resultFor(code)).put("code", BatchRules.probeFailureCode(code, (probe["http_status"] as? Number)?.toInt()))
+                }
             }
             return
         }
@@ -1440,4 +1442,12 @@ internal object BatchRules {
     fun resultFor(code: String?): String = if (code == "METADATA_TIMEOUT" || code == "TIMEOUT") "timeout" else "failed"
 
     fun failureCode(code: String?): String = code ?: VideoSites.FAILED
+
+    /**
+     * The code a file or link entry failed with when its probe (`runFile`) fails, so the list can say what went wrong
+     * ("Can't reach this site", "This page doesn't exist"). A 404 or 410 becomes `HTTP_404`. Only that path uses it: a
+     * failed video read keeps `failureCode`.
+     */
+    fun probeFailureCode(code: String?, httpStatus: Int?): String =
+        if (code == "HTTP_STATUS" && (httpStatus == 404 || httpStatus == 410)) "HTTP_404" else failureCode(code)
 }

@@ -12,6 +12,8 @@ use std::{
 };
 
 pub use crate::torrent_state::half_open_limit;
+// MAGLEV PATCH (hunk 32): re-exported so maglev-core can test when the bitfield is saved.
+pub use crate::torrent_state::live::{FLUSH_BITV_EVERY, FLUSH_BITV_EVERY_BYTES, bitv_flush_due};
 use crate::{Error, stream_connect::ConnectionKind};
 
 /// Why one outgoing peer connection ended.
