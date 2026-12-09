@@ -529,7 +529,7 @@ object VideoSiteInfo {
             videoItemsOf(r),
             artistOf(r),
             str(r, "album")?.trim()?.ifEmpty { null },
-            r.optInt("track_number", 0).takeIf { it in 1..65535 },
+            trackNumberOf(r),
             lyricsCaptionsOf(r),
         )
     }
@@ -546,11 +546,19 @@ object VideoSiteInfo {
         return keys.firstOrNull { it.lowercase() == lang } ?: keys.firstOrNull { it.lowercase().substringBefore('-') == lang.substringBefore('-') }
     }
 
+    /** yt-dlp's `track_number` when it is a whole number in 1..65535, as `trackNumber` in utils/videoSites.ts; a string or a fraction is none. */
+    internal fun trackNumberOf(r: JSONObject): Int? {
+        val n = r.opt("track_number") as? Number ?: return null
+        val d = n.toDouble()
+        return if (d == Math.floor(d) && d >= 1 && d <= 65535) d.toInt() else null
+    }
+
     /** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in utils/videoSites.ts. */
     internal fun artistOf(r: JSONObject): String? {
         val list = r.optJSONArray("artists")
         if (list != null) {
-            val names = (0 until list.length()).mapNotNull { i -> list.optString(i, "").trim().takeIf { it.isNotEmpty() && !list.isNull(i) } }
+            // Only text entries, as in the TypeScript: a number in the list is not a name.
+            val names = (0 until list.length()).mapNotNull { i -> (list.opt(i) as? String)?.trim()?.takeIf { it.isNotEmpty() } }
             if (names.isNotEmpty()) return names.distinct().joinToString(", ")
         }
         return str(r, "artist")?.trim()?.ifEmpty { null }

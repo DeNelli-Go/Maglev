@@ -124,20 +124,26 @@ internal object MuxRunner {
      *   when it has stopped cleanly) and the app died before Rust was told. The output is reported as joined instead
      *   of failing with "already exists" on every retry. Rust makes the name unique before the download starts, so
      *   the file is ours. An empty file is not a join: it is removed and the join runs again.
-     * - If Rust cannot be told, a file this run created is removed so no orphan stays behind.
+     * - If Rust cannot be told, a file this run created is removed so no orphan stays behind. When [convert] answered
+     *   true it moved the downloaded part itself into place (an M4A kept as it came, with no room for a copy), so the
+     *   output holds the only bytes: it is moved back to the part instead, so the next poll starts over from the
+     *   download, and kept when even that fails. When the download was removed meanwhile ([stillWanted] false) the moved
+     *   output is deleted instead, since nobody owns the part any more.
      */
     fun run(
         job: MuxJob,
         mux: (File, File, File) -> Unit,
         finish: (id: String, ok: Boolean, message: String) -> Boolean,
         extract: (File, File) -> Unit = { _, _ -> throw StreamMuxer.MuxException("Audio extraction isn't configured") },
-        convert: (File, File, AudioConvert) -> Unit = { _, _, _ -> throw StreamMuxer.MuxException("Audio conversion isn't configured") },
+        convert: (File, File, AudioConvert) -> Boolean = { _, _, _ -> throw StreamMuxer.MuxException("Audio conversion isn't configured") },
         remux: (File, File) -> Unit = { _, _ -> throw StreamMuxer.MuxException("The MP4 rewrap isn't configured") },
+        stillWanted: () -> Boolean = { true },
     ): MuxOutcome {
         val out = job.output
         var ok = false
         var message: String? = null
         var createdNow = false
+        var moved = false
         try {
             if (out.isFile && out.length() > 0) {
                 ok = true
@@ -155,7 +161,7 @@ internal object MuxRunner {
                     message = "A downloaded part is missing"
                 } else {
                     if (out.exists()) out.delete()
-                    if (job.convert != null) convert(job.source, out, job.convert) else extract(job.source, out)
+                    if (job.convert != null) moved = convert(job.source, out, job.convert) else extract(job.source, out)
                     ok = true
                     createdNow = true
                 }
@@ -181,7 +187,14 @@ internal object MuxRunner {
         if (told) return if (ok) MuxOutcome.JOINED else MuxOutcome.FAILED_REPORTED
         if (ok && createdNow) {
             try {
-                out.delete()
+                // A rename is one step, so after a process death mid-move the bytes are under one name or the other.
+                // Only while the download still waits: once it was removed Rust deleted its part, and a part renamed back
+                // would be an orphan nobody owns.
+                if (moved && stillWanted()) {
+                    if (!out.renameTo(job.source)) return MuxOutcome.NOT_REPORTED
+                } else {
+                    out.delete()
+                }
             } catch (_: Throwable) {
                 // nothing more to do; the next poll joins again over it
             }

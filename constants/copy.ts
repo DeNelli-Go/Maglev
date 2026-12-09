@@ -311,6 +311,7 @@ export const empty = {
     noAllowedSites: { title: 'No allowed sites', body: 'Sites where you turn blocking off show up here.' },
     historyEmpty: { title: 'No history yet', body: 'Pages you open in the browser show up here.' },
     historyOff: { title: 'History is off', body: 'Turn it on in the browser settings to keep pages you open.' },
+    historyNoneInRange: { title: 'Nothing here', body: 'No pages from this time. Tap the chip again to see everything.' },
     historyNoResults: { title: 'No matches', body: 'Try another word or part of an address.' },
     historyFailed: { title: "History isn't available", body: "Maglev couldn't open it. Try again." },
   },
@@ -391,8 +392,15 @@ export const historyCopy = {
   searchLabel: 'Search history',
   clear: 'Clear history',
   clearLabel: 'Clear history',
-  today: 'Today',
-  yesterday: 'Yesterday',
+  /** Day headers always carry the full date; Today and Yesterday keep their name in front of it. */
+  todayDate: (date: string) => `Today · ${date}`,
+  yesterdayDate: (date: string) => `Yesterday · ${date}`,
+  /** "12 pages"; with more still to load the last day reads "100+ pages". */
+  pageCount: (n: number, atLeast: boolean) => `${n}${atLeast ? '+' : ''} ${n === 1 && !atLeast ? 'page' : 'pages'}`,
+  expandHint: 'Shows the pages from this day',
+  collapseHint: 'Hides the pages from this day',
+  rangesLabel: 'Jump to a time range',
+  ranges: { today: 'Today', yesterday: 'Yesterday', week: 'Last 7 days', month: 'This month', older: 'Older' },
   rowMenuLabel: (title: string | number) => `Options for ${title}`,
   remove: 'Remove',
   removeHost: (host: string | number) => `Remove all from ${host}`,
@@ -2173,6 +2181,16 @@ export const transfersMenuCopy = {
 /** The still version of the refresh train: nothing moves, so one word says it is working. */
 export const refreshCopy = {
   checking: 'Checking',
+};
+
+/** A torrent whose downloaded files were deleted outside Maglev: the card says how many are gone, never "Done". */
+export const filesMissingCopy = {
+  /** The card's status line. A count of 0 means the engine hasn't counted yet. */
+  lead: (n: number): string => (n === 1 ? '1 file missing' : n > 1 ? `${n} files missing` : 'Files missing'),
+  /** The card's button: it opens the torrent's page, where the choice (download them again, or pick a folder) is. */
+  action: 'Fix files',
+  /** Under Fix problems → Recheck files, while files are missing: a recheck downloads them again. */
+  recheckHint: 'Missing files are downloaded again',
 };
 
 /** Said to screen readers when a copy button turns into a check (nothing is shown as a toast). */
