@@ -657,8 +657,8 @@ fn a_video_site_link_lost_on_restart_has_expired_not_asked_for_a_sign_in() {
     // Its signed query and the read's cookies were in memory only: the app reads the page again for a fresh link.
     let e = needs_link_info(None, true, false, true);
     assert_eq!(e.code, "LINK_EXPIRED");
-    assert_eq!(e.message, "This link expired. Update it to continue.");
-    assert_eq!(needs_link_info(Some(410), true, false, true).message, "This link expired. Update it to continue.");
+    assert_eq!(e.message, "This link expired. It needs a fresh one to continue.");
+    assert_eq!(needs_link_info(Some(410), true, false, true).message, "This link expired. It needs a fresh one to continue.");
     // A refusal stays a refusal, and a 401 still asks for a sign in.
     assert_eq!(needs_link_info(Some(403), true, false, true).code, "LINK_REFUSED");
     assert_eq!(needs_link_info(Some(401), true, false, true).code, "AUTH_REQUIRED");
@@ -1109,7 +1109,7 @@ fn restore_sends_a_video_site_download_to_needs_link_as_an_expired_link() {
         let snap = d.snapshots();
         let s = snap.iter().find(|s| s["id"] == id).unwrap();
         assert_eq!(s["error"]["code"], "LINK_EXPIRED", "{id}");
-        assert_eq!(s["error"]["message"], "This link expired. Update it to continue.", "{id}");
+        assert_eq!(s["error"]["message"], "This link expired. It needs a fresh one to continue.", "{id}");
     }
     assert_eq!(d.state_of("dl_d"), Some(State::Verifying));
     let _ = std::fs::remove_dir_all(&dir);
