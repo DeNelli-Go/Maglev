@@ -26,12 +26,12 @@ export const FRAMES = [
     id: 'customize', l1: 'Make it', l2: 'yours',
     sub: 'Pick the look, then set how and when it downloads.',
     board: {
-      look: { mode: 'light', accent: 'pink', font: 'retro' },
+      look: { mode: 'dim', accent: 'violet', font: 'retro' },
       phone: core.transfersScreen,
       panels: [settings.modePanel, settings.accentPanel, settings.fontPanel, settings.wifiOnlyPanel, settings.schedulePanel, settings.autoDownloadPanel],
     },
   },
-  { id: 'stats', l1: 'Watch your', l2: 'downloads add up', sub: 'See what you saved, day by day.', screen: stats.statsScreen, key: ['.vs', '.city', '.axis', '.read'], scale: 1.06, pad: 0, bg: '#0D1117', fade: 110 },
+  { id: 'stats', l1: 'Watch your', l2: 'downloads add up', sub: 'See what you saved, day by day.', screen: stats.statsScreen, fade: 110 },
 ];
 
 /**
