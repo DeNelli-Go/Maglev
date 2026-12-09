@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Button, ListRow, Sheet, Toggle } from '../ui';
+import { Button, ButtonPair, ListRow, Sheet, Toggle } from '../ui';
 import type { FollowTarget } from '../../utils/follow';
 import { getFeedAutomation } from '../../utils/prefs/feedAutomation';
 import { commitFollow } from './followAction';
@@ -60,10 +60,10 @@ export function FollowSheet({ target, onClose, onDone }: FollowSheetProps) {
               {error}
             </Text>
           ) : null}
-          <View style={styles.actions}>
+          <ButtonPair>
             <Button label={busy ? 'Following…' : 'Follow'} fullWidth onPress={submit} disabled={busy} />
             <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
-          </View>
+          </ButtonPair>
         </View>
       ) : null}
     </Sheet>
@@ -75,5 +75,4 @@ const makeStyles = (c: ThemeColors) =>
     body: { gap: spacing.md },
     note: { ...type.body, fontSize: type.size.md, lineHeight: 18, color: c.textMuted },
     error: { ...type.body, fontSize: type.size.md, color: c.danger },
-    actions: { gap: spacing.sm },
   });

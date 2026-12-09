@@ -1,7 +1,5 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
-import { spacing } from '../../constants/theme';
-import { Button, Sheet } from '../ui';
+import { Button, ButtonPair, Sheet } from '../ui';
 
 export interface MobileDataSheetProps {
   /** The line from oneTapAddNote, or null when closed. */
@@ -14,12 +12,10 @@ export interface MobileDataSheetProps {
 export function MobileDataSheet({ note, onConfirm, onClose }: MobileDataSheetProps) {
   return (
     <Sheet visible={!!note} onClose={onClose} title="Add on mobile data?" subtitle={note ? `${note} Add anyway?` : undefined}>
-      <View style={styles.stack}>
+      <ButtonPair>
         <Button label="Add anyway" fullWidth onPress={onConfirm} />
         <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
-      </View>
+      </ButtonPair>
     </Sheet>
   );
 }
-
-const styles = StyleSheet.create({ stack: { gap: spacing.sm } });

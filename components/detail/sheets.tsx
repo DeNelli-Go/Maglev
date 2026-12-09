@@ -4,7 +4,7 @@ import { maglevEngine, type DetailFile, type PausedBy, type TorrentState } from 
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
-import { Banner, Button, ListRow, Sheet } from '../ui';
+import { Banner, Button, ButtonPair, ListRow, Sheet } from '../ui';
 import { openLabel } from '../../utils/fileKind';
 import { openWithHelp } from '../../utils/openFile';
 import { fileName, isStreamable, streamReadiness } from './torrentLabels';
@@ -63,8 +63,10 @@ export function RemoveFilesSheet({ visible, count, bytes, busy, error, onClose, 
         {`Deletes ${formatBytes(bytes)} from your phone and stops downloading ${count === 1 ? 'it' : 'them'}. Other files keep going.`}
       </Text>
       <View style={styles.stack}>
-        <Button label="Remove" icon="trash" variant="danger" fullWidth loading={busy} onPress={onConfirm} />
-        <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
+        <ButtonPair>
+          <Button label="Remove" icon="trash" variant="danger" fullWidth loading={busy} onPress={onConfirm} />
+          <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
+        </ButtonPair>
       </View>
     </Sheet>
   );
@@ -102,8 +104,10 @@ export function SavedTorrentSheet({ saved, onClose }: SavedTorrentSheetProps) {
       {error ? <Banner tone="danger" title={banners.detail.shareFailed.title} body={error} /> : null}
       <Text style={styles.hint}>The file keeps this torrent's current trackers.</Text>
       <View style={styles.stack}>
-        <Button label="Share" icon="share" variant="secondary" fullWidth onPress={share} />
-        <Button label="Done" variant="ghost" fullWidth onPress={onClose} />
+        <ButtonPair>
+          <Button label="Share" icon="share" variant="secondary" fullWidth onPress={share} />
+          <Button label="Done" variant="ghost" fullWidth onPress={onClose} />
+        </ButtonPair>
       </View>
     </Sheet>
   );

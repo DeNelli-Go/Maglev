@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { StyleSheet, Text, TextLayoutEvent, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
@@ -26,6 +26,14 @@ export interface BannerProps {
   testID?: string;
 }
 
+/**
+ * A title longer than this starts with its button under it rather than beside it, so a long error never flashes in
+ * the one-row layout first. Notices are 12 words or fewer, well under it.
+ */
+const INLINE_MAX_CHARS = 90;
+/** In the one-row layout the title may take two lines next to the button; a third line moves the button under it. */
+const INLINE_MAX_LINES = 2;
+
 const ICONS: Record<BannerTone, PixelIconName> = {
   info: 'about',
   warning: 'warning',
@@ -39,9 +47,22 @@ export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDi
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const tint = { info: colors.download, warning: colors.warning, danger: colors.danger, success: colors.success, neutral: colors.textMuted }[tone];
   const surface = tone === 'neutral' ? { backgroundColor: colors.surface, borderColor: colors.border } : { backgroundColor: alpha(tint, 0.1), borderColor: alpha(tint, 0.4) };
+  const hasAction = !!(actionLabel && onAction);
+  // A short title with one button and no body is one row: icon, title, then the button on the right ("Tab closed." Undo).
+  // If the title needs more than two lines beside the button, the button drops under it. The choice sticks to that
+  // title, so the layout can't flip back and forth as the wider stacked title fits in fewer lines.
+  const [stackedTitle, setStackedTitle] = useState<string | null>(null);
+  const inline = hasAction && !body && !extraAction && title.length <= INLINE_MAX_CHARS && stackedTitle !== title;
+  const onTitleLayout = inline
+    ? (e: TextLayoutEvent) => {
+        if (e.nativeEvent.lines.length > INLINE_MAX_LINES) setStackedTitle(title);
+      }
+    : undefined;
+  const actionRow = !inline && (hasAction || !!extraAction);
+  const button = hasAction ? <Button label={actionLabel!} onPress={onAction} variant="secondary" /> : null;
   const banner = (
     <View
-      style={[styles.wrap, surface]}
+      style={[styles.wrap, surface, !body && !actionRow && (inline || onDismiss) && styles.oneRow]}
       testID={testID}
       accessibilityRole={tone === 'danger' || tone === 'warning' ? 'alert' : undefined}
       accessibilityLiveRegion={tone === 'danger' ? 'assertive' : 'polite'}
@@ -50,16 +71,17 @@ export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDi
         <PixelIcon name={ICONS[tone]} size={20} color={tint} />
       </View>
       <View style={styles.text}>
-        <Text style={styles.title}>{title}</Text>
+        <Text style={styles.title} onTextLayout={onTitleLayout}>{title}</Text>
         {/* Balanced line breaks: a two-line body splits evenly instead of leaving one word on the last line. */}
         {body ? <Text style={styles.body} textBreakStrategy="balanced">{body}</Text> : null}
-        {(actionLabel && onAction) || extraAction ? (
+        {actionRow ? (
           <View style={styles.action}>
-            {actionLabel && onAction ? <Button label={actionLabel} onPress={onAction} variant="secondary" /> : null}
+            {button}
             {extraAction}
           </View>
         ) : null}
       </View>
+      {inline ? button : null}
       {onDismiss ? <IconButton icon="close" size={16} onPress={onDismiss} accessibilityLabel="Dismiss" /> : null}
     </View>
   );
@@ -79,6 +101,9 @@ const makeStyles = (c: ThemeColors) =>
     },
     // Same radius as the banner so the solid fill never peeks out at the corners.
     backing: { backgroundColor: c.surface, borderRadius: radius.md },
+    // One row (a title beside its button or dismiss target): everything centres on that target, and the card keeps a
+    // 44 pt target inside 12 pt of padding instead of 16.
+    oneRow: { alignItems: 'center', paddingVertical: spacing.md },
     icon: { paddingTop: 1 },
     text: { flex: 1 },
     title: { ...type.bodyStrong, fontSize: type.size.base, color: c.text },

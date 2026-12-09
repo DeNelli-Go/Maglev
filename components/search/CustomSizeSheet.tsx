@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { spacing } from '../../constants/theme';
 import { customSizeCopy } from '../../constants/copy';
-import { Button, SegmentedControl, Sheet, TextField } from '../ui';
+import { Button, ButtonPair, SegmentedControl, Sheet, TextField } from '../ui';
 import { SIZE_UNITS, checkCustomSize, fieldFor, readSize, type SizeFilter, type SizeUnit } from './sizeRange';
 
 const UNIT_OPTIONS = SIZE_UNITS.map((u) => ({ value: u, label: u }));
@@ -75,10 +75,10 @@ export function CustomSizeSheet({ visible, onClose, returnFocusRef, current, onA
           />
           <SegmentedControl options={UNIT_OPTIONS} value={maxUnit} onChange={setMaxUnit} accessibilityLabel={customSizeCopy.largestUnit} />
         </View>
-        <View style={styles.actions}>
+        <ButtonPair>
           <Button label={customSizeCopy.apply} fullWidth disabled={!filter} onPress={() => filter && onApply(filter)} />
           <Button label={customSizeCopy.cancel} variant="secondary" fullWidth onPress={onClose} />
-        </View>
+        </ButtonPair>
       </View>
     </Sheet>
   );
@@ -87,5 +87,4 @@ export function CustomSizeSheet({ visible, onClose, returnFocusRef, current, onA
 const styles = StyleSheet.create({
   body: { gap: spacing.lg },
   field: { gap: spacing.sm },
-  actions: { gap: spacing.sm },
 });
