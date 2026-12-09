@@ -12,6 +12,7 @@ function check(name, cond, extra) {
 }
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const ROOT = path.join(__dirname, '..');
+const KOTLIN_VIEW = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt';
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 require('node:module').registerHooks({
@@ -216,11 +217,12 @@ check('kotlin: main-frame errors fall back only for the pending upgrade', /overr
 check('kotlin: a host that does not exist is reported plainly, never as a certificate problem, and a redirect hop never falls back to http', (() => {
   const i = view.indexOf('override fun onReceivedError');
   const body = view.slice(i, i + 1800);
-  return /ERROR_HOST_LOOKUP/.test(body) && /!lookup \|\| \(!viaRedirect && HttpsFirst\.isUpgradeFailure\(pending\.host, failed\)\)/.test(body) && /refuse\(failed, HttpsFirst\.notFoundReason\(viaRedirect\)\)/.test(body) && !/"ssl"/.test(body) && /redirectTarget = if \(request\.isRedirect\) uri\.toString\(\) else null/.test(view) &&
+  return /ERROR_HOST_LOOKUP/.test(body) && /!lookup \|\| \(!viaRedirect && HttpsFirst\.isUpgradeFailure\(pending\.host, failed\)\)/.test(body) && /onLoadError\(mapOf\("url" to failed, "kind" to kind\)\)/.test(body) && /lookup -> HttpsFirst\.notFoundReason\(viaRedirect\)/.test(body) && !/"ssl"/.test(body) && /redirectTarget = if \(request\.isRedirect\) uri\.toString\(\) else null/.test(view) &&
     /private fun beginLoad[\s\S]{0,400}redirectTarget = null/.test(view) && /redirectTarget = https\b/.test(view) && /redirectTarget = clean\b/.test(view);
 })());
-check('screen: a missing-site notice of a background tab is kept on the tab and shown when it comes forward', /d\.missing = message/.test(read('app/browser.tsx')) && /if \(!d\?\.missing\) return;/.test(read('app/browser.tsx')) && /missing\?: string/.test(read('utils/browser/tabData.ts')));
-check('screen: both not-found reasons have plain notices, and a certificate refusal still shows the security banner', /notFound: notices\.browser\.notFound/.test(read('app/browser.tsx')) && /redirectNotFound: notices\.browser\.redirectNotFound/.test(read('app/browser.tsx')) && /e\.reason === 'ssl' \|\| e\.reason === 'local'/.test(read('app/browser.tsx')) && /sslRefused: \{ title: "Couldn't open this page securely"/.test(read('constants/copy.ts')) && /missing page\. Go back or retry\./.test(read('constants/copy.ts')));
+check('screen: a certificate refusal still shows the security banner and the dead not-found notices are gone', /e\.reason === 'ssl' \|\| e\.reason === 'local'/.test(read('app/browser.tsx')) && /sslRefused: \{ title: "Couldn't open this page securely"/.test(read('constants/copy.ts')) && !/notices\.browser\.notFound|notices\.browser\.redirectNotFound|d\.missing/.test(read('app/browser.tsx')) && !/redirectNotFound: "This site sent you/.test(read('constants/copy.ts')));
+check('screen: a failed load is never recorded in History, and its error page clears when the next load starts', /skipRecord = [^;]*e\.loadFailed === true;/.test(read('app/browser.tsx')) && /if \(e\.loadFailed === false\) d\.loadError = null;/.test(read('app/browser.tsx')) && /if \(!redirectInFlight\) loadFailed = false/.test(read(KOTLIN_VIEW)) && /loadFailed = true\s+\/\/ The bar must end on an error/.test(read(KOTLIN_VIEW)));
+check('view: offline maps to the offline kind for lookups, connects and IO, and a certificate or Safe Browsing failure keeps its own page', (() => { const v = read(KOTLIN_VIEW); return /lookup && isOffline\(\) -> "offline"/.test(v) && /ERROR_CONNECT \|\| error\.errorCode == WebViewClient\.ERROR_IO ->\s+if \(isOffline\(\)\) "offline" else "refused"/.test(v) && /ERROR_FAILED_SSL_HANDSHAKE \|\| error\.errorCode == WebViewClient\.ERROR_UNSAFE_RESOURCE\) return/.test(v); })());
 check('kotlin: fallback hosts live for the app session (companion set)', /private val httpsFallbackHosts[\s\S]{0,120}newSetFromMap/.test(view));
 check('kotlin: the crash rebuild resets history and the upgrade', /history\.clear\(\)[\s\S]{0,80}upgrade = null/.test(view));
 check('screen: an untapped download does not open the save sheet', /if \(!opensSaveSheet\(e\.tapped\)\) \{[\s\S]{0,400}DOWNLOAD_HELD_NOTICE[\s\S]{0,200}return;/.test(screen));

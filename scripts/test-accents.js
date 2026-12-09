@@ -88,6 +88,24 @@ const hueGap = (a, b) => {
     check(`${name}.bright hue is 25+ deg from #00E5FF`, hueGap(accents[name].bright, '#00E5FF') >= 25, `${hueGap(accents[name].bright, '#00E5FF').toFixed(0)} deg`);
   }
 
+  console.log('tab group colours (>= 3 on page, cards and raised surface)');
+  const GROUP_NAMES = ['blue', 'purple', 'pink', 'red', 'orange', 'yellow', 'green', 'cyan', 'grey'];
+  const { GROUP_COLORS } = await import('../utils/browser/tabs.ts');
+  check('the nine group colours, in the same order as the tab state', JSON.stringify([...GROUP_COLORS]) === JSON.stringify(GROUP_NAMES));
+  check('lime is not a group colour', !GROUP_NAMES.includes('lime') && !Object.values(theme.groupColors).some((v) => v.dark === accents.lime.bright));
+  for (const mode of MODES) {
+    for (const pureBlack of mode === 'oled' ? [false, true] : [false]) {
+      const c = buildColors(mode, 'lime', pureBlack);
+      for (const g of GROUP_NAMES) {
+        const v = c.groups[g];
+        for (const [field, bgc] of [['bg', c.bg], ['surface', c.surface], ['raised', c.surfaceRaised]]) {
+          check(`group ${g} ${mode}${pureBlack ? ' pure' : ''} on ${field}`, contrast(v, bgc) >= 3, contrast(v, bgc).toFixed(2));
+        }
+      }
+    }
+  }
+  for (const d of dangers) check(`group red keeps 20 deg from danger ${d}`, hueGap(theme.groupColors.red.dark, d) >= MIN_HUE_GAP && hueGap(theme.groupColors.red.light, d) >= MIN_HUE_GAP);
+
   console.log('lists agree');
   const types = read('modules/maglev-engine/src/MaglevSettings.types.ts');
   const union = (types.match(/export type AccentName =([^;]+);/) || [])[1] || '';

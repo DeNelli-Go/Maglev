@@ -113,7 +113,7 @@ export default function VideoSitesSettings() {
       <Card>
         <ChipGroup
           label="Save as"
-          caption="Used for video links. Audio uses the audio settings below."
+          caption="Used for video links. Audio uses the audio settings below. Links from music sites always start on Audio."
           options={TYPES}
           value={prefs.videoType}
           onChange={(videoType) => setPrefs({ videoType })}
@@ -171,6 +171,16 @@ export default function VideoSitesSettings() {
           title={audioCopy.lyricsLabel}
           subtitle={audioCopy.lyricsCaption}
           accessory={<Toggle value={prefs.lyrics} onValueChange={(lyrics) => setPrefs({ lyrics })} accessibilityLabel={audioCopy.lyricsLabel} />}
+        />
+        <ListRow
+          title={videoSitesCopy.playlist.folders}
+          subtitle={videoSitesCopy.playlist.foldersSubtitle}
+          accessory={<Toggle value={prefs.playlistFolders} onValueChange={(playlistFolders) => setPrefs({ playlistFolders })} accessibilityLabel={videoSitesCopy.playlist.folders} />}
+        />
+        <ListRow
+          title={videoSitesCopy.playlist.numbering}
+          subtitle={videoSitesCopy.playlist.numberingSubtitle}
+          accessory={<Toggle value={prefs.playlistNumbering} onValueChange={(playlistNumbering) => setPrefs({ playlistNumbering })} accessibilityLabel={videoSitesCopy.playlist.numbering} />}
         />
       </Card>
       <Card>

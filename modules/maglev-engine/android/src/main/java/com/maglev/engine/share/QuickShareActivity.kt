@@ -142,8 +142,8 @@ class QuickShareActivity : Activity() {
         if (cls.kind == ShareKind.WEB_PAGE && VideoHosts.videoPage(applicationContext, cls.source) != null) {
             val link = cls.source ?: ""
             // Download right away: one video starts with the saved defaults and a small bar, no card. A link from a web
-            // page never starts a download without a tap, and a playlist always needs Choose videos.
-            if (!fromBrowser && !VideoHosts.isYouTubePlaylist(link) && QuickSharePrefs.shareDownloads(applicationContext)) {
+            // page never starts a download without a tap, and a playlist, album or set always needs Choose videos.
+            if (!fromBrowser && !VideoHosts.isPlaylist(applicationContext, link) && QuickSharePrefs.shareDownloads(applicationContext)) {
                 shareDirect(link)
                 return
             }
@@ -488,7 +488,8 @@ class QuickShareActivity : Activity() {
      */
     private fun shareDirect(url: String) {
         val app = applicationContext
-        val audio = QuickSharePrefs.videoType(app) == "audio"
+        // A music site's song saves as audio, as its card opens on Audio.
+        val audio = QuickSharePrefs.videoType(app) == "audio" || VideoHosts.isMusic(app, url)
         val quality = QuickSharePrefs.videoQuality(app)
         // Ask each time is a promise to ask, for pictures only: with Save as on Audio there is nothing to ask.
         if (!audio && quality == "ask") {
@@ -809,7 +810,8 @@ class QuickShareActivity : Activity() {
 
     /** No card: send the magnet to the service now, say so with a Toast, close. A failure opens Add torrent instead. */
     private fun sendToService(service: DebridService) {
-        val source = cls.source ?: run { finish(); return }
+        // A share that closes must say something: with no link to send, the toast says it couldn't be added.
+        val source = cls.source ?: run { toast(QuickShareText.COULD_NOT_ADD); finish(); return }
         val app = applicationContext
         worker.execute {
             val out = ShareDebrid.send(app, source, service)

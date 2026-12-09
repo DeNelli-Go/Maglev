@@ -73,6 +73,8 @@ export interface SignInErrorBlockProps {
   onClose: () => void;
   /** More buttons under the block's own (Add a link's Paste another link). */
   below?: React.ReactNode;
+  /** True on Download options only: after Back to the video with a recorded sign-in, that screen reads [pageUrl] again. */
+  rereadsOnReturn?: boolean;
 }
 
 /**
@@ -80,7 +82,7 @@ export interface SignInErrorBlockProps {
  * the code (the first is filled) and the dialog of a phone where signing in can't last. One block on Add a link,
  * Download options and Choose videos.
  */
-export function SignInErrorBlock({ code, details, pageUrl, onTryWithAccount, onRetry, onClose, below }: SignInErrorBlockProps) {
+export function SignInErrorBlock({ code, details, pageUrl, onTryWithAccount, onRetry, onClose, below, rereadsOnReturn }: SignInErrorBlockProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
@@ -97,7 +99,7 @@ export function SignInErrorBlock({ code, details, pageUrl, onTryWithAccount, onR
       case 'anotherAccount':
         if (!site) return;
         if (model.askPrivateFirst) setPrivateAsk(true);
-        else openSignInTab(router, site, pageUrl);
+        else openSignInTab(router, site, pageUrl, rereadsOnReturn ? pageUrl : null);
         return;
       case 'tryWithAccount':
         onTryWithAccount();

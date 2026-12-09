@@ -79,6 +79,52 @@ check('no haptic inside useEffect', inEffect.length === 0, inEffect.join(', '));
 const press = fs.readFileSync(path.join(root, 'components/ui/PressableScale.tsx'), 'utf8');
 check('PressableScale is silent by default', /haptic\?: HapticVerb \| false/.test(press) && /haptic = false/.test(press));
 
+// The Vibration setting: UI only, on by default, and haptic() is silent when it is off.
+const types = fs.readFileSync(path.join(root, 'modules/maglev-engine/src/MaglevSettings.types.ts'), 'utf8');
+check('Vibration defaults to on', /appearance: \{[^}]*vibration: true/.test(types.slice(types.indexOf('DEFAULT_SETTINGS'))));
+check('SettingsProvider feeds setHapticsEnabled', /setHapticsEnabled\(vibration\)/.test(fs.readFileSync(path.join(root, 'context/SettingsContext.tsx'), 'utf8')));
+check('Interface has the Vibration switch', /title="Vibration"/.test(fs.readFileSync(path.join(root, 'app/settings/interface.tsx'), 'utf8')));
+check('toNativeConfig never reads vibration', !/vibration/.test(fs.readFileSync(path.join(root, 'modules/maglev-engine/src/toNativeConfig.ts'), 'utf8')));
+{
+  // Run the real haptic() with expo-haptics stubbed, off and then on.
+  const ts = (() => { try { return require('typescript'); } catch { return null; } })();
+  if (!ts) check('haptic() is silent when off (needs typescript)', false, 'typescript not found');
+  else {
+    const js = ts.transpileModule(hapticsSrc, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2019 } }).outputText;
+    let calls = 0;
+    const count = () => { calls++; return Promise.resolve(); };
+    const stub = { selectionAsync: count, impactAsync: count, notificationAsync: count, ImpactFeedbackStyle: {}, NotificationFeedbackType: {} };
+    const mod = { exports: {} };
+    new Function('require', 'module', 'exports', js)((n) => (n === 'expo-haptics' ? stub : { AppState: { currentState: 'active' } }), mod, mod.exports);
+    const h = mod.exports;
+    h.setHapticsEnabled(false);
+    for (const v of verbs) h.haptic(v);
+    check('haptic() does nothing for any verb when Vibration is off', calls === 0, String(calls));
+    h.setHapticsEnabled(true);
+    for (const v of verbs) h.haptic(v);
+    check('haptic() buzzes for every verb when Vibration is on', calls === verbs.length, String(calls));
+  }
+}
+
+{
+  // The real migrateSettings: a payload without vibration reads as on, a saved off stays off.
+  const ts = (() => { try { return require('typescript'); } catch { return null; } })();
+  if (!ts) check('migrateSettings keeps Vibration (needs typescript)', false, 'typescript not found');
+  else {
+    const cache = {};
+    const load = (file) => {
+      if (cache[file]) return cache[file].exports;
+      const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2019 } }).outputText;
+      const m = (cache[file] = { exports: {} });
+      new Function('require', 'module', 'exports', js)((n) => (n.startsWith('.') ? load(path.resolve(path.dirname(file), n.replace(/\.ts$/, '') + '.ts')) : {}), m, m.exports);
+      return m.exports;
+    };
+    const { migrateSettings } = load(path.join(root, 'modules/maglev-engine/src/MaglevSettingsStore.ts'));
+    check('a saved payload without vibration reads as on', migrateSettings({ appearance: { mode: 'oled' } }).appearance.vibration === true);
+    check('a saved vibration: false stays off', migrateSettings({ appearance: { vibration: false } }).appearance.vibration === false);
+  }
+}
+
 if (failed) {
   console.error(`\n${failed} check(s) failed`);
   process.exit(1);

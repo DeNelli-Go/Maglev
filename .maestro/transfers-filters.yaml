@@ -52,8 +52,8 @@ name: transfers-filters
     id: "transfer-card"
 - tapOn: "Sort transfers"
 - assertVisible: "Sort by"
-- tapOn: "Newest first"
-# Reset to the default sort (utils/prefs/transfers.ts DEFAULT_SORT: recent (Newest first), desc). Its direction is set by the segmented control; desc is the default.
+- tapOn: "Recent activity"
+# Reset to the default sort (utils/prefs/transfers.ts DEFAULT_SORT: recent (Recent activity), desc). Its direction is set by the segmented control; desc is the default.
 - assertVisible:
     id: "transfer-card"
 - runFlow: subflows/remove-all-with-files.yaml
