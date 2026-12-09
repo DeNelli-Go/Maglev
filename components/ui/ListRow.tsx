@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
@@ -63,9 +63,18 @@ function ListRowBody({
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  // At a large font the trailing value (a time, a file name) is squeezed into 45% of the row and loses its end,
-  // so it moves under the title and gets the full width.
-  const valueBelow = !!value && !accessory && selected === undefined && fontScale >= 1.3;
+  // A trailing value (a time, a folder, a summary) is squeezed into 45% of the row. When it would lose its end, it
+  // moves under the title and gets the full width. A large font always moves it; otherwise an invisible copy of the
+  // value measures its natural width and the visible one reports the width it was given.
+  const hasValue = !!value && !accessory && selected === undefined;
+  const measureKey = `${value}|${fontScale}`;
+  const [overflowKey, setOverflowKey] = useState<string | null>(null);
+  const widths = useRef({ natural: 0, shown: 0 });
+  const checkOverflow = () => {
+    const { natural, shown } = widths.current;
+    if (natural > 0 && shown > 0 && natural > shown + 1) setOverflowKey(measureKey);
+  };
+  const valueBelow = hasValue && (fontScale >= 1.3 || overflowKey === measureKey);
   const tint = destructive ? colors.danger : colors.text;
   useDebugButton(title, disabled ? undefined : onPress);
 
@@ -110,9 +119,31 @@ function ListRowBody({
       ) : (
         <>
           {value && !valueBelow ? (
-            <Text style={styles.value} numberOfLines={1}>
-              {value}
-            </Text>
+            <>
+              <Text
+                style={styles.value}
+                numberOfLines={1}
+                onLayout={(e) => {
+                  widths.current.shown = e.nativeEvent.layout.width;
+                  checkOverflow();
+                }}
+              >
+                {value}
+              </Text>
+              <Text
+                style={styles.valueMeasure}
+                numberOfLines={1}
+                pointerEvents="none"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                onLayout={(e) => {
+                  widths.current.natural = e.nativeEvent.layout.width;
+                  checkOverflow();
+                }}
+              >
+                {value}
+              </Text>
+            </>
           ) : null}
           {onPress ? (
             <View>
@@ -182,4 +213,5 @@ const makeStyles = (c: ThemeColors) =>
     subtitle: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
     valueBelow: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginTop: 2 },
     value: { ...type.body, fontSize: type.size.md, color: c.textMuted, maxWidth: '45%' },
+    valueMeasure: { ...type.body, fontSize: type.size.md, position: 'absolute', left: 0, top: 0, opacity: 0 },
   });
