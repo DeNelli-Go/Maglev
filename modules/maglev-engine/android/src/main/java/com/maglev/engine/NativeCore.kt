@@ -63,7 +63,8 @@ object NativeCore {
     @JvmStatic external fun nativePause(id: String): String
     @JvmStatic external fun nativeResume(id: String): String
     @JvmStatic external fun nativeResumeAnyway(id: String): String
-    @JvmStatic external fun nativeRecheck(id: String): String
+    /** [user]: the Recheck the user tapped (it answers missing files); false for Maglev's own check. */
+    @JvmStatic external fun nativeRecheck(id: String, user: Boolean): String
     @JvmStatic external fun nativeDelete(id: String, deleteFiles: Boolean): String
     @JvmStatic external fun nativeSetIncludedFiles(id: String, indicesJson: String): String
     @JvmStatic external fun nativeSetFilePriorities(id: String, json: String): String

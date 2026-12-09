@@ -36,7 +36,7 @@ export interface ProgressCardProps {
   children?: React.ReactNode;
 }
 
-/** The progress card both transfer pages (and the previews in the Download page sheet) draw: badge and percent, the bar, then what is under it. */
+/** The progress card both transfer pages (and the previews in the Download page look sheet) draw: badge and percent, the bar, then what is under it. */
 export function ProgressCard({ badge, percent, percentLabel, progress, indeterminate, tone, flow = null, barLabel, accessibilityLabel, children }: ProgressCardProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
