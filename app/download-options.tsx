@@ -76,12 +76,17 @@ export default function DownloadOptionsScreen() {
   // The Quick card's Sign in to {site} arrives with a one-shot ticket. The ticket leaves the route first, so a remount,
   // a rotation or the read after Back to the video never fires it again; then the engine says which site it was for.
   const ticketTaken = useRef(false);
+  // The site the ticket named: the screen under the sign-in tab is idle (not on a block), so it needs the site to take the word back.
+  const ticketSite = useRef<string | null>(null);
   useEffect(() => {
     if (!ticket || ticketTaken.current) return;
     ticketTaken.current = true;
     router.setParams({ signInTicket: undefined });
     void maglevEngine.signInTakeTicket(ticket).then((res) => {
-      if (res.ok && res.site) openSignInTab(router, res.site, url, url);
+      if (res.ok && res.site) {
+        ticketSite.current = res.site;
+        openSignInTab(router, res.site, url, url);
+      }
     });
   }, [ticket, router, url]);
   const holder = typeof params.holder === 'string' && params.holder ? params.holder : null;
@@ -99,13 +104,14 @@ export default function DownloadOptionsScreen() {
       holder={holder}
       since={since}
       handoff={handoff}
+      ticketSite={ticketSite}
       account={handoff && params.account === 'on' ? 'on' : null}
       privateOpen={params.private === '1'}
     />
   );
 }
 
-function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: { url: string; holder: string | null; since: number | null; handoff: boolean; account: SignInMode | null; privateOpen: boolean }) {
+function DownloadOptions({ url, holder, since, handoff, ticketSite, account, privateOpen }: { url: string; holder: string | null; since: number | null; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; privateOpen: boolean }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
@@ -359,11 +365,13 @@ function DownloadOptions({ url, holder, since, handoff, account, privateOpen }: 
 
   // Back from the sign-in tab with a sign-in Maglev just recorded: read once more with your account, so the person lands
   // on the video instead of on the sign-in block again. A tap on Back that recorded nothing leaves the block as it is.
+  // From the Quick card's ticket the screen is idle ('ask') under the tab, so the ticket's site takes the word too; takeSignedInBack is once-only.
   const blockedSite = phase === 'error' && errorCode && isSignInCode(errorCode) ? errorDetails?.site?.trim() || null : null;
+  const backSite = blockedSite ?? (phase === 'ask' ? ticketSite.current : null);
   useFocusEffect(
     useCallback(() => {
-      if (blockedSite && url && takeSignedInBack(blockedSite, url)) void startRead(true, null, false, false, 'on');
-    }, [blockedSite, startRead, url]),
+      if (backSite && url && takeSignedInBack(backSite, url)) void startRead(true, null, false, false, 'on');
+    }, [backSite, startRead, url]),
   );
 
   // Opening: a playlist link goes to its picker; a link the Quick card vouched for reads at once, taking over the

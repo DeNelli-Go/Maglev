@@ -882,6 +882,10 @@ object VideoSites {
         if (site == SignInSites.YOUTUBE) {
             try { noteStale(context, stale) } catch (_: Throwable) { }
         }
+        // A read that worked with the browser's account says the login cookie is good again, so an earlier refusal (a rate limit can look like one) no longer holds "Not signed in yet".
+        if (acct.use.source == SignInSource.BROWSER && SignInSites.loginCookieName(site) != null) {
+            try { SignInStore.setLoginStale(context, site, false) } catch (_: Throwable) { }
+        }
         return SignInUse(true, site, acct.use.source.wire, stale)
     }
 
