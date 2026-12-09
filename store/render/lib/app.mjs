@@ -23,7 +23,7 @@ export const ROOT = path.resolve(RENDER, '..', '..');
 
 const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
 
-const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, transfers, debrid, mark, boost, downloadOptions] = await Promise.all([
+const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, transfers, mark, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles] = await Promise.all([
   load('constants/copy.ts'),
   load('constants/theme.ts'),
   load('components/icons.generated.ts'),
@@ -34,13 +34,16 @@ const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, 
   load('utils/subtitles/copy.ts'),
   load('utils/browser/hardening.ts'),
   load('components/transfers/model.ts'),
-  load('constants/debridAddCopy.ts'),
   load('components/brand/markPaths.ts'),
   load('utils/boost.ts'),
   load('utils/downloadOptions.ts'),
+  load('utils/downloadCopy.ts'),
+  load('utils/cardIcon.ts'),
+  load('components/transfers/speedHold.ts'),
+  load('constants/fontStyles.ts'),
 ]);
 
-export { copy, format, rates, subs, hardening, transfers, debrid, boost, downloadOptions };
+export { copy, format, rates, subs, hardening, transfers, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles };
 
 /** The Maglev mark as the header draws it (components/brand/markPaths.ts). */
 export const markSvg = (cls = 'mark') =>
@@ -48,7 +51,7 @@ export const markSvg = (cls = 'mark') =>
 
 /** The default look of a new install: OLED dark with the lime accent. */
 export const colors = theme.buildColors(theme.DEFAULT_MODE, theme.DEFAULT_ACCENT);
-export const { radius, spacing, flowColors } = theme;
+export const { radius, spacing, flowColors, accents } = theme;
 
 /**
  * A string that sits inline in a component. Returns it unchanged when `file` still contains it
@@ -110,6 +113,9 @@ export const fontFaces = () =>
     ['Inter', 600, 'inter/600SemiBold/Inter_600SemiBold.ttf'],
     ['Inter', 700, 'inter/700Bold/Inter_700Bold.ttf'],
     ['Silkscreen', 400, 'silkscreen/400Regular/Silkscreen_400Regular.ttf'],
+    // Retro and Mono font styles: shown only where a screen previews them (Settings > Appearance > Font).
+    ['Space Mono', 400, 'space-mono/400Regular/SpaceMono_400Regular.ttf'],
+    ['Space Mono', 700, 'space-mono/700Bold/SpaceMono_700Bold.ttf'],
   ]
     .map(([f, w, p]) => {
       const file = path.join(FONT_DIR, p);

@@ -14,7 +14,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { RENDER, ROOT, fontFaces, iconPath, colors } from './lib/app.mjs';
 import { page, VIEW_W, VIEW_H, esc } from './lib/page.mjs';
-import { FRAMES, FASTLANE, SITE } from './frames.mjs';
+import { FRAMES, FASTLANE, SITE, SITE_ONLY } from './frames.mjs';
 
 const require = createRequire(import.meta.url);
 const DATA = JSON.parse(fs.readFileSync(path.join(RENDER, 'data.json'), 'utf8'));
@@ -101,9 +101,10 @@ async function renderFrame(browser, f) {
 
   let callout = '';
   if (f.key) {
-    const pad = f.pad ?? 0, k = f.scale;
+    const [pt, pr, pb, pl] = Array.isArray(f.pad) ? f.pad : Array(4).fill(f.pad ?? 0);
+    const pad = Math.min(pt, pr, pb, pl), k = f.scale;
     const { measured: m } = await shoot(browser, url, { w: VIEW_W, h: vh, dpr: 1, eval: measureFn(f.key) });
-    const x0 = m.x - pad, y0 = m.y - pad, x1 = m.r + pad, y1 = m.b + pad;
+    const x0 = m.x - pl, y0 = m.y - pt, x1 = m.r + pr, y1 = m.b + pb;
     const { png: crop } = await shoot(browser, url, { w: VIEW_W, h: vh, dpr: DPR * k, clip: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } });
     const cw = Math.round((x1 - x0) * DPR * k), ch = Math.round((y1 - y0) * DPR * k);
     const cx = SCREEN_X + ((x0 + x1) / 2) * DPR, cy = st + ((y0 + y1) / 2) * DPR;
@@ -155,14 +156,16 @@ const d=g.getImageData(${SCREEN_W / 2},${clipH - 3},1,1).data;document.getElemen
   await p.screenshot({ path: out });
   await ctx.close();
 
-  if (f.site) {
-    // The bare screen for the website, the full 434 x 964 dp screen at 1080 x 2400.
-    const surl = writeHtml(`site-${f.id}`, page({ ...scr, vh: VIEW_H, extraCss: f.siteCss ?? '' }));
-    const { png } = await shoot(browser, surl, { w: VIEW_W, h: VIEW_H + 1, dpr: SITE_DPR, clip: { x: 0, y: 0, width: VIEW_W, height: 2400 / SITE_DPR } });
-    fs.mkdirSync(path.join(OUT, 'screens'), { recursive: true });
-    fs.writeFileSync(path.join(OUT, 'screens', `${f.site}.png`), png);
-  }
+  if (f.site) await renderSite(browser, f, scr);
   return out;
+}
+
+/** The bare screen for the website, the full 434 x 964 dp screen at 1080 x 2400. */
+async function renderSite(browser, f, scr = f.screen(DATA)) {
+  const surl = writeHtml(`site-${f.id}`, page({ ...scr, vh: VIEW_H, extraCss: f.siteCss ?? '' }));
+  const { png } = await shoot(browser, surl, { w: VIEW_W, h: VIEW_H + 1, dpr: SITE_DPR, clip: { x: 0, y: 0, width: VIEW_W, height: 2400 / SITE_DPR } });
+  fs.mkdirSync(path.join(OUT, 'screens'), { recursive: true });
+  fs.writeFileSync(path.join(OUT, 'screens', `${f.site}.png`), png);
 }
 
 function contactSheet(file) {
@@ -193,6 +196,7 @@ const { chromium } = loadPlaywright();
 const browser = await chromium.launch({ args: ['--allow-file-access-from-files'] });
 try {
   for (const f of todo) console.log(await renderFrame(browser, f));
+  if (!only.length) for (const f of SITE_ONLY) await renderSite(browser, f);
 } finally {
   await browser.close();
 }

@@ -61,7 +61,7 @@ i.px{display:inline-flex;flex-shrink:0}i.px svg{width:100%;height:100%;shape-ren
 .tg.on{background:var(--accent);border-color:var(--accent)}.tg.on::after{left:21px;background:var(--on-accent)}
 /* components/ui/ProgressBar.tsx: 6 high, radius 3 */
 .bar{height:6px;border-radius:3px;background:var(--raised);overflow:hidden}.bar b{display:block;height:6px;border-radius:3px}
-.bar.dl b{background:var(--download)}.bar.seed b{background:var(--upload)}
+.bar.dl b{background:var(--download)}.bar.seed b{background:var(--upload)}.bar.paused b{background:var(--paused)}.bar.error b{background:var(--danger)}
 /* components/tabBarStyle.ts + app/(tabs)/_layout.tsx: 64 high; pill 56x28 radius 8; icon 20; label 11 */
 .tabbar{height:64px;border-top:1px solid var(--border);display:flex;flex-shrink:0;background:var(--bg)}
 .tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center}
