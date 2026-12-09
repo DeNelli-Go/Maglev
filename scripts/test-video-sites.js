@@ -647,10 +647,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('paste: a video-site page link on a read download is read as a page', R.pastedLinkUse(ttDl, 'https://www.tiktok.com/@tiktok/video/7366196093748546821?_r=1') === 'read');
   check('paste: a file link goes to the engine as it is, and so does any link on a download no read made', R.pastedLinkUse(ttDl, 'https://cdn.example/v.mp4') === 'file'
     && R.pastedLinkUse({ pageUrl: 'https://example.com/a', fromRead: false }, 'https://www.tiktok.com/@a/video/1') === 'file');
-  check('paste: a pasted link the engine calls a page, or one the site refuses, is read as a page on a read download only', R.pasteNeedsRead(ttDl, 'NOT_A_FILE') && R.pasteNeedsRead(ttDl, 'LINK_REFUSED')
-    && !R.pasteNeedsRead(ttDl, 'FILE_CHANGED') && !R.pasteNeedsRead({ pageUrl: 'https://example.com/a', fromRead: false }, 'NOT_A_FILE'));
+  check('paste: a pasted link the engine calls a page is read as one; a refused media link reads the download\'s own page; a read download only', R.pasteNeedsRead(ttDl, 'NOT_A_FILE') && R.pasteNeedsRead(ttDl, 'LINK_REFUSED')
+    && !R.pasteNeedsRead(ttDl, 'FILE_CHANGED') && !R.pasteNeedsRead({ pageUrl: 'https://example.com/a', fromRead: false }, 'NOT_A_FILE')
+    && R.pageToRead(ttDl, 'NOT_A_FILE', 'https://example.com/p') === 'https://example.com/p' && R.pageToRead(ttDl, 'LINK_REFUSED', 'https://cdn.example/v.mp4') === ttDl.pageUrl);
   const detail = read('app/download/[id].tsx');
-  check('paste: the download page reads a pasted page with that link and shows the engine\'s answer to the read\'s link', detail.includes('refreshVideoSiteDownload(d, actions.newLink, false, text)') && detail.includes('res = await readPage();')
+  check('paste: the download page reads a pasted page with that link and shows the engine\'s answer to the read\'s link', detail.includes('refreshVideoSiteDownload(d, actions.newLink, false, text)') && detail.includes('pageToRead(d, res.code, text)')
+    && detail.includes('url: res.link?.url ?? text, options: res.link?.options') && detail.includes('{ ...choice.options, restart: true }')
     && /const pageUrl = page \?\? d\.pageUrl/.test(read('components/transfers/useVideoSiteRefresh.ts')));
 
   // ---- yt-dlp stays current
@@ -670,7 +672,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('bridge and mock expose videoSitesUpdate', /public async videoSitesUpdate/.test(bridge) && /videoSitesUpdate\(\)[\s\S]{0,200}status: 'current'/.test(mock) && read('modules/maglev-engine/src/MaglevEngine.types.ts').includes('videoSitesUpdate()'));
   check('refreshDownloadUrl passes options through', /refreshDownloadUrl = useCallback\(\(id: string, url: string, options: DownloadOptions = \{\}\) => maglevEngine\.refreshDownloadUrl\(id, url, options\)/.test(read('context/EngineContext.tsx')));
   const hook = read('components/transfers/useVideoSiteRefresh.ts');
-  check('hook: read the page, same quality, new links with parts; update only when asked', hook.includes('if (updateFirst) await maglevEngine.videoSitesUpdate()') && hook.includes('pickSameOption') && hook.includes('partsOption(option)') && hook.includes('refreshDownloadUrl(d.id'));
+  check('hook: read the page, same quality, new links with parts; update only when asked', hook.includes('if (updateFirst) await maglevEngine.videoSitesUpdate()') && hook.includes('pickSameOption') && hook.includes('partsOption(option)') && hook.includes('offer(refreshDownloadUrl, d.id'));
   check('hook is mounted once, in the root layout', read('app/_layout.tsx').includes('useVideoSiteRefresh()') && !read('app/(tabs)/_layout.tsx').includes('useVideoSiteRefresh'));
   const dset = read('app/settings/downloads.tsx');
   const uset = read('app/settings/updates.tsx');
@@ -800,7 +802,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const engineSrc = read(`${ktDir}EngineHost.kt`);
   check('leftover temp files: Kotlin sweeps its own day-old .tmp files at start, and Rust does the same in its session folder', engineSrc.includes('SignInStore.sweepTmp(c)') && engineSrc.includes('VideoWork.sweepTmp(c)') && read(`${ktDir}util/StaleTmp.kt`).includes('DAY_MS') && readRustModule('native/maglev-core/src/engine.rs').includes('sweep_stale_tmp(&session_dir'));
   const refreshSrc = read('components/transfers/useVideoSiteRefresh.ts');
-  check('refresh: a playlist row refreshes a stream download with the new playlist, never a file one', refreshSrc.includes('Boolean(option.stream) !== Boolean(d.stream)') && /if \(option\.stream\) \{[^}]*refreshDownloadUrl\(d\.id, option\.video\.url/.test(refreshSrc));
+  check('refresh: a playlist row refreshes a stream download with the new playlist, never a file one', refreshSrc.includes('Boolean(option.stream) !== Boolean(d.stream)') && /if \(option\.stream\) \{[^}]*offer\(refreshDownloadUrl, d\.id, option\.video\.url/.test(refreshSrc));
   const SC = V.buildVideoSiteInfo(fixture('soundcloud'));
   check('refresh: a stream-only audio download picks the Audio only playlist row again, whether saved as m4a or mp3', R.pickSameOption(SC, 'Song.m4a')?.stream !== undefined && R.pickSameOption(SC, 'Song.mp3')?.id === R.pickSameOption(SC, 'Song.m4a')?.id);
 

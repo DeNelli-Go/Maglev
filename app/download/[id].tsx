@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
-import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadSnapshot } from 'maglev-engine';
+import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadOptions, type DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -59,8 +59,8 @@ import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReaso
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
 import { ExistingDownloadSheet } from '../../components/detail/ExistingFilesSheet';
 import { LinkFields } from '../../components/transfers/LinkFields';
-import { refreshVideoSiteDownload } from '../../components/transfers/useVideoSiteRefresh';
-import { pastedLinkUse, pasteNeedsRead } from '../../utils/videoSiteRefresh';
+import { refreshVideoSiteDownload, type RefreshAnswer } from '../../components/transfers/useVideoSiteRefresh';
+import { pageToRead, pastedLinkUse, pasteNeedsRead } from '../../utils/videoSiteRefresh';
 import { debridErrorCopy } from '../../utils/debridCopy';
 
 type RemoveStep = 'closed' | 'choose' | 'confirmDelete';
@@ -112,7 +112,8 @@ export default function DownloadScreen() {
   // Change link paused this download, so it runs again once it has a link, or when you keep the old one.
   const [resumeAfter, setResumeAfter] = useState(false);
   // The engine refused the link as another file: Keep the old link or Start over with this one.
-  const [choice, setChoice] = useState<{ message: string; url: string } | null>(null);
+  // `options`: the read's link goes with the options it was offered with, and Start over sends them again.
+  const [choice, setChoice] = useState<{ message: string; url: string; options?: DownloadOptions } | null>(null);
   // Refs for the cleanup below, which runs after the render that changed these.
   const resumeAfterRef = useRef(false);
   resumeAfterRef.current = resumeAfter;
@@ -220,13 +221,13 @@ export default function DownloadScreen() {
       // to the engine as it is, and is read as a page only when the engine says it is one or the site refuses it.
       // Either way the engine's answer to the link it was given is what the screen shows: `FILE_CHANGED` (another
       // video) says so, as it does for a pasted file link.
-      const readPage = () => refreshVideoSiteDownload(d, actions.newLink, false, text);
-      let res: { ok: boolean; code?: string };
+      // A refused media link is no page: the download's own page is read instead (`pageToRead`).
+      let res: RefreshAnswer;
       if (pastedLinkUse(d, text) === 'read') {
-        res = await readPage();
+        res = await refreshVideoSiteDownload(d, actions.newLink, false, text);
       } else {
         res = await actions.newLink(d.id, text);
-        if (!res.ok && pasteNeedsRead(d, res.code)) res = await readPage();
+        if (!res.ok && pasteNeedsRead(d, res.code)) res = await refreshVideoSiteDownload(d, actions.newLink, false, pageToRead(d, res.code, text));
       }
       setBusy(false);
       const out = relinkOutcome(res, d.state);
@@ -235,7 +236,8 @@ export default function DownloadScreen() {
         return;
       }
       if (out.kind === 'choose') {
-        setChoice({ message: out.message, url: text });
+        // A read's link, not the page that was pasted, is what Start over can start from.
+        setChoice({ message: out.message, url: res.link?.url ?? text, options: res.link?.options });
         return;
       }
       setLink('');
@@ -278,7 +280,7 @@ export default function DownloadScreen() {
   const startOver = useCallback(async () => {
     if (!d || !choice) return;
     setBusy(true);
-    const res = await actions.newLink(d.id, choice.url, { restart: true });
+    const res = await actions.newLink(d.id, choice.url, { ...choice.options, restart: true });
     setBusy(false);
     if (!res.ok) {
       setChoice(null);
