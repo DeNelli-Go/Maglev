@@ -1857,6 +1857,7 @@ object EngineHost {
     }
 
     fun deleteTorrent(id: String, deleteFiles: Boolean): Map<String, Any?> {
+        ctx?.let { StorageManager.clearFreedAtStop(it, id) }
         // Keeping the files of a staged torrent means the copy in the user's folder is the
         // one that stays, so the staged copy goes. The paths must be read before the torrent is gone.
         val staged = if (!deleteFiles) stagedFilesOf(id) else null
@@ -1916,6 +1917,8 @@ object EngineHost {
         val treeStr = StorageManager.customUri(c) ?: return
         for (t in torrents) {
             if (t["paused_by"] != "seed_limit") continue
+            // A seed-limit stop with a file ticked since is about to download again: its staged files are still needed.
+            if (t["state"] != "COMPLETED") continue
             val id = t["id"] as? String ?: continue
             val folder = t["output_folder"] as? String ?: continue
             if (!StorageManager.isStagingPath(c, folder) || !StorageManager.isCopied(c, id, folder, treeStr)) continue
@@ -1925,7 +1928,7 @@ object EngineHost {
                     val detail = call { NativeCore.nativeGetDetail(id) }
                     if (!isOk(detail)) { seedLimitFreed.remove(id); return@launch }
                     val rels = Json.list(detail["files"]).mapNotNull { it["path"] as? String }
-                    StorageManager.freeStagedFiles(c, folder, rels, id)
+                    if (StorageManager.freeStagedFiles(c, folder, rels, id) > 0) StorageManager.markFreedAtStop(c, id)
                 } catch (e: Throwable) {
                     Log.w(TAG, "could not free staged files at the seed limit", e)
                 }
@@ -2998,14 +3001,33 @@ object EngineHost {
         pollNow()
     }
 
+    /**
+     * A finished torrent whose staged copy was freed when it stopped sharing has its files only in the user's folder,
+     * so it can't share again (turning Stop when done off doesn't change that). Resume says why, and leaves the torrent
+     * as it is: done, with its files where the user put them.
+     */
+    private fun freedAtStopRefusal(id: String): Map<String, Any?>? {
+        val c = ctx ?: return null
+        if (!StorageManager.freedAtStop(c, id)) return null
+        return linkedMapOf(
+            "ok" to false,
+            "code" to "FILES_MISSING",
+            "message" to "Its files were moved to your folder when it finished, so it can't share any more.",
+        )
+    }
+
     /** Resume one torrent by hand. */
-    fun resumeTorrent(id: String) = call { NativeCore.nativeResume(id) }.also {
-        if (isOk(it)) forgetPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
-        pollNow()
+    fun resumeTorrent(id: String): Map<String, Any?> {
+        freedAtStopRefusal(id)?.let { return it }
+        return call { NativeCore.nativeResume(id) }.also {
+            if (isOk(it)) forgetPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
+            pollNow()
+        }
     }
 
     /** Resume one torrent and exempt it from the rule pauses. */
     fun resumeAnyway(id: String): Map<String, Any?> {
+        freedAtStopRefusal(id)?.let { return it }
         return resumeExempt(DownloadNoticeModel.keyOfTorrent(id)) { NativeCore.nativeResumeAnyway(id) }
     }
 
