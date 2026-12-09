@@ -1468,8 +1468,9 @@ object EngineHost {
     /** Hands a finished batch to the poster, with the file's Open action when exactly one file was saved. */
     private fun deliverBatchDone(done: DownloadBatch.Done) {
         val open = if (done.saved.size == 1) finishOpen[done.saved[0].key] else null
-        // While Transfers is on screen its rows turn Done in front of the person: "N saved" would say it twice.
-        if (ctx?.let { NoticeGate.screenShows(it) } == true) {
+        // While Transfers is on screen its rows turn Done in front of the person: "N saved" would say it twice. A batch
+        // that also stopped or paused something is still posted, since those counts are news the rows don't sum up.
+        if (done.stopped == 0 && done.paused == 0 && ctx?.let { NoticeGate.screenShows(it) } == true) {
             done.saved.forEach { finishOpen.remove(it.key) }
             return
         }
