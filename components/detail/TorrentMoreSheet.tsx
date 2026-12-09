@@ -5,7 +5,7 @@ import { IconActionRow, ListRow, Sheet, Toggle } from '../ui';
 import { spacing } from '../../constants/theme';
 import { entrySubtitle, type EntryMode } from '../subtitles/flow';
 import { FIND_SUBTITLES } from '../../utils/subtitles/copy';
-import { notificationsCopy } from '../../constants/copy';
+import { filesMissingCopy, notificationsCopy } from '../../constants/copy';
 
 interface Props {
   visible: boolean;
@@ -110,10 +110,12 @@ interface FixProps {
   onReannounce: () => void;
   /** The SD card is gone, so Recheck is off. */
   storageGone?: boolean;
+  /** Files were deleted outside Maglev: a recheck downloads them again, and the row says so. */
+  filesMissing?: boolean;
 }
 
 /** Second sheet of the torrent menu: Recheck files and Find more peers. */
-export function FixProblemsSheet({ visible, onClose, state, retryInSecs, onRecheck, onReannounce, storageGone = false }: FixProps) {
+export function FixProblemsSheet({ visible, onClose, state, retryInSecs, onRecheck, onReannounce, storageGone = false, filesMissing = false }: FixProps) {
   const canReannounce = state === 'DOWNLOADING' || state === 'SEEDING';
   const waiting = canReannounce && retryInSecs > 0;
   const peersSubtitle = waiting
@@ -125,7 +127,7 @@ export function FixProblemsSheet({ visible, onClose, state, retryInSecs, onReche
     <Sheet visible={visible} onClose={onClose} title="Fix problems" subtitle="Use these when a download is stuck or a file looks wrong.">
       <ListRow
         title="Recheck files"
-        subtitle={storageGone ? "The SD card isn't there." : 'Checks every piece against the torrent'}
+        subtitle={storageGone ? "The SD card isn't there." : filesMissing ? filesMissingCopy.recheckHint : 'Checks every piece against the torrent'}
         icon="recheck"
         disabled={state === 'INITIALIZING' || state === 'CHECKING' || state === 'MOVING' || storageGone}
         onPress={onRecheck}

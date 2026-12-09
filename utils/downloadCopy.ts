@@ -143,10 +143,11 @@ export function isSizeUnknown(d: DownloadSnapshot): boolean {
 /**
  * True while a download is turning its sound into an MP3 or an Opus file: from the moment its parts are in, until the
  * engine has the finished file. The whole stretch says what is being made ("Making MP3…", "Making the Opus file…"), so
- * the row never falls back to a bare "Finishing" in the middle. The name keeps its old spelling.
+ * the row never falls back to a bare "Finishing" in the middle. An M4A only gets its tags written, a short step that
+ * says "Finishing" like any other. The name keeps its old spelling.
  */
 export function isMakingMp3(d: DownloadSnapshot): boolean {
-  return d.state === 'verifying' && !!d.audioConvert && !(typeof d.muxProgress === 'number' && d.muxProgress >= MUX_DONE);
+  return d.state === 'verifying' && !!d.audioConvert && d.audioConvert.format !== 'm4a' && !(typeof d.muxProgress === 'number' && d.muxProgress >= MUX_DONE);
 }
 
 /** The lead of a converting row: the Opus rewrap is not an MP3 and must not say so. */

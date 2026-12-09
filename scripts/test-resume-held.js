@@ -38,7 +38,20 @@ const row = (o = {}) => ({
   let s = model.torrentStatus(row(), '—');
   check('finished + files_changed: "Done · Files changed", no percent, size on the right', s.lead === 'Done · Files changed' && !s.pct && s.value === '24.0 GB' && s.slot === 'size', JSON.stringify(s));
   s = model.torrentStatus(row({ pausedBy: 'files_missing', health: 'files_missing' }), '—');
-  check('finished + files_missing: "Done · Needs your choice"', s.lead === 'Done · Needs your choice' && !s.pct, JSON.stringify(s));
+  check('files_missing never leads with Done: the card counts the missing files in the warning tone', s.lead === 'Files missing' && !s.pct && s.tone === 'warning' && s.value === '24.0 GB', JSON.stringify(s));
+  check('files_missing says "1 file missing" and "N files missing"', model.torrentStatus(row({ pausedBy: 'files_missing', health: 'files_missing', missingFiles: 1 }), '—').lead === '1 file missing' && model.torrentStatus(row({ pausedBy: 'files_missing', health: 'files_missing', missingFiles: 3 }), '—').lead === '3 files missing');
+  check('files_missing under a user pause is still not Done', model.torrentStatus(row({ pausedBy: 'user', health: 'files_missing', missingFiles: 2 }), '—').lead === '2 files missing');
+  // A seed-limit stop keeps its pause reason and the engine reads it as COMPLETED; seeding is stopped a tick after the scan.
+  for (const [state, pausedBy] of [['COMPLETED', 'seed_limit'], ['PAUSED', 'seed_limit'], ['SEEDING', null], ['COMPLETED', null]]) {
+    const gone = row({ state, pausedBy, health: 'files_missing', missingFiles: 2 });
+    check(`${state}/${pausedBy} with files gone: "2 files missing", Fix files, not Done, not cleared`,
+      model.torrentStatus(gone, '—').lead === '2 files missing' && model.torrentCardAction(gone)?.label === 'Fix files'
+        && !model.matchesFilter(gone, 'done') && !model.matchesFilter(gone, 'seeding') && model.matchesFilter(gone, 'paused')
+        && model.finishedTransfers([gone]).torrents.length === 0);
+  }
+  const counted = row({ state: 'COMPLETED', pausedBy: 'seed_limit', health: null, missingFiles: 1 });
+  check('a counted missing file alone is enough to stop reading Done', model.torrentStatus(counted, '—').lead === '1 file missing' && !model.matchesFilter(counted, 'done'));
+  check('a seed-limit stop with every file in place stays Done and is cleared', model.matchesFilter(row({ state: 'COMPLETED', pausedBy: 'seed_limit', health: null }), 'done'));
   s = model.torrentStatus(row({ pausedBy: 'files_foreign', health: 'files_foreign' }), '—');
   check('finished + files_foreign: "Done · Needs your choice"', s.lead === 'Done · Needs your choice' && !s.pct, JSON.stringify(s));
   s = model.torrentStatus(row({ pausedBy: 'user', health: null }), '—');
@@ -54,11 +67,11 @@ const row = (o = {}) => ({
 
   console.log('[no Resume for a held torrent]');
   check('card: files_changed has no button', model.torrentCardAction(row()) === null);
-  for (const tag of ['files_missing', 'files_foreign']) {
+  for (const [tag, label] of [['files_missing', 'Fix files'], ['files_foreign', 'Choose folder']]) {
     const a = model.torrentCardAction(row({ pausedBy: tag, health: tag }));
-    check(`card: ${tag} offers Choose folder`, !!a && a.kind === 'choose' && a.label === 'Choose folder' && a.icon === 'folder', JSON.stringify(a));
+    check(`card: ${tag} offers ${label}`, !!a && a.kind === 'choose' && a.label === label && a.icon === 'folder', JSON.stringify(a));
     const u = model.torrentCardAction(row({ pausedBy: 'user', health: tag }));
-    check(`card: user pause over ${tag} still offers Choose folder`, !!u && u.kind === 'choose', JSON.stringify(u));
+    check(`card: user pause over ${tag} still offers ${label}`, !!u && u.kind === 'choose' && u.label === label, JSON.stringify(u));
   }
   // Files that were there and match nothing: the card says Choose (the answer is Skip them or Replace, not a folder).
   const mm = model.torrentCardAction(row({ pausedBy: 'files_mismatch', health: 'files_mismatch' }));

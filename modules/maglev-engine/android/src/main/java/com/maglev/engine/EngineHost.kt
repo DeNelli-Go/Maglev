@@ -50,6 +50,7 @@ import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.storage.Mp3Converter
 import com.maglev.engine.storage.Mp3Route
 import com.maglev.engine.storage.OpusRoute
+import com.maglev.engine.storage.M4aRoute
 import com.maglev.engine.storage.StreamMuxer
 import com.maglev.engine.util.Json
 import com.maglev.engine.util.TorrentFetcher
@@ -1854,7 +1855,8 @@ object EngineHost {
                     if (SafStorageManager.readIntoStaging(c, tree, treeRel, File(folder, rel), Json.long(f["length"]))) read++
                 }
             }
-            if (read > 0) call { NativeCore.nativeRecheck(id) }
+            // Maglev's own check, not the user's: it must not let a torrent held for missing files go.
+            if (read > 0) call { NativeCore.nativeRecheck(id, false) }
         } catch (t: Throwable) {
             Log.w(TAG, "could not read the folder's files into staging", t)
         } finally {
@@ -2904,7 +2906,9 @@ object EngineHost {
                             Log.i(TAG, "extractAudio ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
-                    convert = { src, o, spec ->
+                    stillWanted = { muxTracker.isWaiting(job.id) },
+                    convert = convert@{ src, o, spec ->
+                        if (spec.format == "m4a") return@convert saveM4a(c, job.id, src, o, spec)
                         val opus = spec.format == "opus"
                         if (c == null) throw StreamMuxer.MuxException(if (opus) OpusRoute.FAILED else Mp3Route.FAILED)
                         val stillWanted = { muxTracker.isWaiting(job.id) }
@@ -2938,6 +2942,7 @@ object EngineHost {
                         } finally {
                             mp3Slot.release()
                         }
+                        false
                     },
                 )
                 // A finished conversion no longer needs its picture; a failed one keeps it for Retry.
@@ -2947,6 +2952,29 @@ object EngineHost {
                 pollNow()
             }
         }
+    }
+
+    /**
+     * Saves an M4A download's sound with its tags (title, artist, album, track number, cover) through [M4aRoute]. No
+     * decoder runs, so it doesn't wait for the conversion slot. Without tags it saves the sound as before tags existed.
+     * True when the downloaded part itself was moved into place (see [M4aRoute.Report.moved]).
+     */
+    private fun saveM4a(c: Context?, id: String, src: File, o: File, spec: AudioConvert): Boolean {
+        // No context, no temp-file route: fail as MP3 and Opus do, rather than write the real name in place.
+        if (c == null) throw StreamMuxer.MuxException(StreamMuxer.failedMessage(true))
+        // Only a picture Maglev made for this download is read; anything else is ignored.
+        val cover = Mp3Converter.prepareCover(
+            spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
+        )
+        val r = M4aRoute.convert(
+            c, id, src, o,
+            M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover),
+            spec.asIs,
+            isCancelled = { !muxTracker.isWaiting(id) },
+            onProgress = { p -> NativeCore.nativeMuxProgress(id, p) },
+        )
+        Log.i(TAG, "m4a $id: ${r.bytes / 1024} KiB via ${r.route}, tagged ${r.tagged}")
+        return r.moved
     }
 
     fun addDownload(url: String, options: Map<String, Any?>): Map<String, Any?> {
@@ -2973,10 +3001,10 @@ object EngineHost {
         if (c != null && !opts.containsKey("stream_chunks") && (opts.containsKey("stream") || opts.containsKey("parts"))) {
             opts["stream_chunks"] = com.maglev.engine.share.QuickSharePrefs.streamChunks(c)
         }
-        // An MP3's or Opus file's cover is copied to a file of this download's own: the caller may hand over the shared
+        // A sound file's cover is copied to a file of this download's own: the caller may hand over the shared
         // thumbnail, which the list still shows after the download is gone and which another download may use too.
         var ownCover: String? = null
-        if (c != null && (opts["audio_format"] == "mp3" || opts["audio_format"] == "opus")) {
+        if (c != null && (opts["audio_format"] == "mp3" || opts["audio_format"] == "opus" || opts["audio_format"] == "m4a")) {
             ownCover = Mp3Converter.adoptCover(c, opts["audio_cover_path"] as? String)
             if (ownCover != null) opts["audio_cover_path"] = ownCover else opts.remove("audio_cover_path")
         }
