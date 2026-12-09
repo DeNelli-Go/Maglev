@@ -320,11 +320,21 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
   }
 
   let tabsBroken = false;
+  let tabFailures = 0;
+  /** One failed save may be a passing hiccup (locked database, low memory), so the first is retried by the next save; a second in a row stops saving for the session. */
+  function tabsFailed(): false {
+    tabFailures += 1;
+    if (tabFailures >= 2 && !tabsBroken) {
+      tabsBroken = true;
+      console.warn('Saving tabs failed twice in a row; tabs stay in memory for this session.');
+    }
+    return false;
+  }
 
   /**
    * Replaces the saved tabs and groups (upsert each row, then delete the rest, then the active id), all in one
    * transaction: Android may close Maglev between two statements, and the disk must never hold a tab whose group is
-   * missing or a group with no tab. Saves run one after another. Returns false when it couldn't save; after a failure
+   * missing or a group with no tab. Saves run one after another. Returns false when it couldn't save; after two failures in a row
    * saving is a no-op for the session.
    */
   function saveTabs(rows: TabRow[], activeId: string | null, groups: GroupRow[] = []): Promise<boolean> {
@@ -335,8 +345,7 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
       try {
         await init();
       } catch {
-        tabsBroken = true;
-        return false;
+        return tabsFailed();
       }
       // Only groups that hold a saved tab, and only references to saved groups, so what is on disk is whole.
       const used = new Set(rows.map((r) => r.group).filter((g): g is string => !!g));
@@ -345,8 +354,7 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
       try {
         await db.exec('BEGIN');
       } catch {
-        tabsBroken = true;
-        return false;
+        return tabsFailed();
       }
       try {
         for (const g of keep) {
@@ -372,6 +380,7 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
         if (activeId) await db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('active_tab', ?)", [activeId]);
         else await db.run("DELETE FROM meta WHERE key = 'active_tab'");
         await db.exec('COMMIT');
+        tabFailures = 0;
         return true;
       } catch {
         try {
@@ -379,8 +388,7 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
         } catch {
           // Nothing to roll back.
         }
-        tabsBroken = true;
-        return false;
+        return tabsFailed();
       }
     });
   }

@@ -112,7 +112,7 @@ function GroupTabRow({ tab, index, count, active, drag, removeTop, onLift, onOve
         haptic('select');
       }
     },
-    onFinalize: () => {
+    onFinalize: (e) => {
       if (!lifted.current) return;
       lifted.current = false;
       const { index: at, tab: t, onMove: move, onRemove: remove, onTabMenu: menu, onLift: lift, onOverRemove: overRemove } = live.current;
@@ -126,7 +126,10 @@ function GroupTabRow({ tab, index, count, active, drag, removeTop, onLift, onOve
         drag.dragY.value = 0;
         drag.target.value = -1;
       };
-      if (moved.current < STILL_DP) {
+      if (e.canceled) {
+        // The system took the gesture away (a call, a back swipe): nothing was dropped, so put the row back.
+        reset();
+      } else if (moved.current < STILL_DP) {
         reset();
         menu(t.id);
       } else if (wasOver) {

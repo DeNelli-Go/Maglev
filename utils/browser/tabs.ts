@@ -99,7 +99,7 @@ export const kindsMatch = (t: Tab, g: TabGroup): boolean => isPrivateTab(t) === 
 export function toGroupColor(v: unknown): GroupColor {
   return (GROUP_COLORS as readonly unknown[]).includes(v) ? (v as GroupColor) : 'grey';
 }
-const cleanName = (name: unknown): string => (typeof name === 'string' ? name.trim().slice(0, GROUP_NAME_MAX) : '');
+const cleanName = (name: unknown): string => (typeof name === 'string' ? Array.from(name.trim()).slice(0, GROUP_NAME_MAX).join('') : '');
 
 /** The colour a new group starts with: the first of the nine no group uses, else blue. */
 export function nextGroupColor(s: TabsState): GroupColor {

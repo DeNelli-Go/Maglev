@@ -13,7 +13,6 @@ import {
   createTabsState,
   deleteGroup,
   getTab,
-  groupsOf,
   moveInGroup,
   openInGroup,
   openTab,
@@ -95,8 +94,13 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
   const emit = () => listeners.forEach((l) => l());
 
   /** Which tab is in which group, and each group's record. Any change to it is saved at once. */
-  const groupSig = (s: TabsState | null): string =>
-    s ? JSON.stringify([groupsOf(s), s.tabs.filter((t) => t.group).map((t) => [t.id, t.group])]) : '';
+  const groupsChanged = (a: TabsState | null, b: TabsState | null): boolean => {
+    if (a === b) return false;
+    if (!a || !b) return true;
+    if (a.groups !== b.groups) return true;
+    if (a.tabs.length !== b.tabs.length) return true;
+    return a.tabs.some((t, i) => t.id !== b.tabs[i].id || t.group !== b.tabs[i].group);
+  };
 
   function persist(next: TabsState, now = false): void {
     if (!deps.saveHistory() || isPriv()) return; // memory-only while "Save history" is off or private browsing is on
@@ -115,7 +119,7 @@ export function createTabStore(initialDeps: TabStoreDeps = noDeps) {
   }
 
   function commit(next: TabsState): void {
-    const now = groupSig(state) !== groupSig(next);
+    const now = groupsChanged(state, next);
     state = next;
     persist(next, now);
     emit();
