@@ -10,7 +10,7 @@ import { reasonForBlock, visibleBlocks } from '../../utils/blocks/reasons';
 import { useMinuteTick } from '../../utils/blocks/useMinuteTick';
 import { boostStripModel } from '../../utils/boost';
 import type { LowSpaceWarning } from './lowSpace';
-import { addingKey, barShown, dismissAll, hideable, getDismissed, nextDismissed, setDismissed, stepCounts, subscribeDismissed, undoDismiss, type MessageAction, type MessageItem } from './messageBarModel';
+import { addingKey, barShown, dismissAll, forgetIn, hideable, getDismissed, nextDismissed, setDismissed, stepCounts, subscribeDismissed, undoDismiss, type MessageAction, type MessageItem } from './messageBarModel';
 import { useBoostStatus } from './useBoostStatus';
 import { UNDO_BASE_MS } from '../../utils/undoWindow';
 import { batchCanUndo, batchDone, queueLive, type VideoWork } from './useVideoWork';
@@ -62,7 +62,8 @@ export interface MessageBarState {
   shown: boolean;
   /** The adding item is on screen right now (not swiped away): a batch ending now may play the train. */
   addingVisible: boolean;
-  dismiss: () => void;
+  /** Hides [keys] (what the bar held when the swipe ended), or everything hideable it holds now. */
+  dismiss: (keys?: readonly string[]) => void;
 }
 
 /**
@@ -195,24 +196,37 @@ export function useMessageBar(p: MessageBarInputs): MessageBarState {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [working, busy, undoable, countsKey, shownBlocks, now, stop, stopAccount, undo, lowSpace, hasUnfinished, hasTransfers, onFreeSpace, oneConnection, clip, onAddClip, onDismissClip, router, settings.network.boost.enabled, boost, readBoost]);
 
-  const dismissed = useSyncExternalStore(subscribeDismissed, getDismissed, getDismissed);
+  const dismissed = useSyncExternalStore(subscribeDismissed, getDismissed, getDismissed).keys;
   const keys = items.map((i) => i.key).join('\n');
-  // A key that no longer holds is forgotten, so the same thing coming back later is new.
+  // A key gone for longer than the grace is forgotten, so the same thing coming back later is new; one that flickers
+  // out for a read is not. A timer reads again when the next gone key's grace ends.
+  const [graceEnd, setGraceEnd] = useState(0);
   useEffect(() => {
-    setDismissed(nextDismissed(getDismissed(), items));
+    const now = Date.now();
+    const next = nextDismissed(getDismissed(), items, now);
+    setDismissed(next);
+    const wait = forgetIn(next, now);
+    if (wait === null) return;
+    const timer = setTimeout(() => setGraceEnd((n) => n + 1), wait + 20);
+    return () => clearTimeout(timer);
     // keys stands for items here: only a change in what holds matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keys]);
+  }, [keys, graceEnd]);
 
   const itemsRef = useRef(items);
   itemsRef.current = items;
-  const dismiss = useCallback(() => {
+  const dismiss = useCallback((swiped?: readonly string[]) => {
     const before = getDismissed();
-    // A danger item is never hidden (hideable), so a swipe with only that left hides nothing.
-    const hidden = itemsRef.current.filter(hideable).map((i) => i.key).filter((k) => !before.has(k));
+    // Only what the bar held when the finger lifted: an item that came during the fly-off is new and must show.
+    const at = swiped ? new Set(swiped) : null;
+    // A danger or adding item is never hidden (hideable), so a swipe with only those left hides nothing.
+    const hidden = itemsRef.current
+      .filter(hideable)
+      .map((i) => i.key)
+      .filter((k) => !before.keys.has(k) && (!at || at.has(k)));
     // Nothing new to hide: no toast, so there is never an Undo that does nothing.
     if (hidden.length === 0) return;
-    setDismissed(dismissAll(before, itemsRef.current));
+    setDismissed(dismissAll(before, hidden));
     // Kept for the whole Undo window: a batch ending right after the swipe must not swap this toast for its own.
     showNotice(
       {

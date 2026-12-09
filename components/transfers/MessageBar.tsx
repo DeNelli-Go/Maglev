@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -10,7 +10,7 @@ import { useReduceMotion } from '../motion/useReduceMotion';
 import { PixelIcon } from '../PixelIcon';
 import { BarTrain, TRAIN_W } from '../brand/BarTrain';
 import { Button } from '../ui';
-import { summaryLine, type MessageItem, type MessageTone } from './messageBarModel';
+import { hideable, summaryLine, type MessageItem, type MessageTone } from './messageBarModel';
 
 /**
  * The one spring the app allows, approved for the message bar: it settles in about 450 ms with a small overshoot.
@@ -44,8 +44,8 @@ export interface MessageBarProps {
   /** 0 to 1 while links are being added (the rail), null otherwise. */
   rail: number | null;
   arrival: Arrival | null;
-  /** The swipe went past a third: the screen hides the bar and offers Undo. */
-  onDismiss: () => void;
+  /** The swipe went past a third: the screen hides [keys], what the bar held when the finger lifted, and offers Undo. */
+  onDismiss: (keys: readonly string[]) => void;
 }
 
 /**
@@ -69,6 +69,16 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
   if (shown) last.current = { items, arrival, rail };
   const view = last.current;
   const arriving = !!view.arrival;
+  // With only items a swipe never hides (storage full, links being added), there is nothing to swipe or to hide.
+  const canHide = view.items.some(hideable);
+  // The keys on the bar now, read when a swipe ends: what it hides is what the person saw, not what came during the
+  // fly-off.
+  const keysNow = useRef<string[]>([]);
+  keysNow.current = view.items.map((i) => i.key);
+  const swiped = useRef<string[]>([]);
+  const snapshot = useCallback(() => {
+    swiped.current = keysNow.current;
+  }, []);
 
   const height = useSharedValue(0);
   const tx = useSharedValue(0);
@@ -93,7 +103,7 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
   // back instead of staying off the side with its height still taken.
   const [flung, setFlung] = useState(0);
   const dismissNow = useCallback(() => {
-    onDismiss();
+    onDismiss(swiped.current);
     setFlung((n) => n + 1);
   }, [onDismiss]);
   useEffect(() => {
@@ -126,19 +136,22 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
   );
 
   // While the train plays the bar can't be swiped: it holds only the arrival, so a swipe would hide nothing and leave
-  // the card off the side until the train ends.
+  // the card off the side until the train ends. The same with nothing hideable on it.
   const pan = useMemo(
     () =>
       Gesture.Pan()
-        .enabled(!arriving)
+        .enabled(!arriving && canHide)
         .activeOffsetX([-12, 12])
         .failOffsetY([-8, 8])
         .onUpdate((e) => {
           tx.value = e.translationX;
         })
-        .onEnd(() => {
+        .onEnd((_e, success) => {
           const w = widthSV.value;
-          if (w > 0 && Math.abs(tx.value) > w * DISMISS_SHARE) {
+          // A cancelled gesture (the pan turned off under the finger) springs back and hides nothing.
+          if (success && w > 0 && Math.abs(tx.value) > w * DISMISS_SHARE) {
+            // Read before the fly-off, so the swipe hides only what was on the bar when the finger lifted.
+            scheduleOnRN(snapshot);
             const away = Math.sign(tx.value) * w * 1.3;
             if (reduce) {
               tx.value = away;
@@ -152,7 +165,7 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
             tx.value = reduce ? 0 : withSpring(0, SPRING);
           }
         }),
-    [reduce, dismissNow, tx, widthSV, arriving],
+    [reduce, dismissNow, snapshot, tx, widthSV, arriving, canHide],
   );
 
   const wrapStyle = useAnimatedStyle(() => ({ height: height.value }));
@@ -171,6 +184,18 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
   const line = arriving ? (view.arrival as Arrival).label : summaryLine(view.items);
   const lineColor = arriving ? colors.accentText : first ? toneColor(first.tone) : colors.text;
   const count = view.items.length;
+
+  // A screen reader hears the bar when it gains an item: the header line is a live region too, assertive while its
+  // first item is a danger one (storage full stops every download).
+  const heard = useRef(0);
+  useEffect(() => {
+    if (arriving) return;
+    const before = heard.current;
+    heard.current = shown ? count : 0;
+    if (shown && count > before) AccessibilityInfo.announceForAccessibility(copy.label(count, line));
+    // Only a rise in the count speaks; line is read as it is then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [count, shown, arriving]);
 
   return (
     // Folded away, its last items stay drawn at height 0 until they fade: a screen reader must not find them there.
@@ -205,9 +230,10 @@ export function MessageBar({ shown, items, rail, arrival, onDismiss }: MessageBa
                 accessibilityLabel={arriving ? line : copy.label(count, line)}
                 accessibilityHint={open ? copy.foldHint : copy.openHint}
                 accessibilityState={{ expanded: open }}
-                accessibilityActions={arriving ? [] : [{ name: 'dismiss', label: copy.hide }]}
+                accessibilityLiveRegion={first?.tone === 'danger' ? 'assertive' : 'polite'}
+                accessibilityActions={arriving || !canHide ? [] : [{ name: 'dismiss', label: copy.hide }]}
                 onAccessibilityAction={(e) => {
-                  if (e.nativeEvent.actionName === 'dismiss' && !arriving) onDismiss();
+                  if (e.nativeEvent.actionName === 'dismiss' && !arriving && canHide) onDismiss(keysNow.current);
                 }}
               >
                 <PixelIcon name={arriving ? 'check' : first?.icon ?? 'bell'} size={20} color={arriving ? colors.accentText : lineColor} />
