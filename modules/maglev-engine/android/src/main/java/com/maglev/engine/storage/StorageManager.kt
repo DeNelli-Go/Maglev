@@ -181,15 +181,22 @@ object StorageManager {
      * (see [markCopied] and the cleanup below), so a reader never keeps an old set.
      */
     @Volatile private var copiedCache: Set<String>? = null
-    private fun copiedSet(context: Context): Set<String> =
+    private fun copiedSet(context: Context): Set<String> = synchronized(copiedSetLock) {
         copiedCache ?: HashSet(prefs(context).getStringSet(KEY_COPIED, emptySet()) ?: emptySet<String>()).also { copiedCache = it }
+    }
 
-    fun markCopied(context: Context, id: String, folder: String, tree: String) {
+    /**
+     * Guards the cached set against a reader that loaded the old prefs value just before a write and stored it after the
+     * write cleared the cache, which would hide the new marker. A write installs the new set itself.
+     */
+    private val copiedSetLock = Any()
+
+    fun markCopied(context: Context, id: String, folder: String, tree: String) = synchronized(copiedSetLock) {
         val p = prefs(context)
         val next = HashSet(p.getStringSet(KEY_COPIED, emptySet()) ?: emptySet())
         next.add(copiedKey(id, folder, tree))
         p.edit().putStringSet(KEY_COPIED, next).apply()
-        copiedCache = null
+        copiedCache = next
     }
 
     private fun copiedUriKey(id: String) = "copied_uri:$id"
@@ -357,11 +364,13 @@ object StorageManager {
         }
         if (p.contains(copiedUriKey(id))) { ed.remove(copiedUriKey(id)); touched = true }
         if (p.contains(copiedPrefixKey(id))) { ed.remove(copiedPrefixKey(id)); touched = true }
-        val next = HashSet(p.getStringSet(KEY_COPIED, emptySet()) ?: emptySet())
-        if (next.removeAll { it.startsWith("$id|") }) { ed.putStringSet(KEY_COPIED, next); touched = true; copiedCache = null }
+        synchronized(copiedSetLock) {
+            val next = HashSet(p.getStringSet(KEY_COPIED, emptySet()) ?: emptySet())
+            if (next.removeAll { it.startsWith("$id|") }) { ed.putStringSet(KEY_COPIED, next); touched = true; copiedCache = null }
+        }
         val fb = HashSet(p.getStringSet(KEY_SORT_FALLBACK, emptySet()) ?: emptySet())
         if (fb.remove(id)) { ed.putStringSet(KEY_SORT_FALLBACK, fb); touched = true }
         if (touched) ed.apply()
-        copiedCache = null
+        synchronized(copiedSetLock) { copiedCache = null }
     }
 }
