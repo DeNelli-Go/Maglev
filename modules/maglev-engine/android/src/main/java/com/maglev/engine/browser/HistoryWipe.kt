@@ -46,6 +46,10 @@ object HistoryWipe {
                 } catch (_: Throwable) {
                 }
                 try {
+                    db.execSQL("DELETE FROM tab_groups")
+                } catch (_: Throwable) {
+                }
+                try {
                     db.execSQL("DELETE FROM meta WHERE key='active_tab'")
                 } catch (_: Throwable) {
                 }

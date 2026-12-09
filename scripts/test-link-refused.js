@@ -78,7 +78,7 @@ async function main() {
   const rules = read('native/maglev-core/src/http_dl/rules.rs');
   check('probe: 401 is Auth, 403 is Refused', /401 => ProbeVerdict::Auth/.test(rules) && /403 => ProbeVerdict::Refused/.test(rules));
   const drv = readRustModule('native/maglev-core/src/http_dl/driver.rs');
-  check('needs_link_info splits 401 / 403 by the login in the link', /fn needs_link_info\(status: Option<u16>, needs_login: bool, link_login: bool\)/.test(drv) && /"LINK_REFUSED"/.test(drv));
+  check('needs_link_info splits 401 / 403 by the login in the link', /fn needs_link_info\(status: Option<u16>, needs_login: bool, link_login: bool, read_page: bool\)/.test(drv) && /"LINK_REFUSED"/.test(drv));
   check('browser cookies never set link_login', /rec\.link_login = auth\.is_some\(\);/.test(drv) && !/link_login = [^;]*cookie/.test(drv));
   check('probe error maps to LinkRefused', /ErrorCode::LinkRefused/.test(drv));
   check('direct files share one header set (probe, GET, segments)', /LinkHeaders::from_live/.test(drv) && /fn probe_request\([\s\S]{0,200}hdrs: &LinkHeaders/.test(drv) && /LinkHeaders::from_live/.test(read('native/maglev-core/src/http_dl/driver/segments.rs')));

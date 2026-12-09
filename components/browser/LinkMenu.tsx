@@ -15,6 +15,8 @@ export interface LinkMenuProps {
   target: LinkMenuTarget | null;
   onClose: () => void;
   openInTab: (url: string, background: boolean) => void;
+  /** "Open in new tab in group". Undefined hides the row (a sign-in tab, or a normal tab while private browsing is on). */
+  openInGroup?: (url: string) => void;
   download: (url: string) => void;
   addTorrent: (uri: string) => void;
   notify: (message: string) => void;
@@ -31,7 +33,7 @@ export function middleTruncate(s: string, max = 52): string {
 }
 
 /** The long-press menu. Rows per kind. Every action closes the menu first. */
-export function LinkMenu({ target, onClose, openInTab, download, addTorrent, notify }: LinkMenuProps) {
+export function LinkMenu({ target, onClose, openInTab, openInGroup, download, addTorrent, notify }: LinkMenuProps) {
   const last = useRef<LinkMenuTarget | null>(target);
   if (target) last.current = target;
   const t = target ?? last.current;
@@ -63,6 +65,7 @@ export function LinkMenu({ target, onClose, openInTab, download, addTorrent, not
     const linkRows = (u: string): Row[] => [
       { icon: 'plus', title: L.openNewTab, run: () => openInTab(u, false) },
       { icon: 'external', title: L.openBackground, run: () => openInTab(u, true) },
+      ...(openInGroup ? [{ icon: 'grid-3x2' as const, title: browserTabs.groups.openInGroup, run: () => openInGroup(u) }] : []),
       { icon: 'copy', title: L.copyLink, run: () => void copy(u)() },
       { icon: 'download', title: L.downloadLink, run: () => download(u) },
       { icon: 'share', title: L.shareLink, run: share(u) },
@@ -78,7 +81,7 @@ export function LinkMenu({ target, onClose, openInTab, download, addTorrent, not
     if (link) out.push(...linkRows(link));
     if (t.kind === 'imageLink' && image) out.push({ icon: 'download', title: L.downloadImage, run: () => download(image) });
     return out;
-  }, [t, openInTab, download, addTorrent, notify]);
+  }, [t, openInTab, openInGroup, download, addTorrent, notify]);
 
   if (!t) return null;
   const title = middleTruncate((t.kind === 'image' ? t.imageUrl : t.url) ?? '');
