@@ -708,9 +708,9 @@ Search and Feeds use a short notice instead of a screen.
 | `STALLED` | The server stopped sending data. | Retry |
 | `fileMissing` (state `finished`) | File deleted outside Maglev | Download again, Remove from list. Open, Share and Find subtitles are hidden. |
 | state `needs_link` | One of: "Needs sign-in · Paste new link" (`AUTH_REQUIRED`; never for a link from a video-site read, see [Video links](#video-links)), "Site refused · Paste new link" (`LINK_REFUSED`), "Link expired · Paste new link", and for a video site that can fetch a fresh link, "Video sites need an update" (`LINK_REFUSED`) or "Link expired · Update" | **Update** then **Paste new link** for a video site with a known page; **Paste new link** alone otherwise |
-| state `needs_link` | One of: "Needs sign-in · Paste new link" (`AUTH_REQUIRED`), "Site refused · Paste new link" (`LINK_REFUSED`), "Link expired · Paste new link", and for a video site that can fetch a fresh link, "Video sites need an update" (`LINK_REFUSED`) or "Link expired · Update" | **Update** then **Paste new link** for a video site with a known page; **Paste new link** alone otherwise |
 | `NO_APP` (on Open) | No app on this phone can open this file. | Show in folder |
 | `PERMISSION` (on Open) | Maglev can't open that folder any more (when the lost grant is the current download folder, `getStorageStatus().safLost`), else Maglev lost access to the folder this file is in. | Pick folder again, then Open runs once more (current folder only); otherwise Show in folder |
+| `NOT_FOUND` (on Open) | That file isn't there any more. | none |
 
 A 429 or 503 on the check says "The server is busy right now. Try again in a moment." and keeps Retry. The quick share card asks the same way and sorts the answer: a file gets the file card, `NOT_A_FILE` gets the page card, 429 or 503 gets "The server is busy", and any other failure or no answer in 5 seconds gets "Couldn't check this link". The last two cards have Try again (`specs/share-card`).
 
