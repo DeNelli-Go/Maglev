@@ -31,9 +31,10 @@ const MAX_TAG_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LyricsTagError {
-    /// Not a file this module adds lyrics to: another format, a tag layout Maglev never writes, a broken file, or lyrics
-    /// that are empty or too long.
+    /// Not a file this module adds lyrics to: another format, a tag layout Maglev never writes, or a broken file.
     Unsupported,
+    /// The lyrics are empty or longer than [`MAX_LYRICS_BYTES`].
+    BadLyrics,
     /// The copy could not be read or written.
     Io,
     /// The copy could not be written because the storage is full.
@@ -73,7 +74,7 @@ pub fn uslt_body(lyrics: &str) -> Vec<u8> {
 pub fn add_lyrics_file(src: &Path, dst: &Path, lyrics: &str) -> Result<(), LyricsTagError> {
     let lyrics = lyrics.trim();
     if lyrics.is_empty() || lyrics.len() > MAX_LYRICS_BYTES {
-        return Err(LyricsTagError::Unsupported);
+        return Err(LyricsTagError::BadLyrics);
     }
     let mut r = BufReader::with_capacity(256 * 1024, File::open(src).map_err(|e| io_error(&e))?);
     let first = r.fill_buf().map_err(|e| io_error(&e))?;
@@ -152,7 +153,8 @@ fn mp3_with_lyrics<R: Read, W: Write>(r: &mut R, w: &mut W, lyrics: &str) -> Res
                 return Err(LyricsTagError::Unsupported);
             }
             let len = u32::from_be_bytes([tag[pos + 4], tag[pos + 5], tag[pos + 6], tag[pos + 7]]) as usize;
-            let end = pos.checked_add(10 + len).filter(|e| *e <= tag.len()).ok_or(LyricsTagError::Unsupported)?;
+            // Checked: a length near the top of a 32-bit usize must not wrap round to a small end.
+            let end = len.checked_add(10).and_then(|n| pos.checked_add(n)).filter(|e| *e <= tag.len()).ok_or(LyricsTagError::Unsupported)?;
             if id != b"USLT" {
                 frames.extend_from_slice(&tag[pos..end]);
             }
@@ -584,7 +586,7 @@ mod tests {
         let dst = dir.join("song.opus.tmp");
         let _ = std::fs::remove_file(&dst);
         std::fs::write(&src, opus_file(0, "").0).unwrap();
-        assert_eq!(add_lyrics_file(&src, &dst, "  "), Err(LyricsTagError::Unsupported));
+        assert_eq!(add_lyrics_file(&src, &dst, "  "), Err(LyricsTagError::BadLyrics));
         add_lyrics_file(&src, &dst, "Words").unwrap();
         assert!(comments(&parse(&std::fs::read(&dst).unwrap()).packets[1]).contains(&"LYRICS=Words".to_string()));
         // dst exists now: never written over.
@@ -594,6 +596,110 @@ mod tests {
         let _ = std::fs::remove_file(dir.join("notes.tmp"));
         assert_eq!(add_lyrics_file(&txt, &dir.join("notes.tmp"), "x"), Err(LyricsTagError::Unsupported));
         assert!(!dir.join("notes.tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Where each page of `file` starts.
+    fn page_starts(file: &[u8]) -> Vec<usize> {
+        let mut r = file;
+        let mut out = Vec::new();
+        loop {
+            let at = file.len() - r.len();
+            if read_page(&mut r).unwrap().is_none() {
+                return out;
+            }
+            out.push(at);
+        }
+    }
+
+    /// Gives the page at `at` the stream serial `serial`, with a CRC that matches, so only the serial is wrong.
+    fn set_serial(file: &mut [u8], at: usize, serial: u32) {
+        let len = 27 + file[at + 26] as usize + file[at + 27..at + 27 + file[at + 26] as usize].iter().map(|n| *n as usize).sum::<usize>();
+        file[at + 14..at + 18].copy_from_slice(&serial.to_le_bytes());
+        let page = sealed(file[at..at + len].to_vec());
+        file[at..at + len].copy_from_slice(&page);
+    }
+
+    #[test]
+    fn opus_tags_a_multiple_of_255_long_end_with_an_empty_segment_even_on_a_page_of_its_own() {
+        let (input, packets) = opus_file(0, "");
+        let before = parse(&input);
+        // The new packet is the old one plus a comment: its 4-byte length and "LYRICS=" and the words.
+        for (target, extra_pages) in [(255 * 40, 0), (255 * 255, 1)] {
+            let words = "a".repeat(target - before.packets[1].len() - 4 - "LYRICS=".len());
+            let out = opus(&input, &words).unwrap();
+            let after = parse(&out);
+            assert_eq!(after.packets[1].len(), target);
+            assert_eq!(after.pages, before.pages + extra_pages);
+            assert_eq!(&after.packets[2..], &packets[..]);
+            if extra_pages == 1 {
+                // 255 full segments fill the first page; the packet's closing 0 goes alone on the next one.
+                let mut r = &out[..];
+                let pages: Vec<Page> = std::iter::from_fn(|| read_page(&mut r).unwrap()).take(3).collect();
+                assert_eq!(pages[1].lacing, vec![255u8; 255]);
+                assert_eq!(pages[2].lacing, vec![0u8]);
+                assert_ne!(pages[2].head[5] & 0x01, 0, "continues the packet");
+            }
+            // And such a file reads back: new lyrics replace these.
+            let back = parse(&opus(&out, "short").unwrap());
+            assert_eq!(back.pages, before.pages);
+            assert_eq!(&back.packets[2..], &packets[..]);
+            assert_eq!(comments(&back.packets[1]).last().unwrap(), "LYRICS=short");
+        }
+    }
+
+    #[test]
+    fn a_page_of_another_stream_is_refused() {
+        // In the tags.
+        let (input, _) = opus_file(0, "");
+        let starts = page_starts(&input);
+        let mut other = input.clone();
+        set_serial(&mut other, starts[1], 0x1234);
+        assert_eq!(opus(&other, "x"), Err(LyricsTagError::Unsupported));
+        // Among the sound pages, when the tags take another page and every sound page is written again.
+        let (big, _) = opus_file(120 * 1024, "old words");
+        let long = "la ".repeat(20_000);
+        assert_eq!(parse(&opus(&big, long.trim()).unwrap()).pages, parse(&big).pages + 1);
+        let starts = page_starts(&big);
+        let mut other = big.clone();
+        set_serial(&mut other, starts[starts.len() - 2], 0x1234);
+        assert_eq!(opus(&other, long.trim()), Err(LyricsTagError::Unsupported));
+    }
+
+    #[test]
+    fn an_id3_frame_longer_than_its_tag_is_refused() {
+        let sound = [0xFF, 0xFB, 0x90, 0x64, 1, 2, 3];
+        for len in [u32::MAX, u32::MAX - 9, u32::MAX - 10, 1 << 24] {
+            let mut input = [id3(&[frame(b"TIT2", b"\x00Song\x00")], 32), sound.to_vec()].concat();
+            // The first frame's size: after the 10-byte tag header and the 4-byte frame id.
+            input[14..18].copy_from_slice(&len.to_be_bytes());
+            assert_eq!(mp3(&input, "x"), Err(LyricsTagError::Unsupported), "frame size {len}");
+        }
+    }
+
+    #[test]
+    fn lyrics_up_to_the_limit_are_written_and_longer_ones_refused() {
+        let dir = std::env::temp_dir().join(format!("maglev-lyrics-limit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("song.mp3");
+        let sound: Vec<u8> = [0xFF, 0xFB, 0x90, 0x64].iter().copied().chain(std::iter::repeat_n(5, 100)).collect();
+        std::fs::write(&src, &sound).unwrap();
+        // The limit counts bytes: two-byte characters reach it at half as many.
+        for (i, (ok, over)) in [("a".repeat(MAX_LYRICS_BYTES), "a".repeat(MAX_LYRICS_BYTES + 1)), ("é".repeat(MAX_LYRICS_BYTES / 2), "é".repeat(MAX_LYRICS_BYTES / 2) + "a")]
+            .iter()
+            .enumerate()
+        {
+            let dst = dir.join(format!("ok-{i}.mp3"));
+            let _ = std::fs::remove_file(&dst);
+            add_lyrics_file(&src, &dst, ok).unwrap();
+            let out = std::fs::read(&dst).unwrap();
+            let (frames, _) = frames_of(&out);
+            assert_eq!(frames.last().unwrap().1, uslt_body(ok));
+            let refused = dir.join(format!("over-{i}.mp3"));
+            let _ = std::fs::remove_file(&refused);
+            assert_eq!(add_lyrics_file(&src, &refused, over), Err(LyricsTagError::BadLyrics));
+            assert!(!refused.exists());
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
