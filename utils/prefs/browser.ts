@@ -96,6 +96,10 @@ export interface BrowserPrefs {
   audioFormat: AudioFormatPref;
   /** The MP3 rate when the format is MP3: Variable adapts to the sound, the others are fixed. */
   mp3Bitrate: Mp3BitratePref;
+  /** A whole playlist or album is saved in a folder named after it (inside Videos or Music when Sort by type is on). On by default. */
+  playlistFolders: boolean;
+  /** The files of a playlist or album start with their place in the list ("01 - Title"). On by default. */
+  playlistNumbering: boolean;
   /**
    * What sharing one video link does: open the Quick card, or start the download at once with the defaults above.
    * Kotlin reads it in the share activity with no JS running. A missing or unknown value reads as the card.
@@ -118,6 +122,11 @@ export interface BrowserPrefs {
   openLinksFromApps: boolean;
   /** Send Global Privacy Control, the legal "do not sell or share my data" signal, to every site. On by default. */
   globalPrivacyControl: boolean;
+  /**
+   * "Open links in this group": a new tab that a tab in a group opens (Open in new tab, Open in background tab, a page's
+   * own new window) joins that group. Off by default, as in Brave. UI only; read by app/browser.tsx.
+   */
+  openLinksInGroup: boolean;
 }
 
 /** Quality a stream starts on. 'ask' preselects nothing, so the user picks in the stream sheet. */
@@ -185,12 +194,15 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     audioQuality: 'best',
     audioFormat: 'best',
     mp3Bitrate: 'variable',
+    playlistFolders: true,
+    playlistNumbering: true,
     shareAction: 'card',
     embedInVideo: true,
     blockThirdPartyCookies: true,
     httpsFirst: true,
     globalPrivacyControl: true,
     openLinksFromApps: true,
+    openLinksInGroup: false,
   };
 }
 
@@ -276,12 +288,15 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     audioQuality: (AUDIO_QUALITIES as readonly unknown[]).includes(o.audioQuality) ? (o.audioQuality as AudioQualityPref) : d.audioQuality,
     audioFormat: (AUDIO_FORMATS as readonly unknown[]).includes(o.audioFormat) ? (o.audioFormat as AudioFormatPref) : d.audioFormat,
     mp3Bitrate: (MP3_BITRATES as readonly unknown[]).includes(o.mp3Bitrate) ? (o.mp3Bitrate as Mp3BitratePref) : d.mp3Bitrate,
+    playlistFolders: o.playlistFolders !== false,
+    playlistNumbering: o.playlistNumbering !== false,
     shareAction: (SHARE_ACTIONS as readonly unknown[]).includes(o.shareAction) ? (o.shareAction as ShareAction) : d.shareAction,
     embedInVideo: o.embedInVideo !== false,
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,
     globalPrivacyControl: o.globalPrivacyControl !== false,
     openLinksFromApps: o.openLinksFromApps !== false,
+    openLinksInGroup: o.openLinksInGroup === true,
   };
 }
 

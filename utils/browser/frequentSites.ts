@@ -1,3 +1,5 @@
+import { siteHost } from '../stats/site.ts';
+
 /** Frequent sites for the start page, worked out from history rows. Pure. */
 export interface FrequentSite {
   host: string;
@@ -20,6 +22,8 @@ export function frequentSites(rows: readonly Row[], limit = 8, minVisits = 2): F
   for (const r of rows) {
     const key = siteOf(r.host);
     if (!key || !/^https?:\/\//i.test(r.url)) continue;
+    // A phone-local or home-network address (127.0.0.1, 10.0.2.2, localhost) is a bare tile nobody wants on the start page.
+    if (siteHost(r.url) === null) continue;
     const cur = by.get(key);
     if (!cur) by.set(key, { host: key, visits: r.visits, top: r });
     else {

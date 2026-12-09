@@ -250,6 +250,24 @@ YouRetryWithAccount(s) ==
   /\ UNCHANGED <<picker, picked, preexisting, current, readProc, removing, hangs, tx, adds, disk, pausedFull,
                  fullAdds, wifi, alive, deaths, removedOther, held, started>>
 
+\* Try again on a queue that is done (videoQueueRetryFailed): the entries whose read failed or took too long, and the
+\* ones the list stopped itself before reaching, go back to waiting in the same queue, and it runs again. One failed entry
+\* can run alone. Entries that were added keep their result, so nothing is added twice. A site's reason to stop is cleared
+\* only when none of its entries is left stopped (a stopped entry always has a reason, `ListStoppedNeverAdded`).
+YouRetryFailed(again) ==
+  /\ alive
+  /\ queue = "done"
+  /\ again # {}
+  /\ \A e \in again : result[e] \in {"readFailed", "tooLong", "listStopped"}
+  /\ result' = [e \in Entries |-> IF e \in again THEN "waiting" ELSE result[e]]
+  /\ stoppedSites' = [s \in Sites |->
+        IF \E e \in Entries \ again : result[e] = "listStopped" /\ SiteOf(e) = s THEN stoppedSites[s] ELSE "none"]
+  /\ queue' = "running"
+  /\ frozen' = Ours
+  /\ checked' = FALSE
+  /\ UNCHANGED <<picker, picked, preexisting, current, readProc, removing, hangs, tx, adds, disk, pausedFull,
+                 fullAdds, wifi, alive, deaths, removedOther, held, started>>
+
 \* Start all on the restore screen (videoQueueStartAll): under the lock the queue's flag goes, so every later add runs
 \* at once, and the downloads it already added are taken; they are resumed right after. Android closing Maglev
 \* between the two leaves some paused with the flag gone: still in Transfers, and each can be resumed by hand.
@@ -588,6 +606,7 @@ Next ==
   \/ YouOpenPicker \/ \E e \in Entries : YouToggle(e)
   \/ YouTapAdd \/ YouStop \/ YouUndo \/ YouDismiss
   \/ \E s \in Sites : YouRetryWithAccount(s)
+  \/ \E again \in SUBSET Entries : YouRetryFailed(again)
   \/ YouStartAll
   \/ QueueChecksPause \/ QueueWaitsNetwork \/ NetworkKick
   \/ \E e \in Entries : NextEntry(e) \/ ResumeAdding(e)

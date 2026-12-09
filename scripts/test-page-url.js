@@ -36,7 +36,7 @@ const rs = readRustModule('native/maglev-core/src/http_dl/driver.rs');
 const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
 check('rust: DownloadOptions.page_url', /pub page_url: Option<String>,[\s\S]{0,600}?\/\/\/ Save an HLS/.test(rs));
 check('rust: DlRecord.page_url is #[serde(default)]', /#\[serde\(default\)\]\n\s*pub page_url: Option<String>,/.test(rs));
-check('rust: persisted() applies the secret-query rule to the page URL', /r\.page_url = r\.page_url\.as_deref\(\)\.and_then\(persisted_page_url\)/.test(rs) && /has_secret_query\(url\) \|\| login/.test(rs));
+check('rust: persisted() applies the secret-query rule to the page URL', /r\.page_url = r\.page_url\.as_deref\(\)\.and_then\(persisted_page_url\)/.test(rs) && /has_secret_query\(url\) \|\| !u\.username\(\)\.is_empty\(\)/.test(rs) && /filter\(\|\(k, _\)\| !is_secret_key\(k\)\)/.test(rs));
 check('rust: snapshots return page_url', /"page_url": r\.page_url,/.test(rs));
 check('rust: add stores the page URL', /page_url: clean_page_url\(opts\.page_url\.as_deref\(\)\)/.test(rs));
 check('rust: refresh updates it for files and streams', /rec\.page_url = Some\(p\)/.test(rs) && /rec\.page_url = Some\(p\)/.test(run));
@@ -61,7 +61,7 @@ const js = fn.replace('export function cleanPageUrl(raw: string | undefined | nu
 check('mock: cleanPageUrl header matches the test extraction', js.startsWith('function cleanPageUrl(raw) {'));
 const clean = new Function(`${js}; return cleanPageUrl;`)();
 check('mock: clean page URL is kept as it is', clean('https://site.test/w?v=1') === 'https://site.test/w?v=1');
-check('mock: a secret-looking query is cut off', clean('https://site.test/w?v=1&token=abc') === 'https://site.test/w');
+check('mock: a secret-looking query key is cut off, the others stay', clean('https://site.test/w?v=1&token=abc') === 'https://site.test/w?v=1' && clean('https://site.test/w?token=abc') === 'https://site.test/w');
 check('mock: empty is dropped', clean('') === null && clean('  ') === null && clean(undefined) === null);
 
 if (failed) { console.error(`${failed} failed`); process.exit(1); }
