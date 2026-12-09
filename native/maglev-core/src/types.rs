@@ -78,6 +78,9 @@ pub struct Snapshot {
     pub ready_files: Option<ReadyFiles>,
     /// While `files_mismatch` holds the torrent: the indices of the files that were there and don't match.
     pub mismatch_files: Vec<u32>,
+    /// While `files_missing` holds the torrent: how many files are gone from disk. 0 when the engine hasn't counted
+    /// them yet, and whenever the torrent isn't held. The card says "2 files missing" from it.
+    pub missing_files: u32,
     /// While the check of files that were already there hasn't ended: their indices, so the page can list them.
     pub checking_files: Vec<u32>,
     /// True while another app's files are being taken over (Continue): the card offers Cancel.

@@ -26,8 +26,8 @@ const MODES = [
 ] as const;
 // The row's second line and its spoken label, one pair per layout.
 const DENSITY_ROW: Record<TelemetryDensity, { line: string; spoken: string }> = {
-  COMPACT: { line: 'Compact: speed and time left', spoken: 'Download page, Compact, speed and time left' },
-  VERBOSE: { line: 'Detailed: adds amounts, connections and timing', spoken: 'Download page, Detailed, adds amounts, connections and timing' },
+  COMPACT: { line: 'Compact: speed and time left', spoken: 'Download page look, Compact, speed and time left' },
+  VERBOSE: { line: 'Detailed: adds amounts, connections and timing', spoken: 'Download page look, Detailed, adds amounts, connections and timing' },
 };
 const ACCENTS: { name: AccentName; label: string }[] = [
   { name: 'lime', label: 'Lime' },
@@ -126,12 +126,12 @@ export default function InterfaceSettings() {
           })}
           <Caption>{fontStyleCopy.hint}</Caption>
         </View>
-        {/* The "Transfers" heading, then the Download page row (the old Transfer details control is gone). */}
+        {/* The "Transfers" heading, then the Download page look row (the old Transfer details control is gone). */}
         <Text style={s.sectionLabel} accessibilityRole="header">
           Transfers
         </Text>
         <ListRow
-          title="Download page"
+          title="Download page look"
           subtitle={DENSITY_ROW[a.telemetryDensity].line}
           accessory={
             <View style={s.thumbWrap}>
