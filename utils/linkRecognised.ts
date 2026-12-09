@@ -9,10 +9,17 @@ const POST_SITES = new Set(['Instagram', 'X', 'Reddit', 'Tumblr', 'LinkedIn']);
  * A Google Drive, MediaFire or OneDrive share link, which the engine reads to the file behind it
  * (native/maglev-core/src/http_dl/share_link.rs decides; this only names the site for the field). Null otherwise.
  */
+/** Google Docs, Sheets and Slides have no file behind the link; the engine names them, and so does the field. */
+const GOOGLE_APPS: Record<string, string> = { document: 'Google Docs', spreadsheets: 'Google Sheets', presentation: 'Google Slides' };
+
 function shareSite(url: string, host: string): { site: string; folder: boolean } | null {
   const path = (/^https?:\/\/[^/?#]*([^?#]*)/i.exec(url)?.[1] ?? '').toLowerCase();
-  if (host === 'drive.google.com' || host === 'drive.usercontent.google.com' || (host === 'docs.google.com' && /^\/(?:uc|file)\b/.test(path))) {
+  if (host === 'drive.google.com' || host === 'drive.usercontent.google.com' || host === 'docs.google.com') {
     if (/\/folders\/|^\/(?:embedded)?folderview/.test(path)) return { site: 'Google Drive', folder: true };
+    // An export or a sheet published as a file answers with the file itself, so it stays a plain link.
+    const exported = /\/export(?:\/|$)/.test(path) || (/\/pub$/.test(path) && /[?&]output=/i.test(url));
+    const app = host === 'docs.google.com' && !exported ? /^\/(document|spreadsheets|presentation)(?:\/|$)/.exec(path)?.[1] : undefined;
+    if (app) return { site: GOOGLE_APPS[app], folder: false };
     return /^\/(?:file\/|open|uc|download)/.test(path) ? { site: 'Google Drive', folder: false } : null;
   }
   if (host === 'mediafire.com') {
@@ -21,7 +28,8 @@ function shareSite(url: string, host: string): { site: string; folder: boolean }
   }
   if (host === '1drv.ms') return { site: 'OneDrive', folder: path.startsWith('/f/') };
   if (host === 'onedrive.live.com' || host.endsWith('.sharepoint.com')) {
-    if (path.startsWith('/:f:/')) return { site: 'OneDrive', folder: true };
+    // `?id=root` is the folder view of a whole OneDrive.
+    if (path.startsWith('/:f:/') || (host === 'onedrive.live.com' && /[?&]id=root(?:[&#]|$)/i.test(url))) return { site: 'OneDrive', folder: true };
     const shared = /^\/:[a-z]:\//.test(path) || (host === 'onedrive.live.com' && (/^\/(?:download|redir|embed)\b/.test(path) || /[?&]resid=/i.test(url)));
     return shared ? { site: 'OneDrive', folder: false } : null;
   }

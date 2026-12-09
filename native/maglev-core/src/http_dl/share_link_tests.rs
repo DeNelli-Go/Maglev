@@ -14,7 +14,7 @@ fn url(s: &str) -> Url {
 }
 
 fn drive(id: &str) -> Option<ShareLink> {
-    Some(ShareLink::DriveFile(id.to_string()))
+    Some(ShareLink::DriveFile(id.to_string(), None))
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn drive_file_links_in_every_shape_give_the_id() {
         assert_eq!(recognise(&u), drive(id), "{u}");
     }
     assert_eq!(
-        first_url(&ShareLink::DriveFile(id.into())).unwrap().as_str(),
+        first_url(&ShareLink::DriveFile(id.into(), None)).unwrap().as_str(),
         format!("https://drive.usercontent.google.com/download?id={id}&export=download")
     );
 }
@@ -200,7 +200,7 @@ fn sign_in_pages_and_mediafire_errors_are_read_from_the_redirect() {
 
 #[test]
 fn statuses_map_to_plain_errors() {
-    let d = ShareLink::DriveFile("abcdefghijk".into());
+    let d = ShareLink::DriveFile("abcdefghijk".into(), None);
     let m = ShareLink::MediaFire(url("https://www.mediafire.com/file/abcdefg/x/file"));
     assert!(matches!(read_status(&d, 404), ResolveFail::Problem(ShareProblem::Gone, _)));
     assert!(matches!(read_status(&d, 403), ResolveFail::Problem(ShareProblem::Private, _)));
@@ -246,6 +246,64 @@ fn the_jar_sends_a_cookie_only_to_its_own_site() {
     gone.append(SET_COOKIE, HeaderValue::from_static("b=; Max-Age=0"));
     jar.take(&url("https://onedrive.live.com/x"), &gone);
     assert_eq!(jar.header_for(&url("https://onedrive.live.com/y")).as_deref(), Some("a=1"));
+}
+
+#[test]
+fn a_drive_resource_key_goes_to_the_download_address_and_past_the_warning_page() {
+    let id = "1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ";
+    let link = recognise(&format!("https://drive.google.com/file/d/{id}/view?usp=sharing&resourcekey=0-AbC_d")).unwrap();
+    assert_eq!(link, ShareLink::DriveFile(id.into(), Some("0-AbC_d".into())));
+    let first = first_url(&link).unwrap();
+    assert_eq!(first.as_str(), format!("https://drive.usercontent.google.com/download?id={id}&export=download&resourcekey=0-AbC_d"));
+    // The warning page's form has no resourcekey of its own: the one asked with goes on.
+    let Step::Next(next) = read_drive_page(&first, DRIVE_WARNING) else { panic!("no form read") };
+    assert_eq!(query(&next, "resourcekey").as_deref(), Some("0-AbC_d"));
+    assert!(query(&next, "confirm").is_some());
+    // Without a key nothing is added.
+    let plain = first_url(&recognise(&format!("https://drive.google.com/open?id={id}")).unwrap()).unwrap();
+    assert_eq!(query(&plain, "resourcekey"), None);
+}
+
+#[test]
+fn a_mediafire_button_is_followed_only_to_mediafire_over_https() {
+    let at = url("https://www.mediafire.com/file/k4makp2pk726bmb/Fonts.zip/file");
+    let button = |href: &str| format!(r#"<a class="input popsok" href="{href}" id="downloadButton">Download</a>"#);
+    for bad in [
+        "http://download850.mediafire.com/abc/k4makp2pk726bmb/Fonts.zip",
+        "https://192.168.1.1/admin",
+        "https://router.local/x",
+        "https://evilmediafire.com/x.zip",
+        "https://mediafire.com.evil.test/x.zip",
+    ] {
+        assert_eq!(read_mediafire_page(&at, &button(bad)), Step::Fail(ShareProblem::Changed, CHANGED_MSG), "{bad}");
+    }
+    let good = "https://download850.mediafire.com/abc/k4makp2pk726bmb/Fonts.zip";
+    assert_eq!(read_mediafire_page(&at, &button(good)), Step::Next(url(good)));
+}
+
+#[test]
+fn a_page_never_leads_from_https_to_http_or_onto_the_local_network() {
+    let web = url("https://www.mediafire.com/file/abc/file");
+    assert!(next_allowed(&web, &url("https://download1.mediafire.com/a")));
+    assert!(!next_allowed(&web, &url("http://download1.mediafire.com/a")));
+    assert!(!next_allowed(&web, &url("https://10.0.0.2/a")));
+    assert!(!next_allowed(&web, &url("https://127.0.0.1/a")));
+    // A read that started on this device (tests, a share link served at home) may stay there.
+    assert!(next_allowed(&url("http://127.0.0.1:8080/p"), &url("http://127.0.0.1:8080/f")));
+}
+
+#[test]
+fn a_onedrive_root_folder_view_is_a_folder() {
+    for u in [
+        "https://onedrive.live.com/?id=root&resid=5BCA119EAD23B144!1138&cid=5BCA119EAD23B144",
+        "https://onedrive.live.com/?cid=5BCA119EAD23B144&id=root",
+    ] {
+        assert!(matches!(recognise(u), Some(ShareLink::NoFile(ShareProblem::Folder, _))), "{u}");
+    }
+    assert!(matches!(
+        recognise("https://onedrive.live.com/?resid=5BCA119EAD23B144!1138&authkey=!AB"),
+        Some(ShareLink::OneDrive(_))
+    ));
 }
 
 mod wire {
@@ -312,7 +370,7 @@ mod wire {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_mediafire_page_leads_to_the_file_and_a_page_is_never_the_answer() {
+    async fn a_mediafire_page_is_never_the_answer_and_its_button_stays_on_mediafire() {
         let port = serve(move |path, _| match path {
             "/file/abcdefg/a.zip/file" => answer(
                 "200 OK\r\nContent-Type: text/html",
@@ -323,10 +381,13 @@ mod wire {
             _ => answer("404 Not Found", ""),
         })
         .await;
+        // A button that points anywhere but MediaFire's own servers over https is not followed, even on this device.
         let first = url(&format!("http://127.0.0.1:{port}/file/abcdefg/a.zip/file"));
         let link = ShareLink::MediaFire(first.clone());
-        let got = resolve_from(&client(), &link, first, None).await.unwrap();
-        assert_eq!(got.url, format!("http://127.0.0.1:{port}/dl/a.zip"));
+        assert!(matches!(
+            resolve_from(&client(), &link, first, None).await,
+            Err(ResolveFail::Problem(ShareProblem::Changed, _))
+        ));
         let first = url(&format!("http://127.0.0.1:{port}/file/hijklmn/b.zip/file"));
         let link = ShareLink::MediaFire(first.clone());
         assert!(matches!(

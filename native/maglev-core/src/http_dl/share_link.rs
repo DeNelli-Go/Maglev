@@ -114,8 +114,9 @@ impl ShareProblem {
 /// A recognised share link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShareLink {
-    /// A Drive file, by id.
-    DriveFile(String),
+    /// A Drive file, by id, with the link's `resourcekey` when it has one: a file shared by link before 2021 is only
+    /// served with that key.
+    DriveFile(String, Option<String>),
     /// A MediaFire file page.
     MediaFire(Url),
     /// A OneDrive or SharePoint share link, with `download=1` already set.
@@ -185,11 +186,12 @@ pub fn recognise(url: &str) -> Option<ShareLink> {
                     return Some(ShareLink::NoFile(ShareProblem::NotAFile, m));
                 }
             }
+            let key = query(&u, "resourcekey").filter(|k| !k.is_empty());
             if first == "file" {
-                return id_after_d(&segs).map(ShareLink::DriveFile);
+                return id_after_d(&segs).map(|id| ShareLink::DriveFile(id, key));
             }
             if matches!(first, "open" | "uc" | "download") {
-                return query(&u, "id").filter(|id| drive_id_ok(id)).map(ShareLink::DriveFile);
+                return query(&u, "id").filter(|id| drive_id_ok(id)).map(|id| ShareLink::DriveFile(id, key));
             }
             None
         }
@@ -219,7 +221,8 @@ pub fn recognise(url: &str) -> Option<ShareLink> {
             (segs.len() >= 2).then(|| ShareLink::OneDrive(with_download(&u)))
         }
         "onedrive.live.com" => {
-            if first == ":f:" {
+            // `/?id=root&resid=...` is the folder view of someone's whole OneDrive, not a file.
+            if first == ":f:" || query(&u, "id").is_some_and(|id| id.eq_ignore_ascii_case("root")) {
                 return Some(ShareLink::NoFile(ShareProblem::Folder, FOLDER_MSG));
             }
             let shared = first.starts_with(':') || matches!(first, "download" | "redir" | "embed") || query(&u, "resid").is_some();
@@ -270,9 +273,16 @@ fn with_download(u: &Url) -> Url {
 /// The first address to ask.
 pub fn first_url(link: &ShareLink) -> Option<Url> {
     match link {
-        ShareLink::DriveFile(id) => {
+        ShareLink::DriveFile(id, key) => {
+            #[cfg(test)]
+            if let Some(u) = test_first::next(id) {
+                return Some(u);
+            }
             let mut u = Url::parse("https://drive.usercontent.google.com/download").ok()?;
             u.query_pairs_mut().append_pair("id", id).append_pair("export", "download");
+            if let Some(k) = key {
+                u.query_pairs_mut().append_pair("resourcekey", k);
+            }
             Some(u)
         }
         ShareLink::MediaFire(u) | ShareLink::OneDrive(u) => Some(u.clone()),
@@ -308,7 +318,7 @@ pub fn read_hop(to: &Url) -> Option<Step> {
 
 /// A failing status of a share link's page or file address.
 pub fn read_status(link: &ShareLink, status: u16) -> ResolveFail {
-    let drive = matches!(link, ShareLink::DriveFile(_));
+    let drive = matches!(link, ShareLink::DriveFile(..));
     match status {
         404 | 410 => ResolveFail::Problem(ShareProblem::Gone, GONE_MSG),
         401 => ResolveFail::Problem(ShareProblem::Private, PRIVATE_MSG),
@@ -341,7 +351,7 @@ pub fn is_file_answer(content_type: Option<&str>, content_disposition: Option<&s
 /// Reads a page the share link answered with instead of the file.
 pub fn read_page(link: &ShareLink, at: &Url, body: &str) -> Step {
     match link {
-        ShareLink::DriveFile(_) => read_drive_page(at, body),
+        ShareLink::DriveFile(..) => read_drive_page(at, body),
         ShareLink::MediaFire(_) => read_mediafire_page(at, body),
         // OneDrive gives the file through redirects alone; a page means a viewer or a sign-in it couldn't skip.
         ShareLink::OneDrive(_) => {
@@ -363,6 +373,17 @@ fn is_google_host(u: &Url) -> bool {
 /// Drive's pages: the warning page's form, the older `/uc?export=download&confirm=` link or `downloadUrl`, the quota
 /// page, a sign-in or request-access page.
 pub fn read_drive_page(at: &Url, body: &str) -> Step {
+    match drive_next(at, body) {
+        Some(mut next) => {
+            keep_resource_key(at, &mut next);
+            Step::Next(next)
+        }
+        None => drive_fail(body),
+    }
+}
+
+/// The address a Drive page points on to, if any.
+fn drive_next(at: &Url, body: &str) -> Option<Url> {
     if let Some(form_at) = body.find("id=\"download-form\"") {
         let open = body[..form_at].rfind("<form").unwrap_or(form_at);
         let end = body[form_at..].find("</form>").map(|e| form_at + e).unwrap_or(body.len());
@@ -386,14 +407,14 @@ pub fn read_drive_page(at: &Url, body: &str) -> Step {
                     rest = &tail[close..];
                 }
             }
-            return Step::Next(next);
+            return Some(next);
         }
     }
     if let Some(i) = body.find("href=\"/uc?export=download") {
         let start = i + "href=\"".len();
         if let Some(len) = body[start..].find('"') {
             if let Some(next) = at.join(&unescape(&body[start..start + len])).ok().filter(is_google_host) {
-                return Step::Next(next);
+                return Some(next);
             }
         }
     }
@@ -405,10 +426,15 @@ pub fn read_drive_page(at: &Url, body: &str) -> Step {
                 .replace("\\u0026", "&")
                 .replace("\\/", "/");
             if let Some(next) = Url::parse(&raw).ok().filter(is_google_host) {
-                return Step::Next(next);
+                return Some(next);
             }
         }
     }
+    None
+}
+
+/// Why a Drive page with nothing to follow has no file.
+fn drive_fail(body: &str) -> Step {
     let lower = body.to_ascii_lowercase();
     if lower.contains("too many users have viewed or downloaded this file")
         || lower.contains("download quota is exceeded")
@@ -420,6 +446,16 @@ pub fn read_drive_page(at: &Url, body: &str) -> Step {
         return Step::Fail(ShareProblem::Private, PRIVATE_MSG);
     }
     Step::Fail(ShareProblem::Changed, CHANGED_MSG)
+}
+
+/// The `resourcekey` of the address just asked goes on to the next one when the page left it out: without it an
+/// older file shared by link answers a page instead of the file.
+fn keep_resource_key(at: &Url, next: &mut Url) {
+    if let Some(k) = query(at, "resourcekey") {
+        if query(next, "resourcekey").is_none() {
+            next.query_pairs_mut().append_pair("resourcekey", &k);
+        }
+    }
 }
 
 /// MediaFire's file page: the download button's address, plain or scrambled. A bot check is named as such.
@@ -436,8 +472,9 @@ pub fn read_mediafire_page(at: &Url, body: &str) -> Step {
         let href = attr(tag, "href").map(|h| unescape(&h));
         for cand in [scrambled, href].into_iter().flatten() {
             if let Ok(next) = at.join(cand.trim()) {
-                // The button may still point at this page (`#`) or a script while the page builds it.
-                if (next.scheme() == "https" || next.scheme() == "http") && next.path() != at.path() {
+                // The button may still point at this page (`#`) or a script while the page builds it. Only MediaFire's
+                // own file servers over https are followed: a page could point anywhere, a device at home included.
+                if is_mediafire_host(&next) && next.path() != at.path() {
                     return Step::Next(next);
                 }
             }
@@ -447,6 +484,42 @@ pub fn read_mediafire_page(at: &Url, body: &str) -> Step {
         return Step::Fail(ShareProblem::Private, PRIVATE_MSG);
     }
     Step::Fail(ShareProblem::Changed, CHANGED_MSG)
+}
+
+fn is_mediafire_host(u: &Url) -> bool {
+    let h = u.host_str().unwrap_or("").to_ascii_lowercase();
+    let h = h.trim_end_matches('.');
+    u.scheme() == "https" && (h == "mediafire.com" || h.ends_with(".mediafire.com"))
+}
+
+/// Whether a read may go on from `from` to an address a page gave: never from https to http, and never onto the local
+/// network unless the read was already there. The same rule the client keeps for redirects, for every host's pages.
+fn next_allowed(from: &Url, to: &Url) -> bool {
+    let scheme_ok = to.scheme() == "https" || (to.scheme() == "http" && from.scheme() == "http");
+    scheme_ok && super::rules::redirect_host_allowed(from.host_str().unwrap_or(""), to.host_str().unwrap_or(""))
+}
+
+/// The part of a share link's query that names its file (`id=` on Drive, MediaFire's `?KEY`, `resid=` on OneDrive),
+/// for an address cut down to scheme, host and path (`sidecar::safe_url`): without it two files behind
+/// `drive.google.com/open` would look like one download. `None` when the path already names the file, and for any
+/// other link. Never a signed part such as OneDrive's `authkey`.
+pub fn file_id_query(url: &str) -> Option<String> {
+    let u = Url::parse(url).ok()?;
+    let (name, value) = match recognise(url)? {
+        ShareLink::DriveFile(id, _) => ("id", id),
+        ShareLink::MediaFire(_) => {
+            let key = u.query()?.split('&').next()?.to_string();
+            return (u.path().trim_matches('/').is_empty() && !key.is_empty()).then_some(key);
+        }
+        ShareLink::OneDrive(_) => ("resid", query(&u, "resid")?),
+        ShareLink::NoFile(..) => return None,
+    };
+    if u.path().contains(value.as_str()) {
+        return None;
+    }
+    let mut q = Url::parse("https://x/").ok()?;
+    q.query_pairs_mut().append_pair(name, &value);
+    q.query().map(str::to_string)
 }
 
 /// The raw value of attribute `name` in one tag (`name="v"`, `name='v'` or bare).
@@ -631,11 +704,36 @@ async fn resolve_from(client: &Client, link: &ShareLink, first: Url, user_agent:
             }
         }
         match read_page(link, &url, &String::from_utf8_lossy(&body)) {
-            Step::Next(n) => url = n,
+            Step::Next(n) if next_allowed(&url, &n) => url = n,
+            Step::Next(_) => return Err(ResolveFail::Problem(ShareProblem::Changed, CHANGED_MSG)),
             Step::Fail(p, m) => return Err(ResolveFail::Problem(p, m)),
         }
     }
     Err(ResolveFail::Problem(ShareProblem::Changed, CHANGED_MSG))
+}
+
+/// Tests only: a Drive id read from a server on 127.0.0.1. Each read gets a new address (`?gen=N`), as a host's
+/// signed address would, so a test can tell an address found earlier from a fresh read.
+#[cfg(test)]
+pub(crate) mod test_first {
+    use super::Url;
+    use std::sync::Mutex;
+
+    /// (Drive id, base address, reads so far)
+    static MAP: Mutex<Vec<(String, String, u32)>> = Mutex::new(Vec::new());
+
+    pub(crate) fn serve(id: &str, base: &str) {
+        let mut m = MAP.lock().unwrap();
+        m.retain(|(i, _, _)| i != id);
+        m.push((id.to_string(), base.to_string(), 0));
+    }
+
+    pub(super) fn next(id: &str) -> Option<Url> {
+        let mut m = MAP.lock().unwrap();
+        let e = m.iter_mut().find(|(i, _, _)| i == id)?;
+        e.2 += 1;
+        Url::parse(&format!("{}?gen={}", e.1, e.2)).ok()
+    }
 }
 
 #[cfg(test)]
