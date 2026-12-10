@@ -5,7 +5,7 @@ import { useMaglevEngine } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Banner, Button, ButtonPair, Chip, EmptyBlock, Screen, Sheet } from '../../components/ui';
+import { Banner, Button, ButtonPair, Chip, EDGES_NO_BOTTOM, EmptyBlock, Screen, Sheet } from '../../components/ui';
 import { FeedItemRow } from '../../components/feeds/FeedItemRow';
 import { NewFeedSheet } from '../../components/feeds/NewFeedSheet';
 import { MobileDataSheet } from '../../components/search/MobileDataSheet';
@@ -319,7 +319,7 @@ export default function FeedsScreen() {
 
   if (feeds.length === 0) {
     return (
-      <Screen title="Feeds">
+      <Screen title="Feeds" edges={EDGES_NO_BOTTOM}>
         <EmptyBlock
           icon="feeds"
           title={empty.feeds.none.title}
@@ -353,7 +353,7 @@ export default function FeedsScreen() {
   );
 
   return (
-    <Screen title="Feeds">
+    <Screen title="Feeds" edges={EDGES_NO_BOTTOM}>
       <View style={styles.sub}>
         <Text style={styles.subText} accessibilityLiveRegion="polite">
           {`${feeds.length} ${feeds.length === 1 ? 'feed' : 'feeds'} · ${newCount} new`}

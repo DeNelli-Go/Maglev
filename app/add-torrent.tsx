@@ -12,7 +12,7 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
-import { Banner, Button, Chip, EmptyBlock, MorphButton, Screen, TextField, useMorphSettle, type TextFieldRef } from '../components/ui';
+import { Banner, Button, Chip, EDGES_NO_BOTTOM, EmptyBlock, MorphButton, Screen, TextField, useMorphSettle, type TextFieldRef } from '../components/ui';
 import { ResolveProgress } from '../components/add/ResolveProgress';
 import { AddFileRow } from '../components/add/AddFileRow';
 import { deselectVisibleFiles, filterTorrentFiles, selectVisibleFiles, visibleSelectionFlags } from '../components/add/fileFilter';
@@ -1053,7 +1053,7 @@ export default function AddTorrentScreen() {
     );
 
     return (
-      <Screen title="Add torrent" onBack={close}>
+      <Screen title="Add torrent" onBack={close} edges={EDGES_NO_BOTTOM}>
         <View ref={kbRef} style={{ flex: 1, paddingBottom: kbInset }}>
         <FlatList
           data={visibleFiles}

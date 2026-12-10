@@ -16,12 +16,20 @@ export interface ScreenProps {
   /** Right-side header actions (IconButtons). */
   actions?: React.ReactNode;
   scroll?: boolean;
-  /** Safe-area edges to pad. Default: top + left/right (tab bars own the bottom). */
+  /**
+   * Safe-area edges to pad. Default: all four, so a pushed screen's last buttons clear the system navigation bar
+   * (the app draws edge-to-edge, so the bar overlaps the bottom of the window). Tab screens and screens that pad the bottom
+   * themselves pass EDGES_NO_BOTTOM.
+   */
   edges?: ('top' | 'bottom' | 'left' | 'right')[];
   contentStyle?: StyleProp<ViewStyle>;
   children?: React.ReactNode;
   testID?: string;
 }
+
+/** The tab bar owns the bottom inset, so a tab screen leaves that edge out. */
+export const EDGES_NO_BOTTOM: NonNullable<ScreenProps['edges']> = ['top', 'left', 'right'];
+const EDGES_ALL: NonNullable<ScreenProps['edges']> = ['top', 'left', 'right', 'bottom'];
 
 export function Screen({
   title,
@@ -29,7 +37,7 @@ export function Screen({
   onBack,
   actions,
   scroll = false,
-  edges = ['top', 'left', 'right'],
+  edges = EDGES_ALL,
   contentStyle,
   children,
   testID,
