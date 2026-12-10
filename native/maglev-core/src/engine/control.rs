@@ -754,9 +754,6 @@ pub(super) fn torrent_remaining(h: &Handle20, stats: &TorrentStats) -> u64 {
     total.saturating_sub(progress)
 }
 
-/// A resume that found no room above the storage reserve: the torrent stays stopped as Storage full, held by its health
-/// tag (the planner never starts a torrent with one), and writes nothing. `user_gen` moves on, so a tick planned before
-/// this tap doesn't apply its old plan.
 /// A torrent's place in the planner's download line for `torrent_writer_rows`: its `added_at`, or `None` when it is not
 /// in the line. `planned` is false for a torrent the tick leaves out of the plan for something outside its meta (its
 /// files are moving, or no file is ticked). Out of the line too: one whose check of files already on disk hasn't ended
@@ -774,6 +771,9 @@ pub(crate) fn writer_line_key(m: Option<&TorrentMeta>, planned: bool) -> Option<
     in_line.then_some(m.added_at)
 }
 
+/// A resume that found no room above the storage reserve: the torrent stays stopped as Storage full, held by its health
+/// tag (the planner never starts a torrent with one), and writes nothing. `user_gen` moves on, so a tick planned before
+/// this tap doesn't apply its old plan.
 pub(super) fn hold_for_room(m: &mut TorrentMeta) {
     m.health = Some(HEALTH_STORAGE_FULL.to_string());
     m.paused_by = Some(HEALTH_STORAGE_FULL.to_string());

@@ -12,8 +12,11 @@
    resolving, downloading, retrying an error by itself, or queued for a slot that is free now.
 
    A link download in an error with an automatic retry scheduled (Kotlin's AutoRetry, which retries only while the
-   setting is on and, without Keep trying, for three rounds) is "retrying": it counts as writing, since the retry
-   starts it without a check. Once no retry is scheduled it is "failed" and writes nothing until you tap Retry.
+   setting is on and, without Keep trying, for three rounds) is "retrying": it counts as writing. Once no retry is
+   scheduled it is "failed" and writes nothing until you tap Retry. A failed one can be scheduled again (auto-retry
+   turned back on, Keep trying turned on after the rounds ran out) without anyone checking the room, so the retry
+   itself is admitted like a resume when it fires (http_dl/driver/actions.rs retry), and held as Storage full without
+   the room.
 
    A transfer is "idle" when it writes nothing and nothing says when it will: queued past the slot limit, or one that
    a missing seeder keeps from writing. It may start later on its own (the planner starts it without a resume check);
@@ -26,8 +29,8 @@
    Storage full holds in one pass, so admissions for different transfers can land in any order.
 
    Code: engine/control.rs resume_with, engine/health.rs set_health and engine/tick.rs apply_action for a rule's
-   lift (torrents), http_dl/driver/actions.rs resume and http_dl/driver/govern.rs, which also admits a rule's lift
-   (link downloads). Each takes the admission lock (Downloads::admission()), sums what
+   lift into a slot or into the queue (torrents), http_dl/driver/actions.rs resume and retry, and
+   http_dl/driver/govern.rs, which also admits a rule's lift (link downloads). Each takes the admission lock (Downloads::admission()), sums what
    the writing transfers on the volume still need (torrent_writer_rows, Downloads::writer_rows), checks
    remaining + others against the reserve (storage_guard::resume_fits) and writes the outcome, all before letting the
    lock go: one step here. *)
@@ -38,7 +41,8 @@ CONSTANTS
           \* fix); "ownNeed" (each resume checked only its own need); "noLock" (others are counted, but the check and
           \* the change it allows are two steps); "countsFailed" (others counted every link download in a retryable
           \* error, whether a retry was scheduled or not); "ruleUnchecked" (a rule's lift let the transfer go with no
-          \* check, the code before this fix)
+          \* check, the code before this fix); "retryUnchecked" (a scheduled retry started the download with no check,
+          \* the code before this fix)
 
 Transfers == {"a", "b", "c"}
 \* a and b start paused by you; c is idle (queued past the slot limit, say).
@@ -124,10 +128,15 @@ Commit(t) ==
   /\ seen' = [seen EXCEPT ![t] = "none"]
 
 \* A rule other than storage lifts (Wi-Fi is back, the schedule opens): the transfer is admitted like a resume, under
-\* the same lock, and held as Storage full without the room. ruleUnchecked lets it go whatever the room.
+\* the same lock, and held as Storage full without the room. With the room it takes a slot (writing) or waits in the
+\* queue past the slot limit (idle); the check is the same either way, since the lift clears the rule's tag and the
+\* planner's later start from the queue is checked by no one. ruleUnchecked lets it go whatever the room.
 RuleLifts(t) ==
   /\ st[t] = "rule"
-  /\ IF DESIGN = "ruleUnchecked" \/ Fits(t) THEN Go(t) ELSE st' = [st EXCEPT ![t] = "held"] /\ UNCHANGED over
+  /\ IF DESIGN = "ruleUnchecked" \/ Fits(t)
+       THEN \/ Go(t)
+            \/ st' = [st EXCEPT ![t] = "idle"] /\ UNCHANGED over
+       ELSE st' = [st EXCEPT ![t] = "held"] /\ UNCHANGED over
   /\ UNCHANGED seen
 
 \* You pause t (the banner's "Pause it", or a row's Pause): it gives its room back.
@@ -158,11 +167,13 @@ Fails(t) ==
   /\ \E s \in {"retrying", "failed"} : st' = [st EXCEPT ![t] = s]
   /\ UNCHANGED <<seen, over>>
 
-\* The scheduled retry starts the download again. It was counted all along, so nothing is checked.
+\* The scheduled retry fires. It was counted while scheduled, but it may have been scheduled again after it failed
+\* (Rearms) when others had taken the room meanwhile, so it is admitted like a resume, under the same lock, and held
+\* as Storage full without the room. retryUnchecked starts it whatever the room.
 RetryFires(t) ==
   /\ st[t] = "retrying"
-  /\ st' = [st EXCEPT ![t] = "writing"]
-  /\ UNCHANGED <<seen, over>>
+  /\ IF DESIGN = "retryUnchecked" \/ Fits(t) THEN Go(t) ELSE st' = [st EXCEPT ![t] = "held"] /\ UNCHANGED over
+  /\ UNCHANGED seen
 
 \* No retry is scheduled any more: the rounds ran out, or auto-retry was turned off.
 GivesUp(t) ==
@@ -170,9 +181,16 @@ GivesUp(t) ==
   /\ st' = [st EXCEPT ![t] = "failed"]
   /\ UNCHANGED <<seen, over>>
 
+\* A retry is scheduled again for a failed download: auto-retry turned back on, or Keep trying turned on after the
+\* rounds ran out (Kotlin's AutoRetry.onDownloads). Nothing checks the room here; the retry's own admission does.
+Rearms(t) ==
+  /\ st[t] = "failed"
+  /\ st' = [st EXCEPT ![t] = "retrying"]
+  /\ UNCHANGED <<seen, over>>
+
 Next == \E t \in Transfers :
   Admit(t) \/ PollClears(t) \/ Check(t) \/ Commit(t) \/ RuleLifts(t) \/ Pause(t) \/ Starts(t) \/ Stops(t)
-    \/ Fails(t) \/ RetryFires(t) \/ GivesUp(t)
+    \/ Fails(t) \/ RetryFires(t) \/ GivesUp(t) \/ Rearms(t)
 
 Spec == Init /\ [][Next]_vars /\ \A t \in Transfers : SF_vars(PollClears(t))
 

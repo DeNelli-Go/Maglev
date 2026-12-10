@@ -984,8 +984,7 @@ fn an_error_counts_only_while_a_retry_is_scheduled() {
 #[test]
 fn a_rule_lift_is_admitted_like_a_resume() {
     let (rt, dir) = (rt(), tmp("rule_lift"));
-    // The schedule stays on through the test, so a download let go goes back to waiting and nothing downloads.
-    let d = manager(&rt, &dir, &["wifi_only", "schedule"]);
+    let d = manager(&rt, &dir, &["wifi_only"]);
     // 64 GiB volume: reserve 1 GiB. 3 GiB free and 1.5 GiB being written: 0.5 GiB of room is left.
     *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
     put(&d, "dl_w", State::Resolving, |r| r.size = Some(3 * GIB / 2));
@@ -1010,14 +1009,104 @@ fn a_rule_lift_is_admitted_like_a_resume() {
         r.size = Some(50 * GIB);
         r.added_at = 4;
     });
-    d.set_blocked(&tags(&["schedule"]));
+    // Keep the one worker busy so the downloads let go cannot run (and fail) before the checks.
+    rt.spawn(async { std::thread::sleep(Duration::from_millis(400)) });
+    d.set_blocked(&[]);
     assert_eq!(d.state_of("dl_big"), Some(State::Paused(PauseReason::Storage)), "1 GiB doesn't fit next to the writer");
     assert_eq!(tag_of(&d, "dl_big").as_deref(), Some("storage_full"));
-    // The small one fits and is let go (the schedule then holds it); the next one would have fit alone, but the
-    // pass counts the one it just let go.
-    assert_eq!(d.state_of("dl_small"), Some(State::Paused(PauseReason::Schedule)));
+    // The small one fits and is let go; the next one would have fit alone, but the pass counts the one it just let go.
+    assert!(!matches!(d.state_of("dl_small"), Some(State::Paused(_))));
     assert_eq!(d.state_of("dl_small2"), Some(State::Paused(PauseReason::Storage)));
-    assert_eq!(d.state_of("dl_boot"), Some(State::Paused(PauseReason::Schedule)));
+    assert!(!matches!(d.state_of("dl_boot"), Some(State::Paused(_))));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_lift_that_another_rule_still_holds_is_not_checked() {
+    let (rt, dir) = (rt(), tmp("rule_lift_held"));
+    let d = manager(&rt, &dir, &["wifi_only", "schedule"]);
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_w", State::Resolving, |r| r.size = Some(3 * GIB / 2));
+    put(&d, "dl_big", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB);
+    });
+    // Wi-Fi is back but the schedule still holds it: it writes nothing, so it is not held as Storage full.
+    d.set_blocked(&tags(&["schedule"]));
+    assert_eq!(d.state_of("dl_big"), Some(State::Paused(PauseReason::Schedule)));
+    assert_eq!(tag_of(&d, "dl_big").as_deref(), Some("schedule"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_lift_into_the_queue_past_the_slots_is_checked_but_not_counted() {
+    let (rt, dir) = (rt(), tmp("rule_lift_queue"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    d.max_active.store(1, Ordering::Relaxed);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free and 1 GiB being written in the one slot: 1 GiB of room is left.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_w", State::Downloading, |r| r.size = Some(GIB));
+    // A live task, so the pass doesn't take the writer for one that died.
+    let task = rt.spawn(async { tokio::time::sleep(Duration::from_secs(60)).await });
+    d.inner.lock().live.get_mut("dl_w").unwrap().task = Some(task);
+    for (id, size, at) in [("dl_a", 3 * GIB / 4, 1), ("dl_b", 3 * GIB / 4, 2), ("dl_c", 3 * GIB / 2, 3)] {
+        put(&d, id, State::Paused(PauseReason::Network), |r| {
+            r.paused_tag = Some("wifi_only".into());
+            r.size = Some(size);
+            r.added_at = at;
+        });
+    }
+    d.set_blocked(&[]);
+    // a and b each fit next to the writer and wait past the slot limit, writing nothing, so b doesn't count a.
+    assert_eq!(d.state_of("dl_a"), Some(State::Queued));
+    assert_eq!(d.state_of("dl_b"), Some(State::Queued));
+    // c is checked all the same: it doesn't fit, so it is held.
+    assert_eq!(d.state_of("dl_c"), Some(State::Paused(PauseReason::Storage)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_retry_is_admitted_like_a_resume() {
+    let (rt, dir) = (rt(), tmp("retry_room"));
+    let d = manager(&rt, &dir, &[]);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free and 1.5 GiB being written: 0.5 GiB of room is left.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_w", State::Downloading, |r| r.size = Some(3 * GIB / 2));
+    put(&d, "dl_e", State::Error(DlError::Network), |r| r.size = Some(GIB));
+    d.retry("dl_e").unwrap();
+    assert_eq!(d.state_of("dl_e"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_e").as_deref(), Some("storage_full"));
+    assert!(d.inner.lock().live.get("dl_e").map(|l| l.task.is_none()).unwrap_or(true), "nothing started");
+    // With room it goes, as before.
+    put(&d, "dl_f", State::Error(DlError::Network), |r| r.size = Some(GIB / 4));
+    rt.spawn(async { std::thread::sleep(Duration::from_millis(400)) });
+    d.retry("dl_f").unwrap();
+    assert_eq!(d.state_of("dl_f"), Some(State::Resolving));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_staging_figure_not_known_yet_holds_a_resume_until_it_comes() {
+    let (rt, dir) = (rt(), tmp("target_unknown"));
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    *d.space_test.lock() = Some(Space { free: 30 * GIB, total: 64 * GIB });
+    put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+        r.paused_tag = Some("user".into());
+        r.size = Some(GIB);
+    });
+    // A new engine doesn't know yet whether Maglev stages: the download folder's own free space may not be the room.
+    d.set_target_free(super::TARGET_UNKNOWN);
+    assert!(d.resume("dl_a").unwrap().held);
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+    // Kotlin says it isn't staging: the pass that figure runs lets the held download go (Wi-Fi only then holds it).
+    d.set_target_free(super::TARGET_NOT_STAGING);
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Network)));
+    // A SAF target with too little room holds it again; one with room lets it go.
+    d.pause("dl_a").unwrap();
+    d.set_target_free((GIB / 2) as i64);
+    assert!(d.resume("dl_a").unwrap().held);
+    d.set_target_free((30 * GIB) as i64);
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Network)));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

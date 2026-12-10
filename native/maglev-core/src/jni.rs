@@ -512,7 +512,8 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetRetrying(
     reply(&mut env, &out)
 }
 
-/// `nativeSetTargetFree(bytes)`: the SAF target's free bytes in staging mode, -1 when not staging (a failed read sends nothing, so the last figure stays). Sent by
+/// `nativeSetTargetFree(bytes)`: the SAF target's free bytes in staging mode, -1 when not staging, -2 when Kotlin's read
+/// moved to another folder and found no target figure (a failed read sends nothing, so the last figure stays). Sent by
 /// Kotlin's storage guard pass so the resume admission reads the same smaller free space as the guard.
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetTargetFree(

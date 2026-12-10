@@ -49,6 +49,11 @@ object AutoRetry {
     private val RETRY_STATUSES = setOf(408, 429, 500, 502, 503, 504)
 
     private val scheduled = ConcurrentHashMap.newKeySet<String>()
+    /**
+     * Ids whose retry is starting now ([fire]): out of [scheduled], not yet running. The engine still counts them,
+     * since nothing else stands for them between the two, and a resume admitted then could take their room.
+     */
+    private val firing = ConcurrentHashMap.newKeySet<String>()
     private val pushLock = Any()
     /** What the engine was last told (`nativeSetRetrying`); null until a push got through. */
     private var pushed: Set<String>? = null
@@ -98,7 +103,7 @@ object AutoRetry {
      */
     fun pushRetrying(force: Boolean = false) {
         synchronized(pushLock) {
-            val now = scheduled.toSet()
+            val now = scheduled.toSet() + firing
             if (!force && now == pushed) return
             pushed = if (EngineHost.setRetrying(now)) now else null
         }
@@ -117,6 +122,7 @@ object AutoRetry {
 
     private fun cancel(c: Context, id: String) {
         scheduled.remove(id)
+        firing.remove(id)
         try {
             WorkManager.getInstance(c).cancelUniqueWork(WORK_PREFIX + id)
         } catch (e: Exception) {
@@ -190,9 +196,20 @@ object AutoRetry {
      */
     suspend fun fire(c: Context, id: String): Boolean {
         EngineHost.attach(c)
+        // In [firing] before it leaves [scheduled], so every push meanwhile (a poll, another id's schedule or cancel)
+        // still names it until the retry has run; the engine admits the retry itself against the others.
+        firing.add(id)
         scheduled.remove(id)
-        // Told to the engine after the retry, so the download stays counted until it is running again.
-        val retried = EngineHost.autoRetryDownload(id)
+        var kept = false
+        val retried = try {
+            EngineHost.autoRetryDownload(id)
+        } finally {
+            // False when [cancel] ran meanwhile: its work is gone, so no retry is coming.
+            kept = firing.remove(id)
+        }
+        // A rule blocks for now and WorkManager tries again later: the retry is still coming, so it stays counted.
+        // With no poll running (a headless start), nothing else would put it back.
+        if (retried == null && kept) scheduled.add(id)
         pushRetrying()
         if (retried == null) return false
         if (retried && MaglevTorrentService.instance == null) {

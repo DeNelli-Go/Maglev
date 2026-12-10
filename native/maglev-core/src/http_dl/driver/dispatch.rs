@@ -58,10 +58,15 @@ impl Downloads {
         self.admission.lock()
     }
 
-    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode, -1 when not staging. A failed read sends
-    /// nothing, so the last figure stays.
-    pub fn set_target_free(&self, bytes: i64) {
-        self.target_free.store(bytes, Ordering::SeqCst);
+    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode, `TARGET_NOT_STAGING` (-1) when not
+    /// staging, `TARGET_UNKNOWN` (-2) when Kotlin can't say (its read moved to another folder and found no figure). A
+    /// failed read sends nothing, so the last figure stays.
+    /// A changed figure runs a governance pass, which lets go the downloads a resume held as Storage full while the
+    /// figure was unknown or smaller, once their room is there.
+    pub fn set_target_free(self: &Arc<Self>, bytes: i64) {
+        if self.target_free.swap(bytes, Ordering::SeqCst) != bytes {
+            self.pump();
+        }
     }
 
     /// `nativeSetRetrying`: the ids of the downloads with an automatic retry scheduled now, replacing the last list.
@@ -76,14 +81,20 @@ impl Downloads {
 
     /// Free space a resume on `folder` can count on: its volume's, and in staging mode for a folder under the download
     /// folder, no more than the SAF target's, where the files are copied when they finish. The storage guard reads
-    /// the same smaller free space.
+    /// the same smaller free space. While the engine doesn't know yet whether it stages (Kotlin hasn't sent a figure
+    /// since the engine started, or its last read found none), a folder under the download folder counts as having no
+    /// room: counting its own free space alone could let a resume fill a target that is fuller. The resume is held as
+    /// Storage full and goes on by itself once a figure comes (`MaglevEngine::set_target_free` runs a pass).
     pub(crate) fn admission_space(&self, folder: &Path) -> Option<Space> {
         let s = self.space_of(folder)?;
-        let target = self.target_free.load(Ordering::SeqCst);
-        if target >= 0 && folder.starts_with(&self.default_dir) {
-            return Some(Space { free: s.free.min(target as u64), total: s.total });
+        if !folder.starts_with(&self.default_dir) {
+            return Some(s);
         }
-        Some(s)
+        match self.target_free.load(Ordering::SeqCst) {
+            TARGET_UNKNOWN => Some(Space { free: 0, total: s.total }),
+            target if target >= 0 => Some(Space { free: s.free.min(target as u64), total: s.total }),
+            _ => Some(s),
+        }
     }
 
     /// The link downloads that will write soon, as `(folder, bytes still to write)`, leaving out `exclude`: the ones
@@ -94,6 +105,7 @@ impl Downloads {
     /// storage guard catches it. One paused by you or for storage goes through the resume admission itself. An
     /// unknown size counts as nothing.
     pub(crate) fn writer_rows(&self, exclude: Option<&str>) -> Vec<(PathBuf, u64)> {
+        let blocked = self.blocked.lock().clone();
         let retrying = self.retrying.lock().clone();
         let inner = self.inner.lock();
         let need = |r: &DlRecord| (PathBuf::from(&r.folder), r.size.map(|s| s.saturating_sub(r.held)).unwrap_or(0));
@@ -102,7 +114,8 @@ impl Downloads {
         for r in inner.records.values().filter(|r| Some(r.id.as_str()) != exclude) {
             if writes_on_its_own(r.state, r.status, retrying.contains(&r.id)) {
                 rows.push(need(r));
-            } else if r.state == State::Queued {
+            } else if r.state == State::Queued && effective_blocked(r.allowed_anyway, &blocked).is_empty() {
+                // A queued one a rule still blocks is paused for it by the governance pass, not started.
                 queued.push(r);
             }
         }

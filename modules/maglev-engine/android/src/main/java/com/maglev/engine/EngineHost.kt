@@ -2106,7 +2106,7 @@ object EngineHost {
         if (setBlock("storage_full", blocked, null)) emitBlocks()
     }
 
-    /** Tells the engine the SAF target's free bytes (-1 when not staging; a failed read sends nothing). Does nothing before the engine is up. */
+    /** Tells the engine the SAF target's free bytes (-1 when not staging, -2 when unknown; a failed read sends nothing). Does nothing before the engine is up. */
     fun setTargetFree(bytes: Long) {
         if (!initialized) return
         call { NativeCore.nativeSetTargetFree(bytes) }

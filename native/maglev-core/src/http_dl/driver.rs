@@ -54,6 +54,11 @@ use crate::types::StatsTag;
 /// How many link downloads transfer at once until the engine passes `max_active_downloads` (0 = no limit).
 /// Torrents have their own plan (`scheduler.rs`).
 pub const DEFAULT_MAX_ACTIVE_DOWNLOADS: u32 = 3;
+/// `nativeSetTargetFree`: Maglev isn't staging, so a folder's own free space is all a resume counts.
+pub const TARGET_NOT_STAGING: i64 = -1;
+/// `nativeSetTargetFree`: the engine doesn't know whether Maglev stages or how full the SAF target is: the value a new
+/// engine starts with, and what Kotlin sends when its read moved to another folder and found no target figure.
+pub const TARGET_UNKNOWN: i64 = -2;
 /// How long one wait for the next chunk lasts before the stall rule looks at the clock again.
 const STALL_TICK: Duration = Duration::from_secs(5);
 const STORE_FILE: &str = "maglev-downloads.json";
@@ -1545,8 +1550,8 @@ pub struct Downloads {
     /// before the meta or download-list locks, never the other way round.
     admission: Mutex<()>,
     /// Free bytes of the SAF target in staging mode, as Kotlin's storage guard last read them (`nativeSetTargetFree`);
-    /// -1 when not staging. Staged files are copied there on completion, so the smaller free space is what
-    /// a resume can count on, the same the guard reads.
+    /// `TARGET_NOT_STAGING` when not staging, `TARGET_UNKNOWN` until Kotlin says. Staged files are copied there on
+    /// completion, so the smaller free space is what a resume can count on, the same the guard reads.
     target_free: std::sync::atomic::AtomicI64,
     /// The torrents that will write soon, as `(folder, bytes still to write)` (the engine's `torrent_writer_rows`). Set
     /// by the engine once it exists; unset (unit tests) counts nothing.

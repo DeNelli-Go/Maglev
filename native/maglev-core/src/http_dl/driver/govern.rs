@@ -79,9 +79,9 @@ impl Downloads {
         // Storage pauses clear on their own once the governance tag is gone and the space is back: the same room a
         // resume asks for (`resume_fits_space`), not the engine's 200 MB floor, or the download would write into the
         // band under the reserve until the guard paused it again. Under the resume admission's lock, counting the
-        // transfers writing now or next, so a resume can't take the same room meanwhile. The writers are read once
-        // for the pass (each torrent's stats and each folder's stat cost something), and each download let go joins
-        // them, so one pass can't let several go that only fit one at a time.
+        // transfers writing now or next, so a resume can't take the same room meanwhile. Each download let go is
+        // counted with the writers before the next check, so one pass can't let several go that only fit one at a
+        // time.
         //
         // A rule other than storage lifting (Wi-Fi is back, the schedule opens) lets a download write again with no tap,
         // so it is admitted the same way, under the same lock, before it is let go: without the room it goes to
@@ -93,13 +93,23 @@ impl Downloads {
         let clears = !tagged && !storage_held.is_empty();
         if !lifted.is_empty() || clears {
             let _admission = self.admission();
-            let mut writers = self.writer_rows(None);
-            writers.extend(self.torrent_rows());
+            // The torrents are read once for the pass (each torrent's stats and each folder's stat cost something);
+            // the link downloads are read again after each one let go, so it counts only when it takes a slot free
+            // now, the way `writer_rows` counts the queue: one that waits past the slot limit writes nothing yet.
+            let torrents = self.torrent_rows();
+            let rows = |s: &Self| {
+                let mut w = s.writer_rows(None);
+                w.extend(torrents.iter().cloned());
+                w
+            };
+            let mut writers = rows(self);
             // Oldest first, as the queue starts them.
             lifted.sort_by(|a, b| (a.0.added_at, &a.0.id).cmp(&(b.0.added_at, &b.0.id)));
             for (f, r) in lifted {
                 let folder = Path::new(&f.folder);
-                let checked = f.tag.as_deref() != Some(crate::engine::STARTUP_HOLD);
+                // Checked only when the lift lets it write: not the startup hold, and no other rule still holding it
+                // (cleared here, the second pass below pauses it again for that rule, and it writes nothing).
+                let checked = f.tag.as_deref() != Some(crate::engine::STARTUP_HOLD) && self.gov_allows_for(&f.id);
                 let others = need_on_volume(&writers, folder);
                 if checked && !resume_fits_space(f.size, f.held, others, self.admission_space(folder), tagged) {
                     self.dispatch_if(&f.id, Some(crate::scheduler::TAG_STORAGE_FULL), None, |rec, _| {
@@ -109,7 +119,7 @@ impl Downloads {
                 }
                 let (next, _) = self.dispatch(&f.id, Event::GovClear(r));
                 if next == State::Queued {
-                    writers.push((folder.to_path_buf(), f.size.map(|s| s.saturating_sub(f.held)).unwrap_or(0)));
+                    writers = rows(self);
                 }
             }
             for f in storage_held.into_iter().filter(|_| clears) {
@@ -119,7 +129,7 @@ impl Downloads {
                     && resume_fits_space(f.size, f.held, others, self.admission_space(folder), false)
                 {
                     self.dispatch(&f.id, Event::GovClear(PauseReason::Storage));
-                    writers.push((folder.to_path_buf(), f.size.map(|s| s.saturating_sub(f.held)).unwrap_or(0)));
+                    writers = rows(self);
                 }
             }
         }

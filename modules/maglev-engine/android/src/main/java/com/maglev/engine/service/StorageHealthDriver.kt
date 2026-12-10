@@ -128,18 +128,40 @@ object StorageHealthDriver {
      */
     fun pushTargetFree() {
         EngineHost.ioScope.launch {
+            // A new engine knows no figure: whatever was sent to the last one says nothing to it.
+            synchronized(lock) { figureFor = null }
             targetFreeUpdate(EngineHost.freeSpace())?.let { EngineHost.setTargetFree(it) }
         }
     }
 
+    /** The mode and folder the engine's last figure was read for, or null when it has none. */
+    private var figureFor: String? = null
+
+    /** What the engine reads when it doesn't know whether Maglev stages: it holds resumes in the download folder. */
+    private const val TARGET_UNKNOWN = -2L
+
     /**
      * What to tell the engine about the SAF target after a read of [fs]: its free bytes in staging mode, -1 when the
-     * read worked and Maglev isn't staging, and null (send nothing) when the read failed or staging gave no figure.
+     * read worked and Maglev isn't staging, and null (send nothing) when the read failed. A staging read with no
+     * target figure keeps the last figure while it was read for the same mode and folder (one failed stat), and
+     * otherwise sends "unknown": a figure for another folder, or none at all, says nothing about this one.
      */
-    private fun targetFreeUpdate(fs: Map<String, Any?>): Long? = when {
-        fs["ok"] != true -> null
-        fs["mode"] != "staging" -> -1L
-        else -> stagingTargetFree(fs)
+    private fun targetFreeUpdate(fs: Map<String, Any?>): Long? {
+        if (fs["ok"] != true) return null
+        val key = "${fs["mode"]}|${fs["path"]}"
+        val next = when {
+            fs["mode"] != "staging" -> -1L
+            else -> stagingTargetFree(fs)
+        }
+        synchronized(lock) {
+            if (next != null) {
+                figureFor = key
+                return next
+            }
+            if (figureFor == key) return null
+            figureFor = null
+            return TARGET_UNKNOWN
+        }
     }
 
     /** One notification on the edge into ERROR while the app is not in front. */

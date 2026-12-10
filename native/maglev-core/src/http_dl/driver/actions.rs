@@ -302,6 +302,22 @@ impl Downloads {
             self.dispatch_tagged(id, Event::UserRetryBlocked(reason_for_tag(&tag)), Some(tag.as_str()));
             return Ok(());
         }
+        // A retry lets the download write again, so it is admitted like a resume, under the same lock, and held as
+        // Storage full without the room; the governance pass lets it go once the room is back. Auto-retry's too: a
+        // retry scheduled again for a download that had given up (auto-retry turned back on, Keep trying turned on)
+        // was counted by no one while it failed, so others may have taken its room.
+        let _admission = self.admission();
+        if !matches!(self.state_of(id), Some(State::Error(_))) {
+            return Ok(());
+        }
+        if self.resume_admission(id).held {
+            self.dispatch_tagged(
+                id,
+                Event::UserRetryBlocked(PauseReason::Storage),
+                Some(crate::scheduler::TAG_STORAGE_FULL),
+            );
+            return Ok(());
+        }
         self.dispatch(id, Event::UserRetry);
         Ok(())
     }
