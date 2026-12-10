@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, TextLayoutEvent, View } from 'react-native';
+import { StyleSheet, Text, TextLayoutEvent, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
@@ -57,6 +57,7 @@ const ICONS: Record<BannerTone, PixelIconName> = {
 
 export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDismiss, extraAction, actionBeside, floating, compact, testID }: BannerProps) {
   const { colors } = useTheme();
+  const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const tint = { info: colors.download, warning: colors.warning, danger: colors.danger, success: colors.success, neutral: colors.textMuted }[tone];
   const surface = tone === 'neutral' ? { backgroundColor: colors.surface, borderColor: colors.border } : { backgroundColor: alpha(tint, 0.1), borderColor: alpha(tint, 0.4) };
@@ -81,6 +82,10 @@ export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDi
   const actionRow = !inline && (hasAction || !!extraAction);
   const button = hasAction ? <Button label={actionLabel!} onPress={onAction} variant="secondary" /> : null;
   if (compact) {
+    // Same rule as the full banner: the action stays beside the title until the title needs a third line, and a large
+    // font puts it under the title at once (Android stores 1.3 as 1.2999999, so the test leaves room below 1.3).
+    const stacked = hasAction && (fontScale >= 1.29 || stackedKey === textKey);
+    const compactButton = hasAction ? <Button label={actionLabel!} onPress={onAction} variant="ghost" /> : null;
     return (
       <View
         style={[styles.compact, surface, floating && tone !== 'neutral' ? styles.backing : null]}
@@ -88,11 +93,18 @@ export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDi
         accessibilityRole={tone === 'danger' || tone === 'warning' ? 'alert' : undefined}
         accessibilityLiveRegion={tone === 'danger' ? 'assertive' : 'polite'}
       >
-        <Text style={styles.compactTitle} numberOfLines={2}>
-          {title}
-        </Text>
-        {actionLabel && onAction ? <Button label={actionLabel} onPress={onAction} variant="ghost" /> : null}
-        {onDismiss ? <IconButton icon="close" size={16} onPress={onDismiss} accessibilityLabel="Dismiss" /> : null}
+        <View style={styles.compactRow}>
+          <Text
+            style={styles.compactTitle}
+            numberOfLines={hasAction ? undefined : 2}
+            onTextLayout={hasAction && !stacked ? (e: TextLayoutEvent) => { if (e.nativeEvent.lines.length > INLINE_MAX_LINES) setStackedKey(textKey); } : undefined}
+          >
+            {title}
+          </Text>
+          {!stacked ? compactButton : null}
+          {onDismiss ? <IconButton icon="close" size={16} onPress={onDismiss} accessibilityLabel="Dismiss" /> : null}
+        </View>
+        {stacked ? <View style={styles.compactAction}>{compactButton}</View> : null}
       </View>
     );
   }
@@ -148,9 +160,6 @@ const makeStyles = (c: ThemeColors) =>
     body: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginTop: 2, lineHeight: 18 },
     action: { marginTop: spacing.md, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
     compact: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: spacing.sm,
       minHeight: touch.min + spacing.sm,
       paddingLeft: spacing.lg,
       paddingRight: spacing.xs,
@@ -158,5 +167,7 @@ const makeStyles = (c: ThemeColors) =>
       borderRadius: radius.md,
       borderWidth: 1,
     },
+    compactRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    compactAction: { alignSelf: 'flex-start', marginLeft: -spacing.sm },
     compactTitle: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, flex: 1 },
   });

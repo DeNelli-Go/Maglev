@@ -69,13 +69,18 @@ function ListRowBody({
   const hasValue = !!value && !accessory && selected === undefined;
   const measureKey = `${value}|${fontScale}`;
   const [overflowKey, setOverflowKey] = useState<string | null>(null);
-  const widths = useRef({ natural: 0, shown: 0 });
-  const checkOverflow = () => {
-    const { natural, shown } = widths.current;
-    if (natural > 0 && shown > 0 && natural > shown + 1) setOverflowKey(measureKey);
+  // Widths belong to one value at one font scale. A new key wipes them, and the decision waits until both sides have
+  // reported for that key (they can arrive in either order), so a stale width never moves a value that now fits.
+  const widths = useRef<{ key: string; natural: number | null; shown: number | null }>({ key: measureKey, natural: null, shown: null });
+  if (widths.current.key !== measureKey) widths.current = { key: measureKey, natural: null, shown: null };
+  const report = (side: 'natural' | 'shown', width: number) => {
+    const w = widths.current;
+    w[side] = width;
+    if (w.natural !== null && w.shown !== null && w.natural > 0 && w.shown > 0 && w.natural > w.shown + 1) setOverflowKey(w.key);
   };
   // Android stores 1.3 as a float32 (1.2999999), so the comparison leaves a little room below 1.3.
   const valueBelow = hasValue && (fontScale >= 1.29 || overflowKey === measureKey);
+  // At a large font valueBelow is already true, so the hidden measuring copy below is never rendered then.
   const tint = destructive ? colors.danger : colors.text;
   useDebugButton(title, disabled ? undefined : onPress);
 
@@ -121,25 +126,22 @@ function ListRowBody({
         <>
           {value && !valueBelow ? (
             <>
+              {/* Keyed by the measured value so each new value mounts fresh and always reports its width. */}
               <Text
+                key={`shown|${measureKey}`}
                 style={styles.value}
                 numberOfLines={1}
-                onLayout={(e) => {
-                  widths.current.shown = e.nativeEvent.layout.width;
-                  checkOverflow();
-                }}
+                onLayout={(e) => report('shown', e.nativeEvent.layout.width)}
               >
                 {value}
               </Text>
               {/* Hidden copy in a very wide box, so its width is the value's own width and never the row's. */}
               <View style={styles.valueMeasureBox} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
                 <Text
+                  key={`natural|${measureKey}`}
                   style={styles.valueMeasure}
                   numberOfLines={1}
-                  onLayout={(e) => {
-                    widths.current.natural = e.nativeEvent.layout.width;
-                    checkOverflow();
-                  }}
+                  onLayout={(e) => report('natural', e.nativeEvent.layout.width)}
                 >
                   {value}
                 </Text>
