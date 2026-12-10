@@ -246,7 +246,7 @@ async function main() {
     }
     {
       const idx = read('utils/filters/index.ts');
-      check('wiring: Update now asks native first and sends no catalog request when Wi-Fi-only or VPN-only forbids it (BLOCKED)', /const res = await filtersUpdateNow\(\);\s*if \(!res\.ok && res\.code === 'BLOCKED'\) return res;\s*await refreshUboCatalog\(catalogFeed\)/.test(idx) && !/Promise\.all\(\[refreshUboCatalog/.test(idx));
+      check('wiring: Update now asks native first and sends no catalog request when Wi-Fi-only or VPN-only forbids it (BLOCKED)', /const res = await filtersUpdateNow\(opts\.background === true\);\s*if \(!res\.ok && \(res\.code === 'BLOCKED' \|\| res\.code === 'WAITS_FOR_BROWSER'\)\) return res;\s*await refreshUboCatalog\(catalogFeed\)/.test(idx) && !/Promise\.all\(\[refreshUboCatalog/.test(idx));
       const kt = (f) => read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/' + f);
       check('wiring: a catalog list\'s first download may have a wider share of unreadable lines (uBO URL tracking list is 6.7%), later copies are held to the copy in use', /FIRST_CATALOG_UNREADABLE = 0\.25/.test(kt('filters/FilterStore.kt')) && /firstCatalog = old == null && list\.pinnedFirst/.test(kt('filters/FilterStore.kt')));
       {

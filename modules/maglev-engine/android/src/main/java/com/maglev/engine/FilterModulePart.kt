@@ -62,7 +62,7 @@ internal fun ModuleDefinitionBuilder.filterFunctions(context: () -> Context?) {
     }
 
     // Update now. Blocking for as long as the downloads and the compile take, so it runs on the IO pool.
-    AsyncFunction("filtersUpdateNow") { promise: Promise ->
+    AsyncFunction("filtersUpdateNow") { background: Boolean?, promise: Promise ->
         val c = context()
         if (c == null) {
             promise.resolve(Json.failure("ENGINE_UNAVAILABLE", "Module is not attached"))
@@ -71,7 +71,7 @@ internal fun ModuleDefinitionBuilder.filterFunctions(context: () -> Context?) {
                 ListsUpdater.clearKilled(c)
                 promise.resolve(
                     try {
-                        FilterStore.update(c)
+                        FilterStore.update(c, background = background == true)
                     } catch (t: Throwable) {
                         Json.failure("INTERNAL", t.message ?: "The filter lists call failed")
                     },

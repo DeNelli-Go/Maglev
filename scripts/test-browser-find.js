@@ -46,10 +46,10 @@ async function main() {
   check('clearFind uses clearMatches', /fun clearFind\(promise: Promise\)[\s\S]{0,300}webView\.clearMatches\(\)/.test(kt));
   check('the three commands reject with VIEW_GONE on a destroyed view', ['findInPage', 'findNext', 'clearFind'].every((n) => new RegExp(`fun ${n}\\([^)]*\\) \\{\\s*if \\(destroyed\\) \\{\\s*promise\\.reject\\("VIEW_GONE"`).test(kt)));
   check('setFindListener emits onFindResult with active, total and done', /setFindListener \{[^}]*onFindResult\(mapOf\("active" to \w+, "total" to \w+, "done" to \w+\)\)/.test(kt));
-  check('the listener lives in createWebView, so a crash-recreated WebView gets it again', /private fun createWebView\(\)[\s\S]*?setFindListener[\s\S]*?return w/.test(kt));
+  check('the listener lives in configureWebView, so a crash-recreated WebView gets it again', /private fun configureWebView\(w: WebView\)[\s\S]*?setFindListener[\s\S]*?setOnTouchListener/.test(kt));
   check('onFindResult is an EventDispatcher', /private val onFindResult by EventDispatcher<Map<String, Any\?>>\(\)/.test(kt));
   check('textZoom is clamped to 50..200', /fun setTextZoom\(value: Int\)[\s\S]{0,120}value\.coerceIn\(50, 200\)/.test(kt));
-  check('textZoom reaches settings.textZoom, also in createWebView (crash recreate)', /webView\.settings\.textZoom = v/.test(kt) && /private fun createWebView\(\)[\s\S]*?s\.textZoom = textZoom[\s\S]*?return w/.test(kt));
+  check('textZoom reaches settings.textZoom, also in configureWebView (crash recreate)', /webView\.settings\.textZoom = v/.test(kt) && /private fun configureWebView\(w: WebView\)[\s\S]*?s\.textZoom = textZoom[\s\S]*?setOnTouchListener/.test(kt));
   check('textZoom defaults to 100', /private var textZoom = 100/.test(kt));
   check('pinch zoom stays on', /s\.builtInZoomControls = true/.test(kt) && /s\.displayZoomControls = false/.test(kt) && /s\.setSupportZoom\(true\)/.test(kt));
 

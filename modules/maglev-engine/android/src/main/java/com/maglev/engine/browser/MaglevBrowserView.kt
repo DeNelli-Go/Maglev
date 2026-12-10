@@ -371,12 +371,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         refresh.setDistanceToTriggerSync(pullTriggerPx.toInt())
         addView(refresh, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         refresh.addView(webHolder, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val made = try {
-            createWebView()
-        } catch (t: Throwable) {
-            WebViewSupport.markFailed(t)
-            null
-        }
+        val made = buildWebView()
         if (made == null) {
             // Chrome and Android System WebView are off or broken, and the screen couldn't know before it mounted this
             // view (on Android 7, say, Android can't be asked without loading the WebView). Rather than close Maglev, the
@@ -384,7 +379,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // "The browser can't open". post: an event sent before the view is attached would be lost.
             destroyed = true
             removeAllViews()
-            post { onNoWebView(emptyMap()) }
+            post { reportNoWebView() }
         } else {
             webView = made
             webHolder.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -636,7 +631,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** Builds a new WebView in the profile [privateMode] now calls for and loads the current address in it. */
     private fun rebuildForPrivacy() {
         val address = webView.url ?: curUrl
-        swapWebView(webView)
+        if (!swapWebView(webView)) return
         emitPage()
         if (address.isNotBlank() && !address.equals("about:blank", ignoreCase = true)) loadRequested(address)
     }
@@ -673,7 +668,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (value == appDark) return
         appDark = value
         if (destroyed) return
-        if (restoreTried || webView.url != null) rebuildKeepingHistory() else swapWebView(webView)
+        if (restoreTried || webView.url != null) rebuildKeepingHistory() else { swapWebView(webView) }
     }
 
     /**
@@ -694,7 +689,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         val address = webView.url ?: curUrl
         val flags = history.snapshot()
-        swapWebView(webView)
+        if (!swapWebView(webView)) return
         val restored = try {
             webView.restoreState(bundle)
         } catch (_: Throwable) {
@@ -1239,7 +1234,47 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     // region WebView setup
 
-    private fun createWebView(): WebView {
+    /** True when the last [buildWebView] failed because Android couldn't load the WebView at all (not a setup throw). */
+    private var buildFailedToLoad = false
+
+    /**
+     * Makes and sets up a WebView, or returns null. Two steps, each in its own try: Android failing to make the WebView
+     * is a load failure and is kept for the process ([WebViewSupport.markFailed]); a throw while this view sets its
+     * WebView up says nothing about the phone, so it changes no shared answer and the half-built WebView is torn down.
+     */
+    private fun buildWebView(): WebView? {
+        val w = try {
+            newWebView()
+        } catch (t: Throwable) {
+            buildFailedToLoad = WebViewSupport.isLoadFailure(t)
+            if (buildFailedToLoad) WebViewSupport.markFailed(t) else Log.w(PRIVACY_TAG, "the WebView couldn't be made: ${t.javaClass.simpleName}")
+            return null
+        }
+        return try {
+            configureWebView(w)
+            buildFailedToLoad = false
+            w
+        } catch (t: Throwable) {
+            buildFailedToLoad = WebViewSupport.isLoadFailure(t)
+            if (buildFailedToLoad) WebViewSupport.markFailed(t) else Log.w(PRIVACY_TAG, "the WebView couldn't be set up: ${t.javaClass.simpleName}")
+            tearDown(w)
+            null
+        }
+    }
+
+    /**
+     * Tells the screen this view has no WebView. A load failure swaps the screens to "The browser can't open"; any other
+     * failure is this view's own error page and leaves the phone's answer unchanged.
+     */
+    private fun reportNoWebView() {
+        if (buildFailedToLoad) {
+            onNoWebView(emptyMap())
+        } else {
+            onLoadError(mapOf("url" to requestedUrl, "kind" to "other"))
+        }
+    }
+
+    private fun newWebView(): WebView {
         // Hardware key presses (dispatchKeyEvent) and IME actions or keys (InputConnection) count as user input.
         // https://developer.android.com/reference/android/view/View#dispatchKeyEvent(android.view.KeyEvent)
         // https://developer.android.com/reference/android/view/inputmethod/InputConnectionWrapper
@@ -1265,6 +1300,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 }
             }
         }
+        return w
+    }
+
+    private fun configureWebView(w: WebView) {
         // Before anything else touches the WebView: setProfile throws after a navigation or evaluateJavascript.
         if (privateMode) applyPrivate(w)
         // Dark hides the white flash before a page paints. Plain text and JSON pages draw no background of their own, so
@@ -1333,7 +1372,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             noteTouch(ev.actionMasked)
             false
         }
-        return w
     }
 
     private fun desktopUserAgent(ua: String): String =
@@ -1363,7 +1401,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** The renderer died: build a fresh WebView. It stays blank until the screen asks for a reload. */
     private fun recreateAfterCrash(dead: WebView) {
         if (destroyed || dead !== webView) return
-        swapWebView(dead)
+        if (!swapWebView(dead)) return
         onCrashed(emptyMap())
         emitPage()
     }
@@ -1372,11 +1410,26 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * Tears [dead] down and builds a fresh WebView in the profile [privateMode] now calls for (the crash path and the
      * private-mode change share it). The new one stays blank until something loads it.
      */
-    private fun swapWebView(dead: WebView) {
+    private fun swapWebView(dead: WebView): Boolean {
         exitFullscreen()
         tearDown(dead)
         resetPageState()
-        webView = createWebView()
+        val fresh = buildWebView()
+        if (fresh == null) {
+            // Like a view that never got one: destroyed, so nothing touches the torn-down WebView [webView] still names,
+            // and nothing here throws out of a WebView callback.
+            destroyed = true
+            liveViews.remove(this)
+            privateFallbackHosts.clear()
+            mainHandler.removeCallbacksAndMessages(null)
+            fileJobs.abortAll()
+            for (c in captures.toList()) destroyCapture(c)
+            releasePrivacy()
+            webHolder.removeAllViews()
+            post { reportNoWebView() }
+            return false
+        }
+        webView = fresh
         webHolder.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         endReload()
         loadedOnce = false
@@ -1391,6 +1444,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!active) webView.onPause()
         loading = false
         progress = 0
+        return true
     }
 
     // endregion

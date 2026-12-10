@@ -460,6 +460,7 @@ export type FilterErrorCode =
   | 'INVALID_ARGUMENT'
   | 'ENGINE_UNAVAILABLE'
   | 'NO_WEBVIEW'
+  | 'WAITS_FOR_BROWSER'
   | 'INTERNAL';
 
 export type FilterResult<T> = ({ ok: true } & T) | { ok: false; code: FilterErrorCode; message: string };
@@ -524,8 +525,11 @@ async function call<T>(name: string, ...args: unknown[]): Promise<FilterResult<T
 /** The lists switched on and the addresses added before 1.4. Native applies them 500 ms after the last call. */
 export const filtersConfigure = (config: FilterConfig) => call<FilterStatus>('filtersConfigure', config);
 export const filtersStatus = () => call<FilterStatus>('filtersStatus');
-/** Update now: every list that is on, the checks, one compile and the canaries. Resolves when it ends. */
-export const filtersUpdateNow = () => call<{ result: FilterUpdateResult }>('filtersUpdateNow');
+/**
+ * Update now: every list that is on, the checks, one compile and the canaries. Resolves when it ends. `background` is
+ * true only for the automatic daily check, so a low-memory phone doesn't load the engine for a run nobody asked for.
+ */
+export const filtersUpdateNow = (background = false) => call<{ result: FilterUpdateResult }>('filtersUpdateNow', background);
 
 /** Every change of the filter engine's status. Returns the unsubscribe; a no-op without the native module. */
 export function addFilterStatusListener(listener: (s: FilterStatus) => void): () => void {

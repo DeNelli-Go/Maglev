@@ -98,6 +98,8 @@ export interface AdUpdateOutcome {
   code?: string;
   domains?: number;
   changed?: boolean;
+  /** Nothing was tried (no browser to block for): shown as skipped, not as a failed check. */
+  skipped?: boolean;
 }
 
 export interface ListDeps {
@@ -114,7 +116,7 @@ export interface ListDeps {
   /** Stores and applies a verified file with a higher serial; returns how many sources changed. */
   apply(file: SourcesFile): number;
   /** Runs the ad list update with the user's current addresses. */
-  updateAdList(conditional: boolean): Promise<AdUpdateOutcome>;
+  updateAdList(conditional: boolean, manual: boolean): Promise<AdUpdateOutcome>;
   dispatch(e: ListsEvent): ListsState;
   /** A check (either half) is already running. */
   isBusy(): boolean;
@@ -124,6 +126,7 @@ export interface ListDeps {
 
 export function adResultOf(o: AdUpdateOutcome): AdResult {
   if (o.ok) return o.changed === false ? { kind: 'notModified' } : { kind: 'updated', domains: o.domains ?? 0 };
+  if (o.skipped) return { kind: 'skipped' };
   switch (o.code) {
     case 'BLOCKED':
       return { kind: 'failed', why: 'blocked' };
@@ -184,7 +187,7 @@ export async function runListCheck(d: ListDeps, opts: { manual: boolean }): Prom
     d.dispatch({ type: 'adStart' });
     let outcome: AdUpdateOutcome;
     try {
-      outcome = await d.updateAdList(true);
+      outcome = await d.updateAdList(true, opts.manual);
     } catch {
       outcome = { ok: false, code: 'NETWORK' };
     }

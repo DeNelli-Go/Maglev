@@ -56,6 +56,12 @@ object WebViewSupport {
         return if (Looper.myLooper() == Looper.getMainLooper()) probe() else true
     }
 
+    /**
+     * Below API 26 with no answer yet: Android can't be asked without loading the WebView, so a background run that
+     * would load the filter engine waits until the browser (or the start probe) settles it.
+     */
+    fun unprobedLegacy(): Boolean = known == null && Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+
     /** False once Maglev knows there is no working WebView, or while Android names no provider. Never loads it. */
     fun usable(): Boolean = known ?: hasProvider()
 
@@ -92,7 +98,7 @@ object WebViewSupport {
      * loads the provider, so its frames are on the stack. Any other throw (a cookie call that failed once, say) says
      * nothing about the WebView as a whole and is not kept.
      */
-    private fun isLoadFailure(t: Throwable): Boolean {
+    fun isLoadFailure(t: Throwable): Boolean {
         var e: Throwable? = t
         var depth = 0
         while (e != null && depth < 8) {
@@ -149,14 +155,14 @@ object WebViewSupport {
 
     /**
      * True on a phone where loading the browser's filter engine at every start costs too much memory: Android calls it
-     * a low-RAM device, or it has under 2.5 GB: a 2 GB phone. Phones sold as 3 GB report about 2.7 to 2.9 GB and load
+     * a low-RAM device, or it has under 2.25 GB: a 2 GB phone. Phones sold as 3 GB report about 2.7 to 2.9 GB and load
      * it at start. There the engine loads when the browser first opens.
      */
     fun lowMemory(c: Context): Boolean = try {
         val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
-        am.isLowRamDevice || info.totalMem < 5L * 512 * 1024 * 1024
+        am.isLowRamDevice || info.totalMem < 9L * 256 * 1024 * 1024
     } catch (_: Throwable) {
         false
     }

@@ -112,7 +112,9 @@ export default function FilterListsSettings() {
 
   const applying = status?.state === 'applying';
   const updating = running || status?.state === 'updating';
-  const head = !status
+  const head = updating && status?.state === 'starting'
+    ? { bold: c.status.updating(onCount), rest: c.status.updatingBody }
+    : !status
     ? { bold: null, rest: c.status.starting }
     : status.state === 'starting'
       ? { bold: null, rest: !hasWebView ? c.status.noBrowser : status.loadsWithBrowser ? c.status.loadsWithBrowser : c.status.starting }
