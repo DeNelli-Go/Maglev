@@ -46,8 +46,8 @@ const MP3_RATE_OPTIONS = MP3_BITRATES.map((value) => ({ value, label: audioCopy.
 
 /**
  * The defaults for video links. They reach the Quick card, its background job and the playlist queue through the
- * governance push in SettingsContext, and Download options reads them as its starting values. "Add title and cover"
- * is not here: nothing writes tags into the saved file yet, and a switch that does nothing must not ship.
+ * governance push in SettingsContext, and Download options reads them as its starting values. "Put subtitles, cover and
+ * chapters in the video" reaches Kotlin the same way, which reads it when a video is added and when it is joined.
  */
 export default function VideoSitesSettings() {
   const [prefs, setPrefs] = useBrowserPrefs();
@@ -55,7 +55,7 @@ export default function VideoSitesSettings() {
   const [signedSites, setSignedSites] = useState<string[]>([]);
   const { permissionStatus, refreshPermissions } = useMaglevEngine();
   // Unknown until the first read: treated as on, so the caption doesn't flash a warning.
-  // A blocked Problems channel counts as off too: a failure after the bar would have nowhere to show, so every share
+  // A blocked Needs you channel counts as off too: a failure after the bar would have nowhere to show, so every share
   // opens the card.
   const permissionGranted = permissionStatus ? permissionStatus.notifications === 'granted' : true;
   const alertsBlocked = permissionStatus?.videoAlerts === 'denied';
@@ -105,7 +105,9 @@ export default function VideoSitesSettings() {
         {prefs.shareAction === 'download' && !notificationsOn ? (
           <ListRow
             title={videoSitesCopy.shareAction.turnOnNotifications}
-            onPress={() => void maglevEngine.openNotificationSettings(permissionGranted ? 'problems' : 'completed')}
+            // Kotlin opens Maglev's own notification page while they are off as a whole, else the Needs you channel;
+            // coming back re-reads both, so the caption and the share card follow at once.
+            onPress={() => void maglevEngine.openNotificationSettings('problems')}
             accessibilityHint="Opens Android settings"
           />
         ) : null}
@@ -171,6 +173,17 @@ export default function VideoSitesSettings() {
           title={audioCopy.lyricsLabel}
           subtitle={`${audioCopy.lyricsCaption}\n${audioCopy.lyricsSent}`}
           accessory={<Toggle value={prefs.lyrics} onValueChange={(lyrics) => setPrefs({ lyrics })} accessibilityLabel={audioCopy.lyricsLabel} />}
+        />
+        <ListRow
+          title={videoSitesCopy.embedInVideo.title}
+          subtitle={videoSitesCopy.embedInVideo.caption}
+          accessory={
+            <Toggle
+              value={prefs.embedInVideo}
+              onValueChange={(embedInVideo) => setPrefs({ embedInVideo })}
+              accessibilityLabel={videoSitesCopy.embedInVideo.title}
+            />
+          }
         />
         <ListRow
           title={videoSitesCopy.playlist.folders}

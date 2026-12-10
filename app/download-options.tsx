@@ -38,7 +38,7 @@ import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
-  videoSiteErrorAction, videoSiteErrorMessage, isMusicLink, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, type SoundQuality, type VideoSiteErrorDetails,
+  videoSiteErrorAction, videoSiteErrorMessage, isMusicLink, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, videoTagsOf, type SoundQuality, type VideoSiteErrorDetails,
   type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -590,6 +590,9 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, pri
           }),
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
           ...(folderPath ? { folder: folderPath } : {}),
+          // A video Maglev joins (or rewraps from a stream) carries its title, channel, date, description, chapters and
+          // thumbnail inside the file, with the subtitles asked for below, when the Video sites setting says so.
+          ...(activeMode === 'video' && (joined || picked.stream) && videoPrefs.embedInVideo ? { videoTags: videoTagsOf(info) } : {}),
         };
         // A site that only streams: the row is a playlist, saved by the stream path. Its MP3 and tag options go along,
         // since the sound is converted or tagged after the stream is saved, just as for a plain file.

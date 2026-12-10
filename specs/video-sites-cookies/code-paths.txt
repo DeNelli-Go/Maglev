@@ -15,8 +15,9 @@ components/browser/useTabs.ts
 components/settings/AddSiteSheet.tsx
 components/settings/SignInSiteSheet.tsx
 components/subtitles/SubtitleSheet.tsx
-components/transfers/VideoWorkBanners.tsx
+components/transfers/WorkRows.tsx
 components/transfers/model.ts
+components/transfers/useVideoWork.ts
 components/videoSites/SignInBlock.tsx
 context/EngineContext.tsx
 modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt

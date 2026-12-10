@@ -339,6 +339,7 @@ export const NEVER_BACK_UP: Readonly<Record<string, string>> = {
   'maglev.tabs.browserShown.v1': 'one-time migration flag',
   'maglev.tips.last.v1': 'tip state',
   'maglev.transfers.cache.v1': 'cache of the Transfers list',
+  'maglev.transfers.seenQueues.v1': 'which ended queues this phone has shown',
   'highlights.lastSeenVersion': 'what this phone has shown',
   'subtitles.targets': 'tied to files on this phone',
   'subtitles.requests': 'tied to files on this phone',

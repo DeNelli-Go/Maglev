@@ -151,7 +151,7 @@ async function main() {
   check('download link is the Add screen with the magnet', L.downloadUrl(row({})) === `maglev://add-torrent?source=${encodeURIComponent(`magnet:?xt=urn:btih:${hash('a')}`)}`);
   check('no magnet, no download link', L.downloadUrl(row({ magnet: '' })) === undefined);
   check('a stand-in non-magnet string is not a download link', L.downloadUrl(row({ magnet: 'http://x' })) === undefined);
-  check('notification id is stable and in range', L.notificationId('w_abc') === L.notificationId('w_abc') && L.notificationId('w_abc') >= 7000 && L.notificationId('w_abc') < 7000 + 65536);
+  check('notification id is stable and in range', L.notificationId('w_abc') === L.notificationId('w_abc') && L.notificationId('w_abc') >= 0x07000000 && L.notificationId('w_abc') < 0x07000000 + 65536);
 
   console.log('watch: list copy');
   check('last checked text', L.lastCheckedText(0, NOW) === 'Not checked yet' && L.lastCheckedText(NOW - 2 * H, NOW) === 'Checked 2 h ago' && L.lastCheckedText(NOW - 5 * 60000, NOW) === 'Checked 5 min ago' && L.lastCheckedText(NOW - 30000, NOW) === 'Checked just now' && L.lastCheckedText(NOW - 50 * H, NOW) === 'Checked 2 days ago');

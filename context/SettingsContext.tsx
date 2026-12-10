@@ -73,6 +73,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         mp3Bitrate: p.mp3Bitrate,
         lyrics: p.lyrics,
         shareAction: p.shareAction,
+        embedInVideo: p.embedInVideo,
       });
     };
     push();

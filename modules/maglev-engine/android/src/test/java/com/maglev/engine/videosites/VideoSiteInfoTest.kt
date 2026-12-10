@@ -28,6 +28,9 @@ class VideoSiteInfoTest {
         assertTrue(VideoSiteInfo.pick(info, "audio")?.audioOnly == true)
         val opts = VideoSiteInfo.addOptions(info, p1080, "https://www.youtube.com/watch?v=x", null)
         assertTrue(opts["parts"] is Map<*, *> && (opts["name"] as String).endsWith(" 1080p.mp4"))
+        // A joined video carries its tags inside the file; a sound save does not.
+        assertTrue(opts["videoTags"] is Map<*, *>)
+        assertEquals(null, VideoSiteInfo.addOptions(info, info.options.last(), "https://www.youtube.com/watch?v=x", null)["videoTags"])
         // The Stats tag says video, the quality saved and the run it belongs to.
         val tag = opts["stats"] as Map<*, *>
         assertEquals("video", tag["via"])
@@ -188,6 +191,8 @@ class VideoSiteInfoTest {
         assertEquals("Video · —", VideoSiteInfo.line(ig.options.first()))
         assertEquals("2,audio-extract-2", ig.options.joinToString(",") { it.id })
         assertEquals(true, VideoSiteInfo.addOptions(ig, ig.options.last(), "https://www.instagram.com/reel/a/", null)["extractAudio"])
+        // One file saved as the site sent it is never rewritten, so it carries no tags to put in.
+        assertEquals(null, VideoSiteInfo.addOptions(ig, ig.options.first(), "https://www.instagram.com/reel/a/", null)["videoTags"])
     }
 
     @Test fun aSizeFromAPageOffTheListIsAGuess() {

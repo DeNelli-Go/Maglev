@@ -1,6 +1,5 @@
 package com.maglev.engine.service
 
-import android.app.ActivityManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -121,7 +120,7 @@ object StorageHealthDriver {
 
     /** One notification on the edge into ERROR while the app is not in front. */
     private fun notifyErrors(c: Context, torrents: List<HealthTorrent>) {
-        val inFront = appInFront(c)
+        val inFront = NoticeGate.appInFront(c)
         val fire = ArrayList<HealthTorrent>()
         synchronized(seenState) {
             for (t in torrents) {
@@ -133,7 +132,11 @@ object StorageHealthDriver {
         fire.forEach { Notifications.notifyTorrentError(c, it.id, ErrorNotice.title(it.name, it.errorCode)) }
     }
 
-    /** Grouped notifications on maglev_reminders. Posted when the count changes, cancelled at 0. */
+    /**
+     * Needs you notices, posted when the count changes and cancelled at 0. Posted even while Transfers is on screen:
+     * storage full and a removed SD card stop every download, so they must reach the person even when the held rows
+     * are filtered out or scrolled away.
+     */
     private fun syncNotifications(c: Context, torrents: List<HealthTorrent>) {
         val full = StorageHealth.countPaused(torrents, StorageHealth.FULL)
         val gone = StorageHealth.countPaused(torrents, StorageHealth.UNAVAILABLE)
@@ -205,18 +208,5 @@ object StorageHealthDriver {
         f?.let { StatFs(it.path).availableBytes }
     } catch (_: Exception) {
         null
-    }
-
-    /**
-     * True only when this process has a visible activity. A foreground service alone ranks lower than
-     * IMPORTANCE_FOREGROUND, so it counts as "not in front".
-     * https://developer.android.com/reference/android/app/ActivityManager#getMyMemoryState(android.app.ActivityManager.RunningAppProcessInfo)
-     */
-    private fun appInFront(c: Context): Boolean = try {
-        val info = ActivityManager.RunningAppProcessInfo()
-        ActivityManager.getMyMemoryState(info)
-        info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-    } catch (_: Exception) {
-        false
     }
 }

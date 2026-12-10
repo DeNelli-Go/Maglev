@@ -23,7 +23,7 @@ export const ROOT = path.resolve(RENDER, '..', '..');
 
 const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
 
-const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, transfers, debrid, mark, boost, downloadOptions] = await Promise.all([
+const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, transfers, mark, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles] = await Promise.all([
   load('constants/copy.ts'),
   load('constants/theme.ts'),
   load('components/icons.generated.ts'),
@@ -34,21 +34,42 @@ const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, 
   load('utils/subtitles/copy.ts'),
   load('utils/browser/hardening.ts'),
   load('components/transfers/model.ts'),
-  load('constants/debridAddCopy.ts'),
   load('components/brand/markPaths.ts'),
   load('utils/boost.ts'),
   load('utils/downloadOptions.ts'),
+  load('utils/downloadCopy.ts'),
+  load('utils/cardIcon.ts'),
+  load('components/transfers/speedHold.ts'),
+  load('constants/fontStyles.ts'),
 ]);
 
-export { copy, format, rates, subs, hardening, transfers, debrid, boost, downloadOptions };
+/** More of the app's own .ts modules, by path from the repository root. */
+export const loadApp = (rels) => Promise.all(rels.map(load));
 
-/** The Maglev mark as the header draws it (components/brand/markPaths.ts). */
+export { copy, format, rates, subs, hardening, transfers, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles };
+
+/**
+ * The Maglev mark as the header draws it (components/brand/markPaths.ts). Its inks are page tokens: lime and
+ * cyan on the dark modes, text and muted text in Light (components/brand/MaglevMark.tsx useMarkInk).
+ */
 export const markSvg = (cls = 'mark') =>
-  `<svg class=${cls} viewBox="${mark.MARK_VIEWBOX}" xmlns="http://www.w3.org/2000/svg"><path d="${mark.MARK_LINES}" fill="${mark.MARK_CYAN}"/><path d="${mark.MARK_BODY}" fill="${mark.MARK_LIME}" fill-rule="evenodd"/><path d="${mark.MARK_RAILS}" fill="${mark.MARK_CYAN}"/></svg>`;
+  `<svg class=${cls} viewBox="${mark.MARK_VIEWBOX}" xmlns="http://www.w3.org/2000/svg"><path d="${mark.MARK_LINES}" style="fill:var(--mark-lines)"/><path d="${mark.MARK_BODY}" style="fill:var(--mark-body)" fill-rule="evenodd"/><path d="${mark.MARK_RAILS}" style="fill:var(--mark-lines)"/></svg>`;
+export const MARK_INK = { body: mark.MARK_LIME, lines: mark.MARK_CYAN };
 
 /** The default look of a new install: OLED dark with the lime accent. */
 export const colors = theme.buildColors(theme.DEFAULT_MODE, theme.DEFAULT_ACCENT);
-export const { radius, spacing, flowColors } = theme;
+
+/**
+ * A look the user can pick in Settings > Appearance: a mode (constants/theme.ts palettes), an accent and a
+ * font style (constants/fontStyles.ts). Returns the app's colours for it and the font file each slot uses.
+ */
+export function look({ mode = theme.DEFAULT_MODE, accent = theme.DEFAULT_ACCENT, font = fontStyles.DEFAULT_FONT_STYLE } = {}) {
+  const N = fontStyles.FONT_NAMES;
+  const css = { [N.silkscreen]: "400 Silkscreen", [N.spaceMono]: "400 'Space Mono'", [N.spaceMonoBold]: "700 'Space Mono'", [N.inter]: '400 Inter', [N.interMedium]: '500 Inter', [N.interSemiBold]: '600 Inter', [N.interBold]: '700 Inter' };
+  const slots = Object.fromEntries(Object.entries(fontStyles.fontFamilies[fontStyles.resolveFontStyle(font)]).map(([slot, name]) => [slot, css[name]]));
+  return { mode, accent, font, colors: theme.buildColors(mode, accent), dark: theme.isDarkMode(mode), fonts: slots };
+}
+export const { radius, spacing, flowColors, accents } = theme;
 
 /**
  * A string that sits inline in a component. Returns it unchanged when `file` still contains it
@@ -101,7 +122,7 @@ export function tabBar(active, { show = [] } = {}) {
   });
 }
 
-/** App font files (the Clean font style: Inter for text, Silkscreen for the wordmark). */
+/** App font files: Inter and Silkscreen (the Clean font style), Space Mono (Retro and Mono). */
 const FONT_DIR = path.join(ROOT, 'node_modules', '@expo-google-fonts');
 export const fontFaces = () =>
   [
@@ -110,6 +131,9 @@ export const fontFaces = () =>
     ['Inter', 600, 'inter/600SemiBold/Inter_600SemiBold.ttf'],
     ['Inter', 700, 'inter/700Bold/Inter_700Bold.ttf'],
     ['Silkscreen', 400, 'silkscreen/400Regular/Silkscreen_400Regular.ttf'],
+    // The Retro and Mono font styles (constants/fontStyles.ts).
+    ['Space Mono', 400, 'space-mono/400Regular/SpaceMono_400Regular.ttf'],
+    ['Space Mono', 700, 'space-mono/700Bold/SpaceMono_700Bold.ttf'],
   ]
     .map(([f, w, p]) => {
       const file = path.join(FONT_DIR, p);

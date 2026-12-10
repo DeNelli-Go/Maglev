@@ -43,6 +43,15 @@ object StreamMuxer {
     /** A failure with a message that is safe to hand to Rust (no paths, no links). */
     class MuxException(message: String) : Exception(message)
 
+    /**
+     * A last step on a finished join before it takes the real name: writes [to] from the join [from], whole and synced to
+     * disk, and returns true; or returns false and leaves no [to], and the join is kept as it is. Must never throw.
+     * VideoEmbed's step puts a video's tags, chapters and subtitles in.
+     */
+    fun interface Finisher {
+        fun write(from: File, to: File): Boolean
+    }
+
     /** How one join went, for the timing log. Sizes and times only. */
     data class JoinReport(val route: String, val reason: String, val muxMs: Long, val copyMs: Long, val bytes: Long)
 
@@ -313,8 +322,8 @@ object StreamMuxer {
      * Joins [video] and [audio] into [output] by the fastest safe route, and says which one it took. The work file
      * for download [id] lives in app storage and is gone when this returns, whatever happened.
      */
-    fun mux(context: Context, id: String, video: File, audio: File, output: File): JoinReport =
-        runWithRoute(context, id, video.length() + audio.length(), output) { dest, durable ->
+    fun mux(context: Context, id: String, video: File, audio: File, output: File, finish: Finisher? = null): JoinReport =
+        runWithRoute(context, id, video.length() + audio.length(), output, finish = finish) { dest, durable ->
             writeJoin(video, audio, dest, durable)
         }
 
@@ -324,8 +333,8 @@ object StreamMuxer {
      * other. Throws [MuxException] when it can't be done ([canRewrap], [timeJumps], the muxer refusing); the caller
      * then keeps the `.ts`.
      */
-    fun remux(context: Context, id: String, source: File, output: File): JoinReport =
-        runWithRoute(context, id, source.length(), output) { dest, durable ->
+    fun remux(context: Context, id: String, source: File, output: File, finish: Finisher? = null): JoinReport =
+        runWithRoute(context, id, source.length(), output, finish = finish) { dest, durable ->
             writeJoin(source, source, dest, durable, rewrap = true)
         }
 
@@ -348,10 +357,11 @@ object StreamMuxer {
         bytes: Long,
         output: File,
         extractAudio: Boolean = false,
+        finish: Finisher? = null,
         write: (dest: File, durable: Boolean) -> Unit,
     ): JoinReport {
-        val folder = output.parentFile ?: return direct(output, "no folder", bytes, extractAudio, write)
-        if (isAppStorage(context, folder)) return direct(output, "parts in app storage", bytes, extractAudio, write)
+        val folder = output.parentFile ?: return direct(output, "no folder", bytes, extractAudio, finish, write)
+        if (isAppStorage(context, folder)) return direct(output, "parts in app storage", bytes, extractAudio, finish, write)
         val dir = workDir(context)
         dir.mkdirs()
         val fits = try {
@@ -361,8 +371,8 @@ object StreamMuxer {
         } catch (_: IllegalArgumentException) {
             false
         }
-        if (!fits) return direct(output, "not enough free space for a copy", bytes, extractAudio, write)
-        return viaWork(output, File(dir, workName(id)), bytes, extractAudio, write)
+        if (!fits) return direct(output, "not enough free space for a copy", bytes, extractAudio, finish, write)
+        return viaWork(output, File(dir, workName(id)), bytes, extractAudio, finish, write)
     }
 
     private fun direct(
@@ -370,18 +380,20 @@ object StreamMuxer {
         reason: String,
         bytes: Long,
         extractAudio: Boolean = false,
+        finish: Finisher? = null,
         write: (dest: File, durable: Boolean) -> Unit,
     ): JoinReport {
         val t0 = SystemClock.elapsedRealtime()
-        writeDirect(output, extractAudio, write)
+        writeDirect(output, extractAudio, finish, write)
         return JoinReport("save folder", reason, SystemClock.elapsedRealtime() - t0, 0L, bytes)
     }
 
-    private fun viaWork(
+    internal fun viaWork(
         output: File,
         work: File,
         bytes: Long,
         extractAudio: Boolean = false,
+        finish: Finisher? = null,
         write: (dest: File, durable: Boolean) -> Unit,
     ): JoinReport {
         if (output.exists()) throw MuxException("The output file already exists")
@@ -398,7 +410,8 @@ object StreamMuxer {
             write(work, false)
             val t1 = SystemClock.elapsedRealtime()
             stage = copyMsg
-            copyDurably(work, tmp)
+            // The last step writes the save folder's copy itself, in the same large writes; without it, a plain copy.
+            if (finish == null || !finishSafely(finish, work, tmp)) copyDurably(work, tmp)
             work.delete()
             if (!tmp.renameTo(output)) throw MuxException(moveMsg)
             return JoinReport("app storage", "save folder is shared storage", t1 - t0, SystemClock.elapsedRealtime() - t1, bytes)
@@ -440,27 +453,54 @@ object StreamMuxer {
         writeExtractAudio(source, dest, durable)
     }
 
-    private fun writeDirect(
+    internal fun writeDirect(
         output: File,
         extractAudio: Boolean = false,
+        finish: Finisher? = null,
         write: (dest: File, durable: Boolean) -> Unit,
     ) {
         if (output.exists()) throw MuxException("The output file already exists")
         val tmp = File(output.parentFile, output.name + ".mux.tmp")
+        // The last step's copy, next to the join; also swept as a `.mux.tmp` when a join is cut short.
+        val finished = File(output.parentFile, output.name + ".tag.mux.tmp")
         tmp.delete()
+        finished.delete()
         val runMsg = failedMessage(extractAudio)
         val moveMsg = if (extractAudio) "Couldn't move the audio file into place. Try again." else "Couldn't move the joined file into place. Try again."
         try {
             write(tmp, true)
+            // The finished copy takes the name only once it is whole; the plain join is kept until then, and is the
+            // result whenever the step gives up.
+            if (finish != null && finishSafely(finish, tmp, finished)) {
+                if (finished.renameTo(output)) {
+                    tmp.delete()
+                    return
+                }
+                finished.delete()
+            }
             if (!tmp.renameTo(output)) throw MuxException(moveMsg)
         } catch (e: MuxException) {
             tmp.delete()
+            finished.delete()
             throw e
         } catch (t: Throwable) {
             tmp.delete()
+            finished.delete()
             logFailure(t, runMsg)
             throw MuxException(if (isOutOfSpace(t)) STORAGE_FULL else runMsg)
         }
+    }
+
+    /** Runs [finish]; anything it throws counts as giving up, and a half-written [to] is removed. */
+    private fun finishSafely(finish: Finisher, from: File, to: File): Boolean {
+        val ok = try {
+            finish.write(from, to)
+        } catch (t: Throwable) {
+            Log.w(TAG, "last step skipped (${t.javaClass.simpleName})")
+            false
+        }
+        if (!ok) to.delete()
+        return ok
     }
 
     private fun firstTrack(ex: MediaExtractorCompat, prefix: String): Int {

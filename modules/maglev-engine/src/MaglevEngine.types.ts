@@ -312,6 +312,8 @@ export type EngineErrorCode =
   | 'SITE_NO_FORMAT'
   /** The read failed while the yt-dlp that came with the app still runs: Update now. */
   | 'VIDEO_SITES_OUTDATED'
+  /** A YouTube read failed because the JavaScript engine the app ships doesn't run on this phone. */
+  | 'SITE_JS_ENGINE_FAILED'
   /** Video-site reads (1.3). Messages and actions: `utils/videoSites.ts` (`VIDEO_SITE_MESSAGES`, `videoSiteErrorAction`). */
   | 'SITE_STREAM_ONLY'
   | 'SITE_PROTECTED'
@@ -752,6 +754,12 @@ export interface GovernanceConfig {
   lyrics?: boolean;
   /** What sharing one video link does: `card` (the Quick card) or `download` (start at once with the defaults). Saved by `QuickSharePrefs` as `share_action`. */
   shareAction?: 'card' | 'download';
+  /**
+   * "Put subtitles, cover and chapters in the video" (Settings → Video sites, on by default): a video saved from a video
+   * site carries its title, channel, date, description, cover, chapters and chosen subtitles inside the MP4. Kotlin reads
+   * it when a download with `videoTags` is added and when its video is joined.
+   */
+  embedInVideo?: boolean;
   /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
   /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
@@ -1063,6 +1071,20 @@ export interface StreamProbe {
   audioTracks: StreamAudioTrack[];
 }
 
+/**
+ * What a saved video carries inside its MP4 (`DownloadOptions.videoTags`). Every field is optional; empty ones are left
+ * out. `date` is `YYYY-MM-DD`; the description is cut to 255 bytes in the file; at most 255 chapters, each title at most
+ * 255 bytes; `thumbnail` is an https link Kotlin fetches for the cover.
+ */
+export interface VideoTags {
+  title?: string;
+  artist?: string;
+  date?: string;
+  description?: string;
+  chapters?: { startMs: number; title: string }[];
+  thumbnail?: string;
+}
+
 export interface DownloadOptions {
   name?: string | null;
   folder?: string | null;
@@ -1158,6 +1180,12 @@ export interface DownloadOptions {
   lyricsPrivate?: boolean;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
+  /**
+   * What a video from a video site carries inside its MP4 once its video and sound are joined (or its stream rewrapped):
+   * Kotlin keeps it and fetches the thumbnail when the download is added; the engine never sees it. Ignored while
+   * "Put subtitles, cover and chapters in the video" is off. The subtitles asked for with `videoSitesSubtitles` go in too.
+   */
+  videoTags?: VideoTags;
   /** Override sort-by-type for this add. Absent follows settings unless folder is set. */
   sort?: boolean;
   /** Custom folder name override for the sorted subfolder when already previewed. */
@@ -1587,6 +1615,22 @@ export interface MaglevEngineApi {
   /** Forgets a finished queue or a failed job. A running queue or a waiting job answers `INVALID_STATE`. */
   videoWorkDismiss(id: string): Promise<EngineResult<{}>>;
   /**
+   * Whether Transfers is what the person sees (Maglev in front, Transfers focused, the All filter, no name filter, the
+   * list at its top). While it is, Kotlin skips the adding progress, "Added …" and "N saved" notices (never a Needs you
+   * one), and opening Transfers clears the reminders that only said "open Maglev".
+   */
+  setTransfersOnScreen(onScreen: boolean): Promise<void>;
+  /**
+   * True once per install, for someone who had blocked the old Problems channel before the update: Transfers tells
+   * them those notices now come under Needs you. Reading it clears it. False without the native module.
+   */
+  takeNeedsYouNote(): Promise<boolean>;
+  /**
+   * True when Android's animator duration scale is 0 (Developer options, or Remove animations on phones that set only
+   * that scale). The app's reduce-motion flag reads it with React Native's own; false without the native module.
+   */
+  animationsOff(): Promise<boolean>;
+  /**
    * Stops a background video job at any state (Cancel on its banner): a read is killed, and a video the job added in
    * the last 30 s is removed with its partial files. `{}` once the job is gone, or was already.
    */
@@ -1921,6 +1965,8 @@ export interface VideoQueue {
   noSite?: boolean | null;
   /** True on a running queue that holds a grant to use your account (it shows Stop using my account). */
   usesAccount?: boolean;
+  /** True while the queue's notice is in the shade (or Android can't say): Transfers never clears its row then. */
+  noticeShowing?: boolean;
   /** What the queue was started with, so a plain Try again keeps it. */
   quality?: VideoQueueQuality;
   /** The audio settings an Audio queue started with, so a plain Try again keeps them. */
