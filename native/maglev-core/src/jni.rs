@@ -492,6 +492,23 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetHealth(
     reply(&mut env, &out)
 }
 
+/// `nativeSetTargetFree(bytes)`: the SAF target's free bytes in staging mode, -1 when not staging or unknown. Sent by
+/// Kotlin's storage guard pass so the resume admission reads the same smaller free space as the guard.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetTargetFree(
+    mut env: JNIEnv,
+    _class: JClass,
+    bytes: jlong,
+) -> jstring {
+    let out = guarded(|| {
+        with_engine(|e| {
+            e.set_target_free(bytes);
+            ok_empty()
+        })
+    });
+    reply(&mut env, &out)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeReleaseToHealth(
     mut env: JNIEnv,

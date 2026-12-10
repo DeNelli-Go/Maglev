@@ -446,6 +446,32 @@ pub fn space_at(_path: &Path) -> Option<Space> {
     None
 }
 
+/// True when `a` and `b` (or their nearest existing parents) are on the same file system, so writes to one use the
+/// other's free space. Unknown counts as the same: the resume admission then counts a writer it can't place, which
+/// can only hold a resume, never let one overcommit.
+#[cfg(unix)]
+pub fn same_volume(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fn dev(path: &Path) -> Option<u64> {
+        let mut p = path.to_path_buf();
+        while !p.exists() {
+            if !p.pop() {
+                return None;
+            }
+        }
+        std::fs::metadata(&p).ok().map(|m| m.dev())
+    }
+    match (dev(a), dev(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => true,
+    }
+}
+
+#[cfg(not(unix))]
+pub fn same_volume(_a: &Path, _b: &Path) -> bool {
+    true
+}
+
 pub fn state_name(s: State) -> &'static str {
     match s {
         State::None => "resolving",
@@ -1505,6 +1531,18 @@ pub struct Downloads {
     /// Free and total bytes the space checks read instead of the disk, so a test can put a volume in any state.
     #[cfg(test)]
     space_test: Mutex<Option<Space>>,
+    /// Held by every resume admission (torrents and link downloads) from reading free space and what the other
+    /// writers still need until the outcome is written, so two resumes, or a resume and a storage clear, can't both
+    /// pass against the same reading and together write past the reserve. Taken after the engine's tick lock and
+    /// before the meta or download-list locks, never the other way round.
+    admission: Mutex<()>,
+    /// Free bytes of the SAF target in staging mode, as Kotlin's storage guard last read them (`nativeSetTargetFree`);
+    /// -1 when not staging or unknown. Staged files are copied there on completion, so the smaller free space is what
+    /// a resume can count on, the same the guard reads.
+    target_free: std::sync::atomic::AtomicI64,
+    /// What unfinished torrents that write on their own still need on a folder's volume. Set by the engine once it
+    /// exists; unset (unit tests) counts nothing.
+    torrents_need: std::sync::OnceLock<Box<dyn Fn(&Path) -> u64 + Send + Sync>>,
 }
 
 impl Downloads {

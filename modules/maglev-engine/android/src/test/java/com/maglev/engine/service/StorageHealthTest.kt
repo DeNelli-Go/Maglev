@@ -89,6 +89,16 @@ class StorageHealthTest {
         assertEquals(listOf("a"), StorageHealth.recoveryTargets(list) { f -> free[f]?.let { it to small } })
     }
 
+    @Test fun pollClearsOnlyTorrentsThatFitTogether() {
+        val list = listOf(
+            t("a", health = StorageHealth.FULL, folder = "/data/a"),
+            t("b", health = StorageHealth.FULL, folder = "/data/a"),
+        )
+        // 600 MB left each: either alone leaves 1.1 GB free, both together would leave 500 MB (under the reserve).
+        val free = mapOf("/data/a" to 1700 * mb)
+        assertEquals(listOf("a"), StorageHealth.recoveryTargets(list) { f -> free[f]?.let { it to small } })
+    }
+
     @Test fun userPausedTorrentIsNotCountedAsPausedByUs() {
         val list = listOf(
             t("a", health = StorageHealth.FULL, pausedBy = StorageHealth.FULL),

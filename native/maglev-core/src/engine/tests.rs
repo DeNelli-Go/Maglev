@@ -240,7 +240,7 @@ fn rules_apply_promptly_to_other_torrents_while_a_move_runs() {
     // The copy frees space on the old folder, so the free-space poll may try to clear storage_full.
     // That must not restart the torrent mid-copy: it is refused and the tag stays.
     let busy = |r: Result<(), EngineError>| matches!(r, Err(e) if e.code == ErrorCode::Unsupported);
-    assert!(busy(engine.set_health(&mid, "")));
+    assert!(busy(engine.set_health(&mid, "").map(|_| ())));
     assert_eq!(
         engine.meta.lock().get(&mid).and_then(|m| m.health.clone()).as_deref(),
         Some(HEALTH_STORAGE_FULL),

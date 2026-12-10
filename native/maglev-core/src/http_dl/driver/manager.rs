@@ -41,6 +41,9 @@ impl Downloads {
             boost_test: AtomicBool::new(false),
             #[cfg(test)]
             space_test: Mutex::new(None),
+            admission: Mutex::new(()),
+            target_free: std::sync::atomic::AtomicI64::new(-1),
+            torrents_need: std::sync::OnceLock::new(),
         });
         me.restore();
         me

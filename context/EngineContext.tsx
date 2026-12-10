@@ -14,6 +14,8 @@ import {
   type DownloadSnapshot,
   type EngineResult,
   type EngineStatus,
+  type PausedBy,
+  type ResumeResult,
   type FilePriorityEntry,
   type FreeSpace,
   type Metadata,
@@ -39,7 +41,7 @@ import {
 } from '../utils/optimistic';
 import { sameJob, shareRows } from '../components/transfers/snapshots';
 import { router } from 'expo-router';
-import { notices, quickShareCopy } from '../constants/copy';
+import { notices, quickShareCopy, spaceCheckCopy } from '../constants/copy';
 import { OPEN_TORRENT_LABEL, resumableIds, resumeFailedOnFiles, resumeFailureNotice } from '../components/transfers/resumeRules';
 import { isAddableLink } from '../utils/addableLink';
 import { duplicateIsPendingRemoval, type PendingRow } from '../utils/pendingDuplicate';
@@ -156,6 +158,8 @@ interface EngineContextType {
   resumeTorrent: (id: string, onFilesHold?: () => void) => Promise<boolean>;
   pauseAll: () => Promise<void>;
   resumeAll: () => Promise<void>;
+  /** Says a resume was held as Storage full for room, with Free up space. For screens that call resumeAnyway directly. */
+  resumeHeldNotice: () => void;
   deleteTorrent: (id: string, deleteFiles: boolean) => Promise<boolean>;
   /**
    * Remove from the list and keep the files. The rows vanish at once; the engine delete runs after
@@ -241,7 +245,7 @@ interface EngineContextType {
 }
 
 type ActionKeys =
-  | 'checkClipboard' | 'clearClipboardMagnet' | 'pauseTorrent' | 'resumeTorrent' | 'pauseAll' | 'resumeAll'
+  | 'checkClipboard' | 'clearClipboardMagnet' | 'pauseTorrent' | 'resumeTorrent' | 'pauseAll' | 'resumeAll' | 'resumeHeldNotice'
   | 'deleteTorrent' | 'removeTorrents' | 'removeTransfers' | 'undoRemove' | 'dismissNotice' | 'showNotice'
   | 'startTorrent' | 'addTorrent' | 'resolveMetadata' | 'setFilePriority' | 'setFilePriorities' | 'reannounce'
   | 'getFreeSpace' | 'openLiveUpdateSettings' | 'getPieceBitfield' | 'getTorrentDetail' | 'watchDetail'
@@ -884,7 +888,10 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const beginTap = useCallback(
     (ids: string[], kind: PendingKind): number => {
       const group = ++groupSeq.current;
-      updatePending((m) => beginPending(m, ids, kind, group, Date.now()));
+      // A resume remembers each row's pausedBy, so a change to Storage full ends the pending state at once.
+      const pausedByOf: Record<string, PausedBy | null | undefined> = {};
+      if (kind === 'resume') for (const t of liveRef.current.torrents) pausedByOf[t.id] = t.pausedBy;
+      updatePending((m) => beginPending(m, ids, kind, group, Date.now(), kind === 'resume' ? pausedByOf : undefined));
       return group;
     },
     [updatePending]
@@ -899,6 +906,15 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [updatePending, showNotice]
   );
 
+  /** One notice for a resume the engine held as Storage full: it says why and opens Free up space. */
+  const showHeldNotice = useCallback(() => {
+    showNotice({
+      message: notices.engine.resumeNoSpace,
+      actionLabel: spaceCheckCopy.freeUp,
+      onAction: () => router.push('/free-space'),
+    });
+  }, [showNotice]);
+
   // Pause and resume taps per torrent: the call in flight, and the newest tap that came in meanwhile.
   const tapQueues = useRef(new Map<string, TapQueue>());
 
@@ -910,7 +926,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
    * so one failure shows one notice.
    */
   const sendTap = useCallback(
-    (id: string, kind: TapKind): Promise<{ res: EngineResult; last: boolean }> => {
+    (id: string, kind: TapKind): Promise<{ res: ResumeResult; last: boolean }> => {
       const group = beginTap([id], kind);
       return new Promise((resolve) => {
         const busy = tapQueues.current.get(id);
@@ -924,7 +940,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         tapQueues.current.set(id, q);
         void (async () => {
           let sent: TapKind | null = null;
-          let res: EngineResult = { ok: true };
+          let res: ResumeResult = { ok: true };
           while (q.want !== sent) {
             sent = q.want;
             try {
@@ -934,13 +950,15 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             }
           }
           tapQueues.current.delete(id);
-          endTap(q.group, res.ok);
+          // A held resume started nothing: drop its overlay now instead of showing a resume that never comes.
+          if (res.ok && res.held && sent === 'resume') updatePending((m) => dropGroup(m, q.group));
+          else endTap(q.group, res.ok);
           const lastWaiter = q.waiters[q.waiters.length - 1];
           for (const w of q.waiters) w({ res, last: w === lastWaiter });
         })();
       });
     },
-    [beginTap, endTap]
+    [beginTap, endTap, updatePending]
   );
 
   const pauseTorrent = useCallback(
@@ -971,9 +989,10 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             : { message: failure.message },
         );
       }
+      if (res.ok && res.held) showHeldNotice();
       return res.ok;
     },
-    [nameOf, sendTap, showNotice]
+    [nameOf, sendTap, showNotice, showHeldNotice]
   );
   const pauseAll = useCallback(async () => {
     const ids = liveRef.current.torrents
@@ -989,7 +1008,14 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const group = beginTap(ids, 'resume');
     const res = await maglevEngine.resumeAll();
     endTap(group, res.ok, notices.engine.resumeAllFailed);
-  }, [beginTap, endTap]);
+    if (res.ok && (res.held ?? 0) > 0) {
+      // Held rows stay PAUSED but now carry Storage full, which settles their overlay on the next poll; the notice
+      // says why. A row that was already Storage full (pausedBy unchanged) would wait out the timeout, so drop all
+      // overlays of this group when nothing else started.
+      if (!res.count) updatePending((m) => dropGroup(m, group));
+      showHeldNotice();
+    }
+  }, [beginTap, endTap, updatePending, showHeldNotice]);
 
   /** Drops rows the engine deleted from the engine list itself (React state too, unless away). */
   const dropFromLive = useCallback((gone: readonly string[]) => {
@@ -1299,12 +1325,13 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [addAfterPendingRemoval]
   );
   const downloadCall = useCallback(
-    async (label: string, call: () => Promise<EngineResult>) => {
+    async (label: string, call: () => Promise<ResumeResult>) => {
       const res = await call();
       if (!res.ok) showNotice({ message: res.debugMessage || notices.engine.downloadActionFailed(label), error: true });
+      else if (res.held) showHeldNotice();
       return res.ok;
     },
-    [showNotice]
+    [showNotice, showHeldNotice]
   );
   const pauseDownload = useCallback((id: string) => downloadCall('pause', () => maglevEngine.pauseDownload(id)), [downloadCall]);
   const resumeDownload = useCallback((id: string) => downloadCall('resume', () => maglevEngine.resumeDownload(id)), [downloadCall]);
@@ -1346,6 +1373,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       resumeTorrent,
       pauseAll,
       resumeAll,
+      resumeHeldNotice: showHeldNotice,
       deleteTorrent,
       removeTorrents,
       removeTransfers,
@@ -1380,7 +1408,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       refreshDownloadUrl,
     }),
     [
-      checkClipboard, clearClipboardMagnet, pauseTorrent, resumeTorrent, pauseAll, resumeAll, deleteTorrent,
+      checkClipboard, clearClipboardMagnet, pauseTorrent, resumeTorrent, pauseAll, resumeAll, showHeldNotice, deleteTorrent,
       removeTorrents, removeTransfers, undoRemove, dismissNotice, showNotice, startTorrent, addTorrent,
       resolveMetadata, setFilePriority, setFilePriorities, reannounce, getFreeSpace, openLiveUpdateSettings,
       getPieceBitfield, getTorrentDetail, watchDetail, startHttpStream, refreshPermissions, refreshTransfers, retryEngine,

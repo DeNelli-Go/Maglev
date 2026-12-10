@@ -108,8 +108,10 @@ object StorageHealthDriver {
             val own = (fs["freeBytes"] as? Number)?.toLong() ?: return@launch
             val total = (fs["totalBytes"] as? Number)?.toLong() ?: 0L
             // Staged copies need room on both volumes: the smaller free space is what writes can use.
-            val target = (fs["targetFreeBytes"] as? Number)?.toLong()
+            val target = stagingTargetFree(fs)
             val free = if (target != null) minOf(own, target) else own
+            // Rust admits a resume against the same smaller figure, so it needs the target's free bytes too.
+            EngineHost.setTargetFree(target ?: -1L)
             val next = StorageGuard.next(reserveBlocked, free, total)
             if (next != reserveBlocked) {
                 reserveBlocked = next
@@ -165,7 +167,8 @@ object StorageHealthDriver {
             lastFreePollAt = now
         }
         EngineHost.ioScope.launch {
-            val ids = StorageHealth.recoveryTargets(torrents, reserveBlocked, ::spaceOf)
+            val fs = EngineHost.freeSpace()
+            val ids = StorageHealth.recoveryTargets(torrents, reserveBlocked) { spaceOf(it, fs) }
             if (ids.isNotEmpty()) EngineHost.scope.launch { ids.forEach { EngineHost.setHealth(it, "") } }
         }
     }
@@ -204,8 +207,26 @@ object StorageHealthDriver {
      * ([StorageHealth.hasRoom], the engine's resume rule). False when unknown.
      */
     fun hasRoomFor(folder: String?, includedBytes: Long, progressBytes: Long): Boolean {
-        val (free, total) = folder?.let(::spaceOf) ?: return false
+        val fs = EngineHost.freeSpace()
+        val (free, total) = folder?.let { spaceOf(it, fs) } ?: return false
         return StorageHealth.hasRoom(free, total, includedBytes, progressBytes, reserveBlocked)
+    }
+
+    /** The SAF target's free bytes when [fs] (from [EngineHost.freeSpace]) is in staging mode and could read it, else null. */
+    private fun stagingTargetFree(fs: Map<String, Any?>): Long? =
+        if (fs["ok"] == true && fs["mode"] == "staging") (fs["targetFreeBytes"] as? Number)?.toLong() else null
+
+    /**
+     * Like [spaceOf], but a folder that is, or lives under, the staging folder gets the smaller of its own free space
+     * and the SAF target's: staged copies need room on both volumes. The total stays the folder's own.
+     */
+    private fun spaceOf(folder: String, fs: Map<String, Any?>): Pair<Long, Long>? {
+        val (free, total) = spaceOf(folder) ?: return null
+        val target = stagingTargetFree(fs) ?: return free to total
+        val staging = fs["path"] as? String ?: return free to total
+        val root = staging.trimEnd('/')
+        val under = folder == root || folder.startsWith("$root/")
+        return (if (under) minOf(free, target) else free) to total
     }
 
     /** Free and total bytes of the nearest existing parent of [folder], or null when they cannot be read. */

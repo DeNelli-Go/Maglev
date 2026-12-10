@@ -38,9 +38,10 @@ impl Downloads {
         tokio::task::block_in_place(|| self.space_of(&self.default_dir)).map(|s| s.total)
     }
 
-    /// Resume admission for one download (`rules::resume_fits_space`): what it still has to write must leave the
-    /// storage guard's reserve free on its folder's volume, the one the guard reads too. While the guard's
-    /// `storage_full` tag holds, the guard's release level counts instead, so the two agree.
+    /// Resume admission for one download (`rules::resume_fits_space`): what it still has to write, plus what the other
+    /// transfers on its volume will write on their own, must leave the storage guard's reserve free on its folder's
+    /// volume, the one the guard reads too. While the guard's `storage_full` tag holds, the guard's release level
+    /// counts instead, so the two agree. The caller holds `admission()` until it has written the outcome.
     pub(super) fn resume_has_room(&self, id: &str) -> bool {
         let Some((folder, size, held)) =
             self.inner.lock().records.get(id).map(|r| (PathBuf::from(&r.folder), r.size, r.held))
@@ -48,7 +49,58 @@ impl Downloads {
             return true;
         };
         let guard = self.blocked.lock().iter().any(|t| t == crate::scheduler::TAG_STORAGE_FULL);
-        resume_fits_space(size, held, self.space_of(&folder), guard)
+        let others = self.others_need(&folder, Some(id));
+        resume_fits_space(size, held, others, self.admission_space(&folder), guard)
+    }
+
+    /// The resume admission's lock (see the `admission` field). Never taken while holding the download list's lock.
+    pub(crate) fn admission(&self) -> parking_lot::MutexGuard<'_, ()> {
+        self.admission.lock()
+    }
+
+    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode, -1 when not staging or unknown.
+    pub fn set_target_free(&self, bytes: i64) {
+        self.target_free.store(bytes, Ordering::SeqCst);
+    }
+
+    /// Lets the resume admission of a link download count what torrents still need (the engine sets it once).
+    pub fn set_torrents_need(&self, f: Box<dyn Fn(&Path) -> u64 + Send + Sync>) {
+        let _ = self.torrents_need.set(f);
+    }
+
+    /// Free space a resume on `folder` can count on: its volume's, and in staging mode for a folder under the download
+    /// folder, no more than the SAF target's, where the files are copied when they finish. The storage guard reads
+    /// the same smaller free space.
+    pub(crate) fn admission_space(&self, folder: &Path) -> Option<Space> {
+        let s = self.space_of(folder)?;
+        let target = self.target_free.load(Ordering::SeqCst);
+        if target >= 0 && folder.starts_with(&self.default_dir) {
+            return Some(Space { free: s.free.min(target as u64), total: s.total });
+        }
+        Some(s)
+    }
+
+    /// What link downloads that write on their own (`writes_on_its_own`) still need on `folder`'s volume, leaving out
+    /// `exclude`. An unknown size counts as nothing, as in the admission of the download itself.
+    pub(crate) fn writers_need(&self, folder: &Path, exclude: Option<&str>) -> u64 {
+        let rows: Vec<(PathBuf, u64)> = self
+            .inner
+            .lock()
+            .records
+            .values()
+            .filter(|r| Some(r.id.as_str()) != exclude && writes_on_its_own(r.state))
+            .filter_map(|r| {
+                let need = r.size.map(|s| s.saturating_sub(r.held)).unwrap_or(0);
+                (need > 0).then(|| (PathBuf::from(&r.folder), need))
+            })
+            .collect();
+        rows.into_iter().filter(|(f, _)| same_volume(f, folder)).map(|(_, n)| n).sum()
+    }
+
+    /// Every other writer on `folder`'s volume: link downloads and torrents.
+    pub(super) fn others_need(&self, folder: &Path, exclude: Option<&str>) -> u64 {
+        let torrents = self.torrents_need.get().map(|f| f(folder)).unwrap_or(0);
+        self.writers_need(folder, exclude).saturating_add(torrents)
     }
 
     pub(super) fn is_offline(&self) -> bool {
@@ -265,5 +317,18 @@ impl Downloads {
 
     pub(super) fn state_of(&self, id: &str) -> Option<State> {
         self.inner.lock().records.get(id).map(|r| r.state)
+    }
+}
+
+/// Will a link download in `state` write without anyone tapping anything? Queued, resolving and downloading ones will,
+/// so will one paused by a rule other than storage (it goes on when the rule clears) and one in an error the
+/// auto-retry retries. One paused by you, or held for storage, goes through the resume admission before it writes, so
+/// it holds no room; finished, verifying and other errors write nothing.
+pub(crate) fn writes_on_its_own(state: State) -> bool {
+    match state {
+        State::Queued | State::Resolving | State::Downloading => true,
+        State::Paused(r) => r != PauseReason::User && r != PauseReason::Storage,
+        State::Error(e) => matches!(e, DlError::Network | DlError::Stalled),
+        _ => false,
     }
 }

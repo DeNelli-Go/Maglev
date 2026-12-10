@@ -215,20 +215,22 @@ impl Downloads {
     }
 
     /// "Resume anyway": exempt the download from the rule tags, then resume it.
-    pub fn resume_anyway(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+    /// Returns true when the resume admission held it as Storage full for room.
+    pub fn resume_anyway(self: &Arc<Self>, id: &str) -> Result<bool, EngineError> {
         self.state_of(id).ok_or_else(EngineError::not_found)?;
         self.update(id, |r, _| r.allowed_anyway = true);
-        self.resume(id)?;
+        let held = self.resume(id)?;
         // A download that is already queued or running only needs a governance pass.
         self.pump();
-        Ok(())
+        Ok(held)
     }
 
-    pub fn resume(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+    /// Returns true when the resume admission held it as Storage full for room, so the app can say why it didn't start.
+    pub fn resume(self: &Arc<Self>, id: &str) -> Result<bool, EngineError> {
         self.state_of(id).ok_or_else(EngineError::not_found)?;
         // A file already in the folder needs its answer first (`resolve_existing`); a resume must not skip it.
         if self.is_held(id) {
-            return Ok(());
+            return Ok(false);
         }
         {
             // Added with `paused: true` and its first link check not yet through: the check pauses it when it ends. The
@@ -237,12 +239,16 @@ impl Downloads {
             let _start = self.start_lock.lock();
             if matches!(self.state_of(id), Some(State::Resolving | State::Queued)) {
                 self.update(id, |r, _| r.start_paused = false);
-                return Ok(());
+                return Ok(false);
             }
         }
+        // The check and the step it allows run under the admission lock: another resume or a storage clear can't take
+        // the same room in between. Let go before the governance pass, which takes it itself.
+        let admission = self.admission();
         if matches!(self.state_of(id), Some(State::Paused(_))) {
             if self.resume_has_room(id) {
                 self.dispatch(id, Event::UserResume);
+                drop(admission);
                 self.pump();
             } else {
                 // No room above the storage reserve: it stays paused, now as Storage full, and writes nothing. It goes on
@@ -252,9 +258,10 @@ impl Downloads {
                     Event::UserResumeBlocked(PauseReason::Storage),
                     Some(crate::scheduler::TAG_STORAGE_FULL),
                 );
+                return Ok(true);
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Retry from an error. After `FILE_CHANGED` it is a restart: the old bytes belong to a different file.

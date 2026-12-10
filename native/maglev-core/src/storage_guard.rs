@@ -122,6 +122,22 @@ mod tests {
     }
 
     #[test]
+    fn resume_all_of_two_paused_torrents_starts_one_and_holds_the_other() {
+        let total = 16 * GIB; // reserve 500 MiB
+        let free = 2 * GIB;
+        let (a, b) = (GIB, GIB);
+        // Each fits alone against the same reading: 1 GiB left over.
+        assert!(resume_fits(a, free, total, false));
+        assert!(resume_fits(b, free, total, false));
+        // Resume all: the first goes, so the second counts it as another writer and is held. Together they would
+        // leave nothing, under the reserve the guard pauses at.
+        assert!(!resume_fits(b + a, free, total, false));
+        // Once the first has finished writing, the reading has dropped by what it wrote and it no longer counts: the
+        // second still doesn't fit (1 GiB free, 1 GiB to write).
+        assert!(!resume_fits(b, free - a, total, false));
+    }
+
+    #[test]
     fn shared_vectors_hold() {
         let raw = include_str!("../../../scripts/fixtures/storage-reserve-vectors.json");
         let v: serde_json::Value = serde_json::from_str(raw).expect("fixture parses");

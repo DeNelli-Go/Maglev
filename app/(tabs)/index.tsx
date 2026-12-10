@@ -151,6 +151,7 @@ export default function TransfersScreen() {
     resumeTorrent,
     pauseAll,
     resumeAll,
+    resumeHeldNotice,
     deleteTorrent,
     removeTransfers,
     // The notice banner is drawn by the global toast host in the root layout; here we only raise notices.
@@ -468,9 +469,10 @@ export default function TransfersScreen() {
     (id: string) => {
       void maglevEngine.resumeAnyway(id).then((res) => {
         if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
+        else if (res.held) resumeHeldNotice();
       });
     },
-    [showNotice],
+    [showNotice, resumeHeldNotice],
   );
   // A finished card's Open: the main file when there is one clear choice, else the detail screen (several videos).
   const onOpenTorrent = useCallback(

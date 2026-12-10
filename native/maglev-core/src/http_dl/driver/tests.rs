@@ -890,6 +890,35 @@ fn a_resume_in_the_band_under_the_reserve_stays_paused_as_storage_full_and_write
 }
 
 #[test]
+fn resume_all_of_two_paused_downloads_that_fit_one_at_a_time_starts_one_and_holds_the_other() {
+    let (rt, dir) = (rt(), tmp("resume_two"));
+    // Wi-Fi only keeps whatever is let go from downloading, so the states stay put for the asserts.
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free: one 1.5 GiB download leaves 1.5 GiB, two leave nothing.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    for id in ["dl_a", "dl_b"] {
+        put(&d, id, State::Paused(PauseReason::User), |r| {
+            r.paused_tag = Some("user".into());
+            r.size = Some(3 * GIB / 2);
+        });
+    }
+    // Resume all: one after the other against the same free space.
+    assert!(!d.resume("dl_a").unwrap(), "the first fits");
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Network)));
+    assert!(d.resume("dl_b").unwrap(), "the second counts the first and is held");
+    assert_eq!(d.state_of("dl_b"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_b").as_deref(), Some("storage_full"));
+    // The governance pass doesn't let it go while the first still needs its room.
+    d.set_blocked(&tags(&["wifi_only"]));
+    assert_eq!(d.state_of("dl_b"), Some(State::Paused(PauseReason::Storage)));
+    // Pausing the first gives its room back, and the pass lets the second go.
+    d.pause("dl_a").unwrap();
+    d.set_blocked(&tags(&["wifi_only"]));
+    assert_eq!(d.state_of("dl_b"), Some(State::Paused(PauseReason::Network)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_resume_with_the_reserve_left_over_goes_on() {
     let (rt, dir) = (rt(), tmp("resume_room"));
     let d = manager(&rt, &dir, &["wifi_only"]);

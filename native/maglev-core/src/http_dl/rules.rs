@@ -303,14 +303,15 @@ pub fn fits(size: Option<u64>, held: u64, free: Option<u64>) -> bool {
 }
 
 /// Resume admission for a paused download or torrent (`storage_guard::resume_fits`): what is still to write (`size`
-/// less `held`; an unknown size counts as nothing) must leave the storage guard's reserve free on `space`, the
-/// volume it writes to, with the guard's hysteresis while the guard's `storage_full` tag holds. Unknown free space
-/// lets it go, like [`fits`]. See handbook/engine-boundary.md, "Free space and admission".
-pub fn resume_fits_space(size: Option<u64>, held: u64, space: Option<Space>, guard_blocked: bool) -> bool {
+/// less `held`; an unknown size counts as nothing), plus `others`, what the other transfers on the same volume will
+/// still write on their own, must leave the storage guard's reserve free on `space`, the volume it writes to, with
+/// the guard's hysteresis while the guard's `storage_full` tag holds. Unknown free space lets it go, like [`fits`].
+/// See handbook/engine-boundary.md, "Free space and admission".
+pub fn resume_fits_space(size: Option<u64>, held: u64, others: u64, space: Option<Space>, guard_blocked: bool) -> bool {
     let Some(s) = space else {
         return true;
     };
-    let need = size.map(|z| z.saturating_sub(held)).unwrap_or(0);
+    let need = size.map(|z| z.saturating_sub(held)).unwrap_or(0).saturating_add(others);
     crate::storage_guard::resume_fits(need, s.free, s.total, guard_blocked)
 }
 
@@ -1077,14 +1078,16 @@ mod tests {
         // 64 GiB volume: the reserve is the 1 GiB cap. 1.5 GiB free, 800 MiB still to write: 736 MiB left over.
         let space = Some(Space { free: 1536 * mib, total: 64 * gib });
         assert!(fits(Some(800 * mib), 0, space.map(|s| s.free)), "the engine floor alone would let it write");
-        assert!(!resume_fits_space(Some(800 * mib), 0, space, false));
+        assert!(!resume_fits_space(Some(800 * mib), 0, 0, space, false));
         // Bytes already held count: 300 MiB left to write leaves 1.2 GiB, over the reserve.
-        assert!(resume_fits_space(Some(800 * mib), 500 * mib, space, false));
+        assert!(resume_fits_space(Some(800 * mib), 500 * mib, 0, space, false));
         // Unknown size: only the reserve itself must be free.
-        assert!(resume_fits_space(None, 0, space, false));
-        assert!(!resume_fits_space(None, 0, Some(Space { free: gib - 1, total: 64 * gib }), false));
+        assert!(resume_fits_space(None, 0, 0, space, false));
+        assert!(!resume_fits_space(None, 0, 0, Some(Space { free: gib - 1, total: 64 * gib }), false));
         // Unknown free space lets it go.
-        assert!(resume_fits_space(Some(800 * mib), 0, None, true));
+        assert!(resume_fits_space(Some(800 * mib), 0, 0, None, true));
+        // What other transfers will still write counts too: the same 300 MiB fits alone, not after another 900 MiB.
+        assert!(!resume_fits_space(Some(800 * mib), 500 * mib, 900 * mib, space, false));
     }
 
     // ---- redirects to the local network ----

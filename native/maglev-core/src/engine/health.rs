@@ -1,6 +1,7 @@
 //! File health: probing the files on disk, judging them and the user's answers.
 
 use super::*;
+use super::control::Admitted;
 
 impl MaglevEngine {
     // ---- health: files, storage, no peers ----------------------------
@@ -355,7 +356,11 @@ impl MaglevEngine {
     }
 
     /// `nativeSetHealth`: `tag` is a health tag, or `""` to clear it.
-    pub fn set_health(self: &Arc<Self>, id: &str, tag: &str) -> Result<(), EngineError> {
+    /// Clearing `storage_full` goes through the resume admission like a Resume: without room for this torrent and the
+    /// other writers on its volume the tag stays and the answer says `held`. Kotlin's free-space poll asks only for
+    /// torrents that fit together; this check, under the admission lock, is what makes that hold when a resume or
+    /// another clear lands between its reading and this call.
+    pub fn set_health(self: &Arc<Self>, id: &str, tag: &str) -> Result<Admitted, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         // A moving torrent is paused by the move and its files are being copied. Clearing a full disk
         // here would restart it in the middle of the copy (the copy frees space on the source).
@@ -389,6 +394,16 @@ impl MaglevEngine {
         if restart_lock.is_some() {
             self.reject_if_moving(&id)?;
         }
+        let clearing_full = tag.is_empty()
+            && self.meta.lock().get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_STORAGE_FULL));
+        let admission = clearing_full.then(|| self.downloads.admission());
+        if clearing_full {
+            if let Some(hh) = &h {
+                if !self.torrent_resume_has_room(&id, hh) {
+                    return Ok(Admitted { held: true });
+                }
+            }
+        }
         let previous: Option<String> = self
             .meta
             .lock()
@@ -400,6 +415,7 @@ impl MaglevEngine {
                 before
             })
             .flatten();
+        drop(admission);
 
         if tag.is_empty() {
             match previous.as_deref() {
@@ -433,7 +449,7 @@ impl MaglevEngine {
         // tick_soon takes the tick lock itself.
         drop(restart_lock);
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
-        Ok(())
+        Ok(Admitted { held: false })
     }
 
     /// `nativeReleaseToHealth`: hands a user-paused torrent with a storage health tag (SD card gone, disk full)

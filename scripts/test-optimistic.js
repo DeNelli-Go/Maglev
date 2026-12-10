@@ -144,6 +144,17 @@ async function main() {
     check('isSettled remove', isSettled(undefined, { kind: 'remove' }) && !isSettled(row('x', 'PAUSED'), { kind: 'remove' }));
   }
 
+  // ---- a resume the engine held as Storage full settles on the pausedBy change
+  {
+    const m = beginPending(EMPTY_PENDING, ['b'], 'resume', 4, 1000, { b: 'user' });
+    check('held resume: remembers pausedBy at the tap', m.b.pausedByAtTap === 'user');
+    check('held resume: still user-paused is not settled', !isSettled(row('b', 'PAUSED', { pausedBy: 'user' }), m.b));
+    check('held resume: storage_full settles it', isSettled(row('b', 'PAUSED', { pausedBy: 'storage_full' }), m.b));
+    const confirmed = confirmGroup(m, 4);
+    check('held resume: settlePending drops it', Object.keys(settlePending(confirmed, [row('b', 'PAUSED', { pausedBy: 'storage_full' })], 1100, T)).length === 0);
+    check('resume without a remembered pausedBy keeps the old rule', !isSettled(row('b', 'PAUSED', { pausedBy: 'storage_full' }), { kind: 'resume' }));
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }

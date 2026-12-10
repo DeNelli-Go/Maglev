@@ -149,6 +149,12 @@ PollAtReserve == DESIGN /= "pollFloor"
 HeldAfterUnpause == pausedBy = "user" \/ (RepauseHeld /\ fullHeld)
 \* A resume of a downloading transfer that finds room short of "enough".
 ResumeShort == phase = "downloading" /\ room /= "enough"
+\* The room check runs unless nobody paused or held the transfer (no paused_by, no storage_full hold): the planner
+\* starts that one anyway, so the tap changes nothing it would write. The code skips the check on that meta state
+\* alone, read under the same lock as the change, never on whether librqbit is running.
+ResumeStarts == pausedBy /= "none" \/ fullHeld
+\* A resume that would start a downloading transfer without room for it.
+ShortStart == ResumeStarts /\ ResumeShort
 
 Init ==
   /\ phase = "downloading"
@@ -229,33 +235,39 @@ YouPause ==
 \* The user taps Resume (without override). With room, it clears paused_by (and a storage_full
 \* hold) and the next tick decides. Without room, it stays paused as storage_full, held by its
 \* health tag, and writes nothing.
+\* A held resume also pauses librqbit at once (hold_for_room, then ensure_paused), like your pause: a rule's pause
+\* the tick has written but not yet carried out must not leave the transfer running past the hold.
 ResumeOutcome ==
-  IF ResumeChecks /\ ResumeShort
-    THEN pausedBy' = "storage_full" /\ fullHeld' = TRUE
-    ELSE pausedBy' = "none" /\ fullHeld' = FALSE
+  IF ResumeChecks /\ ShortStart
+    THEN pausedBy' = "storage_full" /\ fullHeld' = TRUE /\ running' = FALSE
+    ELSE pausedBy' = "none" /\ fullHeld' = FALSE /\ running' = running
 
+\* Resume is offered on a transfer you paused, one held as Storage full, and one a rule holds (the planner pauses
+\* that one again on its next tick while the rule applies). The last two are checked with SPACE (ResumeSpace.cfg):
+\* without it no hold exists, and a resume of a rule's pause only does what the next tick does anyway, while
+\* doubling the time of the temporal check in TransferRules.cfg.
 YouResume ==
-  /\ userPaused
+  /\ (userPaused \/ (SPACE /\ (fullHeld \/ pausedBy \in AllBlocks)))
   /\ userPaused' = FALSE
   /\ ResumeOutcome
-  /\ shortResume' = ResumeShort
+  /\ shortResume' = ShortStart
   /\ owed' = TRUE
   /\ TouchedAfterTap
   /\ kick' = (kick \/ KickAfter(FALSE))
-  /\ UNCHANGED <<phase, running, allowedAnyway, allowedAnywaySeeding, blocks, tick, planAct, planRun, planBy, maint, MoveVars, room>>
+  /\ UNCHANGED <<phase, allowedAnyway, allowedAnywaySeeding, blocks, tick, planAct, planRun, planBy, maint, MoveVars, room>>
 
 \* The user taps "Resume anyway": sets allowed_anyway (and remembers if already seeding), and the next tick decides.
 YouResumeAnyway ==
   /\ ~running
   /\ userPaused' = FALSE
   /\ ResumeOutcome
-  /\ shortResume' = ResumeShort
+  /\ shortResume' = ShortStart
   /\ allowedAnyway' = TRUE
   /\ allowedAnywaySeeding' = (phase = "seeding")
   /\ owed' = TRUE
   /\ TouchedAfterTap
   /\ kick' = (kick \/ KickAfter(FALSE))
-  /\ UNCHANGED <<phase, running, blocks, tick, planAct, planRun, planBy, maint, MoveVars, room>>
+  /\ UNCHANGED <<phase, blocks, tick, planAct, planRun, planBy, maint, MoveVars, room>>
 
 \* A running download finishes. The next tick sees it.
 DownloadFinishes ==

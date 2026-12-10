@@ -84,17 +84,29 @@ object StorageHealth {
      * FreeSpacePoll: storage_full torrents whose folder now has room ([hasRoom]). [space] returns the folder's free and
      * total bytes, or null when unknown. A torrent being moved is skipped: the copy frees space on the old folder, and
      * the move starts the torrent again itself when it ends. The engine refuses the call anyway; skipping it saves a
-     * round trip.
+     * round trip. The torrents let go in one pass must fit together: each later torrent sees the free space less what
+     * the earlier ones still need. The engine re-checks every clear under its own lock; this stops one poll from asking
+     * to clear several that cannot all fit.
      */
     fun recoveryTargets(
         torrents: List<HealthTorrent>,
         guardBlocked: Boolean = false,
         space: (String) -> Pair<Long, Long>?,
-    ): List<String> =
-        torrents.filter { it.health == FULL && it.state != MOVING }.filter { t ->
-            val (free, total) = t.folder?.let(space) ?: return@filter false
-            hasRoom(free, total, t.includedBytes, t.progressBytes, guardBlocked)
-        }.map { it.id }
+    ): List<String> {
+        val taken = ArrayList<String>()
+        var reserved = 0L
+        for (t in torrents) {
+            if (t.health != FULL || t.state == MOVING) continue
+            val (free, total) = t.folder?.let(space) ?: continue
+            // Each torrent that fits alone must also fit after the ones already let go in this pass, or one poll would
+            // release several that cannot all be written. Subtracting from every volume is conservative on purpose.
+            if (hasRoom(maxOf(0L, free - reserved), total, t.includedBytes, t.progressBytes, guardBlocked)) {
+                taken.add(t.id)
+                reserved += remainingNeed(t.includedBytes, t.progressBytes)
+            }
+        }
+        return taken
+    }
 
     fun countPaused(torrents: List<HealthTorrent>, tag: String): Int =
         torrents.count { it.health == tag && it.pausedBy != "user" }

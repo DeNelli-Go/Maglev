@@ -1722,6 +1722,7 @@ object EngineHost {
         val list = call { NativeCore.nativeListTorrents() }
         if (!isOk(list)) return list
         var n = 0
+        var heldForRoom = 0
         val torrentRows = Json.list(list["torrents"])
         val downloadRows = Json.list(list["downloads"])
         // From the notification or the tile, only what Pause all stopped starts. When none of that is still paused (the
@@ -1757,8 +1758,9 @@ object EngineHost {
                     // Resume refuses while the SD card is gone and takes a full disk as freed. Hand the torrent
                     // back to its storage tag instead, so it starts by itself when the card or the space is back.
                     call { NativeCore.nativeReleaseToHealth(id) }
-                } else if (isOk(call { NativeCore.nativeResume(id) })) {
-                    n++
+                } else {
+                    val res = call { NativeCore.nativeResume(id) }
+                    if (isOk(res)) { if (res["held"] == true) heldForRoom++ else n++ }
                 }
             }
         }
@@ -1766,13 +1768,14 @@ object EngineHost {
             if (d["state"] == "paused" && (d["paused_by"] == null || d["paused_by"] == "user")) {
                 val id = d["id"] as? String ?: continue
                 if (only != null && DownloadNoticeModel.keyOfDownload(id) !in only) continue
-                if (isOk(call { NativeCore.nativeResumeDownload(id) })) n++
+                val res = call { NativeCore.nativeResumeDownload(id) }
+                if (isOk(res)) { if (res["held"] == true) heldForRoom++ else n++ }
             }
         }
         // Pause all's set is used up either way: what it stopped has started, or was handed back to its rule.
         savePausedByAll(emptySet())
         pollNow()
-        return linkedMapOf("ok" to true, "count" to n)
+        return linkedMapOf("ok" to true, "count" to n, "held" to heldForRoom)
     }
 
     /** Turns an https .torrent URL into a local file path. Returns (source, failure). */
@@ -2096,6 +2099,12 @@ object EngineHost {
         if (!initialized) return
         send("storage_full", !blocked, false)
         if (setBlock("storage_full", blocked, null)) emitBlocks()
+    }
+
+    /** Tells the engine the SAF target's free bytes (-1 when none or unknown). Does nothing before the engine is up. */
+    fun setTargetFree(bytes: Long) {
+        if (!initialized) return
+        call { NativeCore.nativeSetTargetFree(bytes) }
     }
 
     /** Kept so an engine restart or a forced governance pass sends the current state again. */

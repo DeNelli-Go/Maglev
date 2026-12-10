@@ -93,6 +93,8 @@ export const notices = {
     resumeFailed: (label: string | number) => `Couldn't resume ${toName(label)}. Try again.`,
     pauseAllFailed: "Couldn't pause all. Try again.",
     resumeAllFailed: "Couldn't resume all. Try again.",
+    /** A resume the engine held as Storage full because the room for what is left isn't there. */
+    resumeNoSpace: 'Not enough space to resume. Free up space.',
     downloadActionFailed: (verb: string | number) => `Couldn't ${toName(verb)}. Try again.`,
   },
   /** Multi-select actions on Transfers. */

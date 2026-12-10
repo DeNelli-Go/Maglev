@@ -1157,6 +1157,11 @@ impl MaglevEngine {
         });
 
         let _ = debrid_host.engine.set(Arc::downgrade(&engine));
+        // A link download's resume admission counts what torrents on its volume still write on their own.
+        let weak = Arc::downgrade(&engine);
+        engine.downloads.set_torrents_need(Box::new(move |folder| {
+            weak.upgrade().map(|e| e.torrent_writers_need(folder, None)).unwrap_or(0)
+        }));
         engine.start_debrid_loop();
         engine.restore_priorities();
         engine.restore_limits();
@@ -1293,8 +1298,14 @@ impl MaglevEngine {
         self.downloads.pause(id)
     }
 
-    pub fn resume_download(&self, id: &str) -> Result<(), EngineError> {
-        self.downloads.resume(id)
+    pub fn resume_download(&self, id: &str) -> Result<control::Admitted, EngineError> {
+        self.downloads.resume(id).map(|held| control::Admitted { held })
+    }
+
+    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode (-1 when not staging or unknown), so the
+    /// resume admission reads the same smaller free space as Kotlin's storage guard.
+    pub fn set_target_free(&self, bytes: i64) {
+        self.downloads.set_target_free(bytes);
     }
 
     /// The answer for a download that waits on a file already in its folder (Keep file, Download again, Continue, Start over).
@@ -1307,8 +1318,8 @@ impl MaglevEngine {
         self.downloads.resolve_existing(id, action)
     }
 
-    pub fn resume_download_anyway(&self, id: &str) -> Result<(), EngineError> {
-        self.downloads.resume_anyway(id)
+    pub fn resume_download_anyway(&self, id: &str) -> Result<control::Admitted, EngineError> {
+        self.downloads.resume_anyway(id).map(|held| control::Admitted { held })
     }
 
     pub fn retry_download(&self, id: &str) -> Result<(), EngineError> {

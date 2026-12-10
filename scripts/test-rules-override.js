@@ -37,7 +37,7 @@ function check(name, ok) {
 
 for (const fn of ['resumeAnyway', 'resumeDownloadAnyway']) {
   check(`module exposes ${fn}`, new RegExp(`AsyncFunction\\("${fn}"\\)`).test(mod));
-  check(`TS interface declares ${fn}`, new RegExp(`${fn}\\(id: string\\): Promise<EngineResult>`).test(types));
+  check(`TS interface declares ${fn}`, new RegExp(`${fn}\\(id: string\\): Promise<(EngineResult|ResumeResult)>`).test(types));
   check(`bridge implements ${fn}`, new RegExp(`public ${fn}\\(`).test(bridge));
   check(`mock engine implements ${fn}`, new RegExp(`public async ${fn}\\(`).test(mock));
 }
