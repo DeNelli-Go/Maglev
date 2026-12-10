@@ -324,6 +324,21 @@ export function webViewAvailable(): boolean {
   }
 }
 
+/**
+ * Asks Kotlin to probe the WebView again on the main thread, even after a load failure was kept, and clears the kept
+ * answer on both sides when it now works. Resolves the fresh answer; never throws.
+ */
+export async function recheckWebView(): Promise<boolean> {
+  try {
+    if (typeof Native?.recheckWebView !== 'function') return webViewAvailable();
+    const ok = (await Native.recheckWebView()) === true;
+    if (ok) viewFailed = false;
+    return ok;
+  } catch {
+    return webViewAvailable();
+  }
+}
+
 /** A browser view reported that its WebView couldn't be made in this run (native keeps the same answer). */
 let viewFailed = false;
 const webViewListeners = new Set<() => void>();
@@ -347,13 +362,25 @@ function markNoWebView() {
 export function useWebViewAvailable(): boolean {
   const [ok, setOk] = React.useState(webViewAvailable);
   React.useEffect(() => {
+    let alive = true;
     const recheck = () => setOk(webViewAvailable());
+    // A kept failure is asked again on the main thread when Maglev returns to the front.
+    const reprobe = () => {
+      if (webViewAvailable()) return;
+      void recheckWebView().then((v) => {
+        if (alive && v) setOk(true);
+      });
+    };
     webViewListeners.add(recheck);
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') recheck();
+      if (s === 'active') {
+        recheck();
+        reprobe();
+      }
     });
     recheck();
     return () => {
+      alive = false;
       webViewListeners.delete(recheck);
       sub.remove();
     };

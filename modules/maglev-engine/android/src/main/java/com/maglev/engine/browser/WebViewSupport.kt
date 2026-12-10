@@ -84,6 +84,25 @@ object WebViewSupport {
     }
 
     /**
+     * Main thread, when the app comes back to the front. Asks again even after a kept load failure: the person may have
+     * turned the WebView's app back on without closing Maglev, and a fresh `CookieManager.getInstance()` then works. A
+     * probe that still fails leaves the old answer in place. Never throws.
+     */
+    fun recheck(): Boolean {
+        return try {
+            val before = known
+            if (before == true) return true
+            if (!hasProvider()) return false
+            known = null
+            val ok = probe()
+            if (!ok && known == null) known = before
+            ok
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
      * The browser view couldn't make its WebView. Kept for the process: the screens show "The browser can't open" until
      * Maglev is closed and opened again.
      */

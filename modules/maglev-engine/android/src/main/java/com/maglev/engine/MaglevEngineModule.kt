@@ -745,6 +745,14 @@ class MaglevEngineModule : Module() {
         // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
         Function("webViewAvailable") { WebViewSupport.available(context) }
 
+        // Asks the WebView again on the main thread, even after a kept load failure, so turning the WebView's app back
+        // on and returning to Maglev brings the browser back without closing the app. Resolves the fresh answer.
+        AsyncFunction("recheckWebView") { promise: Promise ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                promise.resolve(try { WebViewSupport.recheck() } catch (_: Throwable) { false })
+            }
+        }
+
         // Opens the system page of Chrome or Android System WebView (whichever is installed), else the list of apps.
         AsyncFunction("openWebViewSettings") { promise: Promise ->
             val c = context
