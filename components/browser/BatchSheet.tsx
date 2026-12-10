@@ -57,8 +57,14 @@ export function BatchSheet({ items, onClose, onStart }: { items: FoundItem[] | n
             onPress={() => {
               if (startedRef.current) return;
               startedRef.current = true;
-              onStart(list);
-              onClose();
+              try {
+                onStart(list);
+                onClose();
+              } catch (e) {
+                // A throw from the caller must not leave Start dead.
+                startedRef.current = false;
+                throw e;
+              }
             }}
           />
         </View>

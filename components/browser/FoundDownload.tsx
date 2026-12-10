@@ -232,39 +232,52 @@ export function FoundDownloadSheet({
   const start = async () => {
     if (startedRef.current) return;
     startedRef.current = true;
+    // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
+    const mine = token.current;
     setPhase('adding');
     setMessage(null);
-    const clean = sanitizeFileName(name.trim());
-    const edited = name.trim() !== '' && clean !== (probe?.name ?? t.name);
-    const headers = await downloadHeaders(t);
-    const categoryId = !folder && sortEnabled ? categoryIdForFolder(sortFolders, previewFolder) : null;
-    const explicitCategoryId = categoryId && categoryId !== 'other' ? categoryId : null;
-    const res = await startDownload(t.url, {
-      headers,
-      ...partsSegments(),
-      ...pageUrlOption(t.pageUrl),
-      ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
-      ...(edited ? { name: clean } : {}),
-      ...(folder ? { folder } : {}),
-      sort: !folder && sortEnabled,
-      ...(explicitCategoryId ? { category: explicitCategoryId } : {}),
-    });
-    if (res.ok) {
-      haptic('commit');
-      // Close first: the sheet is a Modal (its own window), so a notice raised while it is still up is hidden under it.
-      onClose();
-      afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers, actionLabel: foundTray.view, onAction: () => onView?.(res.id) }, 5000));
-      return;
+    try {
+      const clean = sanitizeFileName(name.trim());
+      const edited = name.trim() !== '' && clean !== (probe?.name ?? t.name);
+      const headers = await downloadHeaders(t);
+      if (mine !== token.current) return;
+      const categoryId = !folder && sortEnabled ? categoryIdForFolder(sortFolders, previewFolder) : null;
+      const explicitCategoryId = categoryId && categoryId !== 'other' ? categoryId : null;
+      const res = await startDownload(t.url, {
+        headers,
+        ...partsSegments(),
+        ...pageUrlOption(t.pageUrl),
+        ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
+        ...(edited ? { name: clean } : {}),
+        ...(folder ? { folder } : {}),
+        sort: !folder && sortEnabled,
+        ...(explicitCategoryId ? { category: explicitCategoryId } : {}),
+      });
+      if (mine !== token.current) return;
+      if (res.ok) {
+        haptic('commit');
+        // Close first: the sheet is a Modal (its own window), so a notice raised while it is still up is hidden under it.
+        onClose();
+        afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers, actionLabel: foundTray.view, onAction: () => onView?.(res.id) }, 5000));
+        return;
+      }
+      if (res.code === 'DUPLICATE') {
+        onClose();
+        afterSheetCloses(() => showNotice({ message: notices.addDownload.duplicate }));
+        return;
+      }
+      haptic('fail');
+      setMessage(res.debugMessage || notices.inline.startDownloadFailed);
+      startedRef.current = false;
+      setPhase('ready');
+    } catch {
+      // Any throw must leave Start usable again, unless the sheet moved on while it ran.
+      if (mine !== token.current) return;
+      haptic('fail');
+      setMessage(notices.inline.startDownloadFailed);
+      startedRef.current = false;
+      setPhase('ready');
     }
-    if (res.code === 'DUPLICATE') {
-      onClose();
-      afterSheetCloses(() => showNotice({ message: notices.addDownload.duplicate }));
-      return;
-    }
-    haptic('fail');
-    setMessage(res.debugMessage || notices.inline.startDownloadFailed);
-    startedRef.current = false;
-    setPhase('ready');
   };
 
   // A file that matches the download waiting for a link: the file's name, host and size, and one button. No Start, no
