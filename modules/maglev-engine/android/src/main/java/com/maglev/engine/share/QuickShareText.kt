@@ -20,6 +20,17 @@ object QuickShareText {
     const val SERVER_BUSY = "The server is busy"
     const val COULD_NOT_CHECK = "Couldn't check this link"
     const val TRY_AGAIN = "Try again"
+    const val PASTE_ANOTHER = "Paste another link"
+
+    /** The card's title over a share link's own words (`SHARE_*`, http_dl/share_link.rs), short enough for one line. */
+    fun shareTitle(code: String): String = when (code) {
+        "SHARE_PRIVATE" -> "Private file"
+        "SHARE_QUOTA" -> "Too many downloads today"
+        "SHARE_NOT_A_FILE" -> "Not a download"
+        "SHARE_FOLDER" -> "A folder, not a file"
+        "SHARE_GONE" -> "Couldn't find the file"
+        else -> "Couldn't find the file"
+    }
     const val NO_LINK = "No link in what you shared"
     const val COPY_DETAILS = "Copy details"
     const val DETAILS_COPIED = "Copied. Paste it into your bug report."

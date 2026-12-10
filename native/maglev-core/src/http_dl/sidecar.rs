@@ -62,13 +62,15 @@ pub struct Sidecar {
     pub origin: Option<String>,
 }
 
-/// `scheme://host[:port]/path`: no user name, password, query or fragment. A string that is not a URL is cut at the
-/// first `?` or `#`.
+/// `scheme://host[:port]/path`: no user name, password, query or fragment, except the file id of a share link
+/// (`share_link::file_id_query`). A string that is not a URL is cut at the first `?` or `#`.
 pub fn safe_url(url: &str) -> String {
     match reqwest::Url::parse(url) {
         Ok(u) if u.host_str().is_some() => {
             let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
-            format!("{}://{}{}{}", u.scheme(), u.host_str().unwrap_or(""), port, u.path())
+            // A share link that names its file in the query keeps that part, so two files stay two downloads.
+            let id = super::share_link::file_id_query(url).map(|q| format!("?{q}")).unwrap_or_default();
+            format!("{}://{}{}{}{}", u.scheme(), u.host_str().unwrap_or(""), port, u.path(), id)
         }
         _ => url.split(['?', '#']).next().unwrap_or("").to_string(),
     }
@@ -320,6 +322,24 @@ mod tests {
             assert!(!json.contains(bad), "{bad}");
         }
         assert_eq!(safe_url("u?x=1"), "u");
+    }
+
+    #[test]
+    fn a_share_link_keeps_the_id_that_names_its_file() {
+        let (a, b) = ("1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ", "1h6wQX7ATSJDOSWFEjHPmv_nukJzZD_zZ30Jvy6XNiTE");
+        let open = |id: &str| safe_url(&format!("https://drive.google.com/open?id={id}&usp=sharing"));
+        assert_eq!(open(a), format!("https://drive.google.com/open?id={a}"));
+        assert_ne!(open(a), open(b));
+        // An id already in the path is not repeated.
+        assert_eq!(
+            safe_url(&format!("https://drive.google.com/file/d/{a}/view?usp=sharing")),
+            format!("https://drive.google.com/file/d/{a}/view")
+        );
+        assert_eq!(safe_url("https://mediafire.com/?k4makp2pk726bmb"), "https://mediafire.com/?k4makp2pk726bmb");
+        // OneDrive keeps the file's resid and never the signed authkey.
+        let od = safe_url("https://onedrive.live.com/download?resid=5BCA119EAD23B144!1138&authkey=!AB");
+        assert_eq!(od, "https://onedrive.live.com/download?resid=5BCA119EAD23B144%211138");
+        assert_ne!(od, safe_url("https://onedrive.live.com/download?resid=5BCA119EAD23B144!1139&authkey=!AB"));
     }
 
     #[test]

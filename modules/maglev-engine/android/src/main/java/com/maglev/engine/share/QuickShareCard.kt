@@ -33,6 +33,8 @@ enum class CardAction {
     SIGN_IN, TRY_ACCOUNT, OPEN_OPTIONS, OTHER_WAYS, PRIVATE_SETTINGS, ASK_YES, ASK_NO,
     // Change, beside the Ask each time hint a card shows when Download right away is on.
     CHANGE_SETTINGS,
+    // Paste another link, on a cloud share link with no file behind it: opens Add a link.
+    PASTE_ANOTHER,
 }
 
 enum class Glyph { MAGNET, FILE, PAGE, WARNING }

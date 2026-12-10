@@ -286,6 +286,13 @@ export type EngineErrorCode =
   | 'STREAM_LIVE'
   | 'STREAM_UNSUPPORTED'
   | 'MUX_FAILED'
+  /** Google Drive, MediaFire and OneDrive share links: private, Drive's quota, a Docs file, a folder, deleted, a page Maglev can't read. */
+  | 'SHARE_PRIVATE'
+  | 'SHARE_QUOTA'
+  | 'SHARE_NOT_A_FILE'
+  | 'SHARE_FOLDER'
+  | 'SHARE_GONE'
+  | 'SHARE_CHANGED'
   /** Video sites (prototype). */
   | 'SITE_NOT_SUPPORTED'
   | 'SITE_NEEDS_LOGIN'
@@ -793,7 +800,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED' | 'SHARE_PRIVATE' | 'SHARE_QUOTA' | 'SHARE_NOT_A_FILE' | 'SHARE_FOLDER' | 'SHARE_GONE' | 'SHARE_CHANGED'
   >;
   message: string;
   httpStatus?: number | null;

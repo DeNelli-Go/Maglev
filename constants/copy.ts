@@ -1198,6 +1198,8 @@ export const quickShareCopy = {
   /** The card got no usable answer (no network, an error, or 5 s passed). It is not a claim that the link is a page. */
   couldNotCheck: "Couldn't check this link",
   tryAgain: 'Try again',
+  /** A cloud share link with no file behind it (a folder, a private or deleted file): opens Add a link. */
+  pasteAnother: 'Paste another link',
   noLink: 'No link in what you shared',
   copyDetails: 'Copy details',
   detailsCopied: 'Copied. Paste it into your bug report.',
@@ -2325,6 +2327,8 @@ export const recognisedCopy = {
   video: (site: string) => `${site} video`,
   post: (site: string) => `${site} post`,
   song: (site: string) => `${site} song`,
+  /** A cloud share link Maglev downloads as a file: "Google Drive file", "MediaFire folder". */
+  share: (site: string, folder: boolean) => `${site} ${folder ? 'folder' : 'file'}`,
   songs: (site: string) => `${site} album or playlist`,
   /** A music site's artist page, which lists the artist's songs. */
   artist: (site: string) => `${site} artist`,

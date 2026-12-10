@@ -6,6 +6,7 @@
 //! - `sidecar`: the resume record beside the `.part` file.
 //! - `stream`: HLS and DASH downloads: playlist parsers, plan, segment fetching.
 //! - `redirect`: following redirects by hand, one cookie per hop.
+//! - `share_link`: Google Drive, MediaFire and OneDrive share links, read to the file's own address.
 //! - `driver`: reqwest, files, the persisted list and the governance pass.
 
 pub mod content_disposition;
@@ -14,6 +15,7 @@ pub mod existing;
 pub mod machine;
 pub mod redirect;
 pub mod rules;
+pub mod share_link;
 pub mod sidecar;
 pub mod stream;
 
