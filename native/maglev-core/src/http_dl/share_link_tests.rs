@@ -587,6 +587,25 @@ mod wire {
         assert_eq!(hop_cookie(Some(&given), &mf, &jar, &url("https://drive.usercontent.google.com/x")), None);
     }
 
+    #[test]
+    fn a_hops_cookie_puts_the_jar_first_and_drops_a_browser_cookie_the_jar_replaced() {
+        let link = ShareLink::MediaFire(url("https://www.mediafire.com/file/abcdefg/a.zip/file"));
+        let given = CookiePicker::for_link(
+            "https://www.mediafire.com/file/abcdefg/a.zip/file",
+            Some("session=old; theme=dark"),
+            &[],
+        );
+        let mut h = HeaderMap::new();
+        h.append(SET_COOKIE, HeaderValue::from_static("session=fresh; Path=/"));
+        h.append(SET_COOKIE, HeaderValue::from_static("token=1; Path=/"));
+        let mut jar = Jar::default();
+        let at = url("https://www.mediafire.com/x");
+        jar.take(&at, &h);
+        assert_eq!(hop_cookie(Some(&given), &link, &jar, &at).as_deref(), Some("session=fresh; token=1; theme=dark"));
+        // With nothing in the jar the browser's cookie goes as it is.
+        assert_eq!(hop_cookie(Some(&given), &link, &Jar::default(), &at).as_deref(), Some("session=old; theme=dark"));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_busy_host_passes_on_its_retry_after() {
         let port = serve(|_, _| answer("429 Too Many Requests\r\nRetry-After: 30", "")).await;

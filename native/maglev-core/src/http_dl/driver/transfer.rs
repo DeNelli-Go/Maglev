@@ -260,10 +260,15 @@ impl Downloads {
                 PartsEnd::Done | PartsEnd::Stop => return,
                 PartsEnd::Fallback => break,
                 PartsEnd::Expired => {
-                    part_reads += 1;
                     // The parts were refused at the file address: read the share link again and split on from the
-                    // saved layout. A run that moved bytes first may do this again next time.
-                    read_again = self.update(&id, |r, _| r.held).unwrap_or(0) <= held_before;
+                    // saved layout. A run that moved bytes first may do this again next time, and does not count
+                    // against the cap: a long download outlives many addresses, only a run that got nowhere is a
+                    // refusal for good.
+                    let moved = self.update(&id, |r, _| r.held).unwrap_or(0) > held_before;
+                    read_again = !moved;
+                    if !moved {
+                        part_reads += 1;
+                    }
                     self.update(&id, |_, l| l.direct = None);
                     if self.state_of(&id) != Some(State::Downloading) {
                         return;
@@ -357,9 +362,9 @@ impl Downloads {
                     });
                     continue;
                 }
-                if judged_ranged && held > 0 && status == 200 {
-                    // A page again, from an address read just now: the bytes held stay, and the download ends on a
-                    // page Maglev can't read (Retry reads the share link again).
+                if held > 0 && (status == 200 || super::segments::is_html(&headers)) {
+                    // A page again (sent as 200 or as 206), from an address read just now: the bytes held stay, and
+                    // the download ends on a page Maglev can't read (Retry reads the share link again).
                     self.dispatch(&id, Event::ShareRefused(DlError::ShareChanged));
                     return;
                 }

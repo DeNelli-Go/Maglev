@@ -32,6 +32,11 @@ enum Kind {
     PageOnResumeAll(usize),
     /// A part request (a closed range) that starts at this offset answers 404 on every address; anything else is served.
     PartGone(usize),
+    /// Each address serves this many part requests (closed ranges, each after a short pause so the part that is
+    /// served has written its bytes) and then answers 404, as a signed address that runs out does.
+    PartsExpire(u32),
+    /// Like `PageOnResumeAll`, but the page comes as a 206 with a `Content-Range`.
+    PartialPageOnResumeAll(usize),
 }
 
 struct Host {
@@ -118,22 +123,30 @@ async fn answer(mut sock: TcpStream, host: Arc<Host>) -> std::io::Result<()> {
         Kind::OneUseEach(chunk) => (n > 1, chunk),
         Kind::BareExpiresAtEnd => (gen == 1 && n > 1, len),
         Kind::PartGone(at) => (end.is_some() && start == at, len),
-        Kind::PageOnResumeFirst(chunk) | Kind::PageOnResumeAll(chunk) => (false, chunk),
+        Kind::PartsExpire(k) => (end.is_some() && n > k, len),
+        Kind::PageOnResumeFirst(chunk) | Kind::PageOnResumeAll(chunk) | Kind::PartialPageOnResumeAll(chunk) => (false, chunk),
     };
     let page = match host.kind {
         Kind::PageOnResumeFirst(_) => gen == 1 && n > 1,
-        Kind::PageOnResumeAll(_) => start > 0,
+        Kind::PageOnResumeAll(_) | Kind::PartialPageOnResumeAll(_) => start > 0,
         _ => false,
     };
     if page {
         let html = "<html><title>Sign in</title></html>";
-        let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", html.len());
+        let (status, range) = match host.kind {
+            Kind::PartialPageOnResumeAll(_) => ("206 Partial Content", format!("Content-Range: bytes {start}-{}/{len}\r\n", start + html.len() - 1)),
+            _ => ("200 OK", String::new()),
+        };
+        let head = format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n{range}Content-Length: {}\r\nConnection: close\r\n\r\n", html.len());
         sock.write_all(head.as_bytes()).await?;
         sock.write_all(html.as_bytes()).await?;
         return sock.shutdown().await;
     }
     if refuse {
-        let status = if matches!(host.kind, Kind::OneUseEach(_) | Kind::PartGone(_)) { "404 Not Found" } else { "403 Forbidden" };
+        if matches!(host.kind, Kind::PartsExpire(_)) {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        let status = if matches!(host.kind, Kind::OneUseEach(_) | Kind::PartGone(_) | Kind::PartsExpire(_)) { "404 Not Found" } else { "403 Forbidden" };
         sock.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await?;
         return sock.shutdown().await;
     }
@@ -396,4 +409,59 @@ async fn a_part_refused_for_good_falls_back_to_one_connection_after_a_few_reads(
     // The probe's read, then at most `MAX_PART_READS` reads for the refused part.
     assert!(reads(&host) <= 1 + super::transfer::MAX_PART_READS as usize, "{} reads", reads(&host));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn many_expiries_on_a_working_address_never_drop_the_split() {
+    let id = "sharePartsExpire01";
+    // 8 MiB in eight parts; each address serves one part and then runs out, so the share link is read again and
+    // again: more reads than the cap that judges a part refused for good, because bytes moved after every one.
+    let len = 8 * 1024 * 1024;
+    let (dir, host) = (tmpdir("parts-expire"), serve_len(id, Kind::PartsExpire(1), len).await);
+    let d = build(&dir);
+    d.add(&link(id), r#"{"segments":8}"#).unwrap();
+    let snap = wait_until(&d, &["finished", "error"]).await;
+    assert_eq!(snap["state"], "finished", "{snap} {:?}", host.log.lock().unwrap());
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), body_of(len));
+    assert!(reads(&host) > 1 + super::transfer::MAX_PART_READS as usize, "{} reads", reads(&host));
+    assert!(d.inner.lock().records.values().all(|r| !r.split_off), "the split was dropped");
+    // No request went out for an open range or the whole file again: that is one connection from the prefix.
+    let log = host.log.lock().unwrap();
+    assert!(!log.iter().any(|l| l.ends_with('-') && !l.ends_with(" -")), "{log:?}");
+    for gen in 1..=reads(&host) {
+        let whole = log.iter().filter(|l| l.as_str() == format!("{gen} -")).count();
+        assert!(whole <= 1, "address {gen} asked for the whole file: {log:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_sent_as_a_206_after_a_fresh_read_keeps_the_part_file() {
+    let id = "sharePage206Again01";
+    let (dir, host) = (tmpdir("page-206"), serve(id, Kind::PartialPageOnResumeAll(1200)).await);
+    let d = build(&dir);
+    d.add(&link(id), r#"{"segments":1}"#).unwrap();
+    let snap = wait_until(&d, &["error", "finished"]).await;
+    assert_eq!(snap["error"]["code"], "SHARE_CHANGED", "{snap} {:?}", host.log.lock().unwrap());
+    let rid = snap["id"].as_str().unwrap().to_string();
+    let held = d.inner.lock().records.get(&rid).map(|r| r.held).unwrap_or(0);
+    assert!(held >= 1200, "held {held}: {snap}");
+    // The bytes held are still on disk.
+    let on_disk: u64 = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()?.metadata().ok()).map(|m| m.len()).sum();
+    assert!(on_disk >= 1200, "{on_disk} bytes on disk");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_file_addresss_cookie_is_not_overridden_by_a_browser_cookie_for_its_host() {
+    let h = LinkHeaders {
+        cookie: Some("link=1".into()),
+        host_cookies: vec![("example.test".into(), "session=stale".into()), ("other.test".into(), "o=1".into())],
+        ..LinkHeaders::default()
+    };
+    let d = Resolved { url: "https://files.example.test/f?sig=1".into(), cookie: Some("session=fresh; theme=dark".into()) };
+    let direct = h.for_direct(&d);
+    assert_eq!(direct.cookie_for_url(&d.url), Some("session=fresh; theme=dark"));
+    // An unrelated host's entry stays for a redirect that lands there.
+    assert_eq!(direct.cookie_for_url("https://other.test/x"), Some("o=1"));
 }

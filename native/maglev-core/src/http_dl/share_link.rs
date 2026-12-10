@@ -742,8 +742,8 @@ fn is_drive_host(host: &str) -> bool {
     matches!(host, "drive.google.com" | "docs.google.com" | "drive.usercontent.google.com")
 }
 
-/// The `Cookie` header for one hop of a read: the cookie the link came with for that host (Maglev's browser picks one
-/// per host, `CookiePicker`), then the ones the read's own hops set. A Drive link's cookie also goes to Drive's other
+/// The `Cookie` header for one hop of a read: the ones the read's own hops set, then the cookie the link came with for
+/// that host (Maglev's browser picks one per host, `CookiePicker`) minus any name the hops already set. A Drive link's cookie also goes to Drive's other
 /// hosts, which share its sign-in: a link from `drive.google.com` is read at `drive.usercontent.google.com`. Nothing
 /// goes to any other host.
 fn hop_cookie(given: Option<&CookiePicker>, link: &ShareLink, jar: &Jar, url: &Url) -> Option<String> {
@@ -760,9 +760,19 @@ fn hop_cookie(given: Option<&CookiePicker>, link: &ShareLink, jar: &Jar, url: &U
         }
     });
     match (own.filter(|c| !c.is_empty()), jar.header_for(url)) {
-        (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+        (Some(a), Some(b)) => Some(merge_cookies(&b, &a)),
         (a, b) => a.or(b),
     }
+}
+
+/// The jar's cookies first (the hops just set them, so they are the fresh ones), then the browser's cookies whose name
+/// the jar does not hold: a server that reads the first of two cookies with one name would otherwise get the stale one.
+fn merge_cookies(jar: &str, browser: &str) -> String {
+    let name_of = |pair: &str| pair.split_once('=').map_or(pair, |(n, _)| n).trim().to_string();
+    let held: Vec<String> = jar.split(';').map(name_of).collect();
+    let mut out = vec![jar.trim().to_string()];
+    out.extend(browser.split(';').map(str::trim).filter(|p| !p.is_empty() && !held.contains(&name_of(p))).map(str::to_string));
+    out.join("; ")
 }
 
 /// Reads the share link and follows it to the file's own address. Every hop is sent by hand: the client never follows

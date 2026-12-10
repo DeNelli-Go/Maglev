@@ -44,7 +44,7 @@ use super::rules::{
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};
 use super::share_link::{self, Resolved, ShareProblem};
-use super::stream::fetch::{host_lower, pick_cookie};
+use super::stream::fetch::{host_in_domain, host_lower, pick_cookie};
 use super::stream::{PartsSpec, StreamError, StreamKind, StreamRec, StreamSpec, PART_CHUNK};
 use crate::boost;
 use crate::error::{EngineError, ErrorCode};
@@ -1681,8 +1681,12 @@ impl LinkHeaders {
     /// cookie, and only to that host.
     fn for_direct(&self, d: &Resolved) -> Self {
         // The link's own cookie belongs to the share link's host; the file address gets only what its host set.
+        // `d.cookie` already holds the browser's cookie for that host merged with the read's fresh ones, so a browser
+        // entry for the file's own host is dropped: it would be picked over `d.cookie` and bring back a stale value.
         let mut h = self.clone();
         h.cookie = d.cookie.clone();
+        let file_host = host_lower(&d.url);
+        h.host_cookies.retain(|(domain, _)| !host_in_domain(&file_host, domain.trim_start_matches('.').to_ascii_lowercase().as_str()));
         h
     }
 
