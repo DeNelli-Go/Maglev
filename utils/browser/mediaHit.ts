@@ -6,7 +6,7 @@
  * The page script is utils/browser/mediaHitScript.ts. Everything it sends is untrusted: every field is checked here.
  */
 import { streamKindOfLink } from '../../components/browser/streamChoice.ts';
-import { isVideoSiteUrl } from '../videoSites.ts';
+import { isReadableSiteUrl } from '../videoSites.ts';
 
 export type MediaKind = 'image' | 'video';
 /** direct: a plain http(s) file. hls / dash: a manifest, handed to the stream path. blob: MediaSource or a blob: address. data: inline. none: no address at all. */
@@ -195,10 +195,10 @@ export function buildMediaMenu(hit: MediaHit): MediaMenu {
     const cls = hit.videoClass;
     if (hit.url && cls === 'direct') items.push({ id: 'download-video', title: C.downloadVideo, icon: 'download', url: hit.url });
     else if (hit.url && (cls === 'hls' || cls === 'dash')) items.push({ id: 'download-stream', title: C.downloadVideo, icon: 'stream', url: hit.url });
-    else if (isVideoSiteUrl(hit.pageUrl)) {
+    else if (isReadableSiteUrl(hit.pageUrl)) {
       // Video sites (prototype): YouTube, X, Instagram play through blob: streams with no file address.
       // The add sheet reads the page itself and lists qualities.
-      const videoUrl = hit.linkHref && isVideoSiteUrl(hit.linkHref) ? hit.linkHref : hit.pageUrl;
+      const videoUrl = hit.linkHref && isReadableSiteUrl(hit.linkHref) ? hit.linkHref : hit.pageUrl;
       items.push({ id: 'download-page-video', title: C.downloadPageVideo, icon: 'download', url: videoUrl });
     } else {
       if (hit.poster) items.push({ id: 'save-poster', title: C.savePoster, icon: 'download', url: hit.poster });

@@ -239,6 +239,18 @@ class VideoSitesTest {
         assertTrue(out.getJSONArray("formats").length() == 1)
     }
 
+    @Test fun aVkVideoOpenedOverAFeedReadsAsItsOwnPage() {
+        assertEquals("https://vk.com/video-22822305_456239018", VideoHosts.vkVideoLink("https://vk.com/feed?z=video-22822305_456239018"))
+        assertEquals("https://vk.com/video-1_2", VideoHosts.vkVideoLink("https://m.vk.com/feed?w=x&z=video-1_2%2Fabc"))
+        assertEquals("https://vk.com/video-1_2", VideoHosts.vkVideoLink("https://vk.com/feed?z=video-1_2/pl_cat"))
+        assertEquals("https://vk.com/clip-1_2", VideoHosts.vkVideoLink("https://vk.com/wall-1_5?z=clip-1_2"))
+        assertEquals("https://vk.com/video-1_2", VideoHosts.vkVideoLink("https://vk.com/video-1_2_abc123"))
+        assertEquals("https://vk.com/video-1_2", VideoHosts.vkVideoLink("https://vk.com/video-1_2"))
+        assertEquals("https://vk.com/feed", VideoHosts.vkVideoLink("https://vk.com/feed"))
+        assertEquals("https://vk.com/video_ext.php?oid=-1&id=2", VideoHosts.vkVideoLink("https://vk.com/video_ext.php?oid=-1&id=2"))
+        assertEquals("https://example.com/feed?z=video-1_2", VideoHosts.vkVideoLink("https://example.com/feed?z=video-1_2"))
+    }
+
     /** The host list is shared with TypeScript, so every pattern must also be valid Java regex. */
     @Test fun everyHostPatternReadsInJava() {
         val text = java.io.File("../../../constants/videoHosts.json").readText()
@@ -250,6 +262,8 @@ class VideoSitesTest {
         assertEquals("Twitch", page("https://clips.twitch.tv/SomeClipSlug"))
         assertEquals(null, page("https://www.twitch.tv/somechannel"))
         assertEquals("Facebook", page("https://www.facebook.com/share/v/1AbCdEf/"))
+        assertEquals("VK", page("https://vk.com/feed?z=video-1_2"))
+        assertEquals(null, page("https://vk.com/feed"))
         assertEquals(null, page("https://www.linkedin.com/feed/"))
         assertEquals("LinkedIn", page("https://www.linkedin.com/posts/someone_activity-123"))
         assertEquals("dQw4w9WgXcQ", VideoHosts.youTubeId("https://youtu.be/dQw4w9WgXcQ?t=3"))

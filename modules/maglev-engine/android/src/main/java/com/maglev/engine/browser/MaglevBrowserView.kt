@@ -121,6 +121,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val sniffed = ArrayList<FoundItem>()
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
+    // Per page load: blocked requests by host (hosts only, never a path or query), so the debug log can show whether
+    // blocking broke a site. The cap keeps a page that loads from thousands of hosts cheap.
+    private val blockedHosts = java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>()
+    // The host the tally above belongs to: pageHost has already moved to the next page when the tally is written.
+    @Volatile private var tallyHost: String? = null
+    // True when the tally above was counted in a private tab. Such a tally is dropped without a log line, even if the tab
+    // leaves private mode before the next page starts.
+    @Volatile private var tallyPrivate = false
     /** Made once per view. The count restarts at 0 when a tab's view is made again, and this id is how the app tells. */
     private val viewId = java.util.UUID.randomUUID().toString()
     private val flushScheduled = AtomicBoolean(false)
@@ -558,6 +566,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     fun setPrivateMode(value: Boolean) {
         if (value == privateMode) return
+        // Drop what a private page counted before the flag flips, so nothing from it can reach the log afterwards.
+        if (privateMode) clearBlockedTally()
         privateMode = value
         privateFallbackHosts.clear()
         if (destroyed) return
@@ -1570,13 +1580,41 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         return n
     }
 
+    private fun noteBlockedHost(host: String?) {
+        val h = host?.lowercase() ?: return
+        if (blockedHosts.size >= MAX_BLOCKED_HOSTS && !blockedHosts.containsKey(h)) return
+        blockedHosts.getOrPut(h) { AtomicInteger(0) }.incrementAndGet()
+    }
+
+    /** One line per page in the debug log, written as the next page starts: the page's host and the hosts blocked most, with their counts. */
+    private fun logBlockedHosts() {
+        // Debug aid for PR builds only, and never from a private tab, whose hosts must not reach the log.
+        if (!prBuild || privateMode || blockedHosts.isEmpty()) return
+        val top = blockedHosts.entries.sortedByDescending { it.value.get() }.take(TOP_BLOCKED_HOSTS)
+        Log.i(
+            FILTERS_TAG,
+            "page ${tallyHost ?: "?"} blocked ${blockedPage.get()}: " + top.joinToString(" ") { "${it.key}=${it.value.get()}" },
+        )
+    }
+
+    private fun clearBlockedTally() {
+        blockedPage.set(0)
+        blockedHosts.clear()
+        tallyHost = null
+    }
+
     private fun resetPageState() {
+        // A private tally is cleared, never logged.
+        if (tallyPrivate) clearBlockedTally() else logBlockedHosts()
+        tallyPrivate = privateMode
         tracker.clear()
         sniffGate.clear()
         synchronized(sniffed) { sniffed.clear() }
         sniffBlobNoted = false
         streamFound = false
         blockedPage.set(0)
+        blockedHosts.clear()
+        tallyHost = pageHost
         hlsSeen = false
         newNonce()
         lastSentPage = 0
@@ -2177,6 +2215,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (blocked != null) {
                 blockedPage.incrementAndGet()
                 blockedTotal.incrementAndGet()
+                noteBlockedHost(host)
                 scheduleFlush()
                 return blocked
             }
@@ -2433,6 +2472,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (destroyed) return
             if (url != null && !isReload) recordHistory(url)
             pageHost = url?.let { Uri.parse(it).host?.lowercase() } ?: pageHost
+            // A redirect or the load committing can change the host while the tally is still empty; keep the label current.
+            // A tab's last page is never logged: the tally is written only when the next page starts.
+            if (loading) tallyHost = pageHost
             // PushState/replaceState to another document URL never fires onPageStarted. Treat it as a new
             // document. A fragment-only change, a reload, or a URL we have already seen does nothing here.
             val prev = docUrl
@@ -2712,6 +2754,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         @Volatile private var prBuild = false
         /** The logcat tag for files a page builds (blob: and data:), shared with [PageFileJobs] so one filter shows both. */
         private const val FILE_TAG = "PageFileJobs"
+        private const val FILTERS_TAG = "MaglevFilters"
+        private const val TOP_BLOCKED_HOSTS = 5
+        private const val MAX_BLOCKED_HOSTS = 200
         // Defined on the prototype, like the real property, so `"globalPrivacyControl" in navigator` and the getter both work.
         private const val GPC_SCRIPT = "try{Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get:function(){return true},configurable:true,enumerable:true})}catch(e){}"
 

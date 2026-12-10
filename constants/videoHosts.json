@@ -29,6 +29,9 @@
     { "host": "pinterest.com", "name": "Pinterest", "path": "^/pin/\\d+" },
     { "host": "pin.it", "name": "Pinterest", "path": "^/\\w+/?$" },
     { "host": "bsky.app", "name": "Bluesky", "path": "^/profile/[^/]+/post/\\w+" },
+    { "host": "vk.com", "name": "VK", "path": "^/(?:(?:video|clip)-?\\d+_\\d+|video_ext\\.php$)", "query": "(?:^|&)z=(?:video|clip)-?\\d+_\\d+" },
+    { "host": "vk.ru", "name": "VK", "path": "^/(?:(?:video|clip)-?\\d+_\\d+|video_ext\\.php$)", "query": "(?:^|&)z=(?:video|clip)-?\\d+_\\d+" },
+    { "host": "vkvideo.ru", "name": "VK", "path": "^/(?:(?:video|clip)-?\\d+_\\d+|video_ext\\.php$)", "query": "(?:^|&)z=(?:video|clip)-?\\d+_\\d+" },
     { "host": "flickr.com", "name": "Flickr", "path": "^/photos/[^/]+/\\d+" }
   ]
 }

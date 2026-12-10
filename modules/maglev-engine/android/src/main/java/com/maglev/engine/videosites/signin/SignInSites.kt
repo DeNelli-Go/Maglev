@@ -36,6 +36,7 @@ object SignInSites {
         "tiktok" to "tiktok.com",
         "vimeo" to "vimeo.com",
         "twitch" to "twitch.tv",
+        "vk" to "vk.com",
         "dailymotion" to "dailymotion.com",
         "bilibili" to "bilibili.com",
         "biliintl" to "bilibili.tv",

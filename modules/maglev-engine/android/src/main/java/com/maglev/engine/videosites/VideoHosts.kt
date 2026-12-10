@@ -11,8 +11,11 @@ import org.json.JSONObject
  * takes the server check like any other link, so a shared channel never turns into Download for its newest video.
  */
 object VideoHosts {
-    /** [music]: a music site, whose links open on Audio. [list]: the path of its album and playlist pages, which open Choose videos. */
-    data class Host(val host: String, val name: String, val path: Regex, val music: Boolean = false, val list: Regex? = null)
+    /**
+     * [music]: a music site, whose links open on Audio. [list]: the path of its album and playlist pages, which open Choose videos.
+     * [query]: a pattern on the query string that also marks one video's page (VK opens a video over a feed as `?z=video-1_2`).
+     */
+    data class Host(val host: String, val name: String, val path: Regex, val music: Boolean = false, val list: Regex? = null, val query: Regex? = null)
 
     private const val ASSET = "videoHosts.json"
     private const val TAG = "MaglevVideoHosts"
@@ -45,7 +48,9 @@ object VideoHosts {
             val re = try { Regex(path) } catch (e: Exception) { continue }
             val listText = o.optString("list", "")
             val list = if (listText.isEmpty()) null else try { Regex(listText) } catch (e: Exception) { null }
-            out += Host(host, o.optString("name", host), re, o.optBoolean("music", false), list)
+            val queryText = o.optString("query", "")
+            val query = if (queryText.isEmpty()) null else try { Regex(queryText) } catch (e: Exception) { null }
+            out += Host(host, o.optString("name", host), re, o.optBoolean("music", false), list, query)
         }
         return out.sortedByDescending { it.host.length }
     }
@@ -61,6 +66,9 @@ object VideoHosts {
         val m = Regex("^https?://[^/?#]+(/[^?#]*)?", RegexOption.IGNORE_CASE).find(url.trim())
         return m?.groupValues?.getOrNull(1)?.ifEmpty { null } ?: "/"
     }
+
+    /** The query of an http(s) link, without the "?" or the fragment. Empty when it has none. */
+    fun queryOf(url: String): String = url.trim().substringBefore('#').substringAfter('?', "")
 
     /**
      * Hosts whose links are posts of photos (and sometimes videos), so a failed read must not say "video". Mirrors
@@ -105,7 +113,9 @@ object VideoHosts {
     /** The site when [url] is one video's page on it (its path rule matches), else null. */
     fun videoPage(list: List<Host>, url: String?): Host? {
         val site = siteOf(list, url) ?: return null
-        return if (site.path.containsMatchIn(pathOf(url!!))) site else null
+        val u = url!!
+        if (site.path.containsMatchIn(pathOf(u))) return site
+        return if (site.query?.containsMatchIn(queryOf(u)) == true) site else null
     }
 
     fun videoPage(context: Context, url: String?): Host? = videoPage(all(context), url)
@@ -139,6 +149,23 @@ object VideoHosts {
         if (!Regex("^/playlist/?$").matches(path) && !watchWithoutVideo) return false
         val list = Regex("[?&]list=([^&#]+)").find(u)?.groupValues?.get(1) ?: return false
         return list.isNotEmpty() && (!list.startsWith("RD", ignoreCase = true) || list.startsWith("RDCLAK5uy"))
+    }
+
+    private val VK_HOSTS = setOf("vk.com", "vk.ru", "vkvideo.ru")
+    private val VK_PATH = Regex("^/(video|clip)(-?\\d+_\\d+)(?:_[\\w-]+)?/?$")
+    private val VK_Z = Regex("(?:^|&)z=(video|clip)(-?\\d+_\\d+)")
+
+    /**
+     * A VK link to one video as the plain page yt-dlp reads: `vk.com/feed?z=video-1_2%2Fpl_cat` (the video opened over a
+     * feed, wall or chat) and `vk.com/video-1_2_hash` become `https://vk.com/video-1_2` (`clip…` stays a clip). Any other
+     * link comes back as it was. Mirrors `vkVideoLink` in utils/videoSites.ts.
+     */
+    fun vkVideoLink(url: String): String {
+        val h = hostOf(url)?.removePrefix("www.")?.removePrefix("m.") ?: return url
+        if (h !in VK_HOSTS) return url
+        val m = VK_PATH.find(pathOf(url)) ?: VK_Z.find(queryOf(url)) ?: return url
+        val plain = "https://vk.com/" + m.groupValues[1] + m.groupValues[2]
+        return plain
     }
 
     /** True for instagram.com and its subdomains. */
