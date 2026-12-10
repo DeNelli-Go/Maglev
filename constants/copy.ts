@@ -139,6 +139,7 @@ export const notices = {
     listError: {
       BLOCKED: 'Blocked by your network settings.',
       INVALID_STATE: 'Blocking is busy. Try again in a moment.',
+      NO_WEBVIEW: "The browser can't open on this phone, so its lists aren't used.",
       OTHER: "Couldn't update the lists. Blocking still uses the copies on your phone.",
     },
   },
@@ -449,6 +450,28 @@ export const historyCopy = {
 } as const;
 
 /** Labels for browser tabs, the link menu and pop-ups. */
+/**
+ * A phone with no working WebView (Chrome and Android System WebView both off or broken). Maglev's browser, its sign-in
+ * and the Cloudflare check need one; downloads, torrents and video links don't.
+ */
+export const noWebView = {
+  title: "The browser can't open",
+  body:
+    "Maglev's browser needs Android System WebView or Chrome. Turn one of them on in app settings, then come back. If the browser still doesn't open, close Maglev from your recent apps and open it again. Downloads, torrents and video links still work.",
+  openSettings: 'Open app settings',
+  back: 'Back',
+  /** A WebView part broke while no WebView was on: only a new start of Maglev brings the browser back. */
+  restartBody:
+    "Maglev's browser needs Android System WebView or Chrome. Turn one of them on in app settings, then restart Maglev so the browser can use it. Downloads, torrents and video links still work.",
+  /** The same, while downloads run: Maglev restarts itself only when nothing would be cut off. */
+  restartBusyBody:
+    "Maglev's browser needs Android System WebView or Chrome. Turn one of them on in app settings. Then Maglev has to restart, and it can only do that while nothing is downloading or seeding. Pause your downloads, then come back here.",
+  restart: 'Restart Maglev',
+  restartFailed: "Maglev couldn't restart. Close it from your recent apps and open it again.",
+  solver:
+    "This check needs Android System WebView or Chrome. Turn one of them on, then come back. If it still doesn't open, close Maglev from your recent apps and open it again.",
+};
+
 export const browserTabs = {
   tabButtonLabel: (count: number | string) => `Tabs, ${count} open`,
   /** Shown in the tab button above 99. */
@@ -1488,6 +1511,7 @@ export const listsCopy = {
     autoUpdateSubtitle: 'Filter lists, search sources and trackers, once a day.',
     rejected: "The list didn't pass Maglev's checks, so it wasn't used.",
     blocked: 'Your network settings block this download right now.',
+    noBrowser: "The browser can't open on this phone, so the ad lists aren't used.",
   },
   providers: {
     turnedOff: 'Turned off by Maglev',

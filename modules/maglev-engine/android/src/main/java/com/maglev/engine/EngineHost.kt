@@ -451,8 +451,9 @@ object EngineHost {
      * What sign-in for video sites needs at every start (specs/video-sites-cookies):
      * - `SignInFiles.sweep` deletes every cookies file of an earlier run and every file in `run/` no live record owns;
      * - `SignInGrants.sweep` drops the grants of queues that aren't running (nothing else drops one a start owes);
-     * - on the main thread, before any WebView exists in this process: the private profiles of earlier sessions are deleted,
-     *   and `CookieManager` is created once, so a headless read on a worker thread never needs the main thread to start WebView;
+     * - on the main thread, before any WebView exists in this process: `CookieManager` is created once, so a headless read on
+     *   a worker thread never needs the main thread to start WebView (`WebViewSupport.probe`, which also records whether this
+     *   phone has a working WebView at all); only when that worked are the private profiles of earlier sessions deleted;
      * - on a phone without profiles, a marker left set by a private session that never cleaned up runs the full cookie cleanup now.
      * Each step is its own try: one failing never keeps the engine from starting.
      */
@@ -473,9 +474,10 @@ object EngineHost {
         }
         val warm = Runnable {
             try {
-                com.maglev.engine.browser.PrivateProfiles.sweep()
-                android.webkit.CookieManager.getInstance()
+                // The probe first: the sweep asks androidx.webkit, which must not run before the WebView is known to load.
+                if (com.maglev.engine.browser.WebViewSupport.probe()) com.maglev.engine.browser.PrivateProfiles.sweep()
             } catch (t: Throwable) {
+                com.maglev.engine.browser.WebViewSupport.noteBroken(t)
                 Log.w(TAG, "webview warm-up skipped: ${t.javaClass.simpleName}")
             }
         }
@@ -1323,6 +1325,15 @@ object EngineHost {
         return null
     }
 
+    /**
+     * True when something runs that a process restart would cut off: a transfer, a download waiting on a rule (Wi-Fi
+     * only, say) or a video job. A download the user paused, and the service kept up for its notification, is not work.
+     */
+    fun hasRealWork(c: Context): Boolean {
+        val s = if (initialized) lastSummary else null
+        return (s != null && (s.busy > 0 || s.pausedByRules > 0)) || com.maglev.engine.videosites.VideoWork.busy(c)
+    }
+
     /** Summary for the Quick Settings tile, or null when the engine is not running. */
     fun tileSummary(): TransferSummary? = if (initialized) lastSummary else null
 
@@ -1575,7 +1586,7 @@ object EngineHost {
         serviceBlocked = true
     }
 
-    private fun stopService() {
+    fun stopService() {
         val c = ctx ?: return
         com.maglev.engine.debug.PrDebugHooks.stopLog(c, "stopService: service up=${MaglevTorrentService.instance != null}")
         try {

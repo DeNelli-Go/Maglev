@@ -2,8 +2,7 @@ package com.maglev.engine.share
 
 import android.content.Context
 import android.net.Uri
-import android.webkit.CookieManager
-import android.webkit.WebSettings
+import com.maglev.engine.browser.WebViewSupport
 import com.maglev.engine.videosites.signin.PrivateMarker
 
 /**
@@ -35,13 +34,13 @@ object LinkSignIn {
     }
 
     private fun cookieFor(c: Context, url: String): String = try {
-        if (PrivateMarker.isDirty(c)) "" else CookieManager.getInstance().getCookie(url.trim()) ?: ""
+        if (PrivateMarker.isDirty(c)) "" else WebViewSupport.cookies(url.trim())
     } catch (_: Throwable) {
         ""
     }
 
     private fun browserUserAgent(c: Context): String? = try {
-        WebSettings.getDefaultUserAgent(c).ifEmpty { null }
+        WebViewSupport.userAgent(c)
     } catch (_: Throwable) {
         null
     }
