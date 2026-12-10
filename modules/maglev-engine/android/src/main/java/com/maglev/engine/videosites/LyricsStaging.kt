@@ -109,16 +109,20 @@ object LyricsStaging {
      * public, or a placeholder song name or artist) leaves LRCLIB out.
      */
     fun start(context: Context, downloadId: String, opts: Map<String, Any?>) {
-        if (!QuickSharePrefs.lyrics(context)) return
+        // Only a sound save is a candidate: a video or a file add says nothing here, so the log stays about songs.
         if ((opts["audio_format"] as? String) !in FORMATS || !downloadId.matches(Regex("[A-Za-z0-9_-]+"))) return
+        // Each way out below logs one line with the download id and the reason only (no song names), so a save that
+        // got no lyrics shows why in logcat.
+        fun skip(why: String) { Log.i(TAG, "lyrics $downloadId: no lookup, $why") }
+        if (!QuickSharePrefs.lyrics(context)) return skip("the Lyrics setting is off")
         val title = (opts["audio_title"] as? String)?.trim().orEmpty()
-        if (title.isEmpty()) return
+        if (title.isEmpty()) return skip("no title")
         val album = (opts["audio_album"] as? String).orEmpty()
         val track = (opts["lyrics_track"] as? String).orEmpty()
         val songArtist = (opts["lyrics_artist"] as? String).orEmpty()
         val lead = (opts["lyrics_lead"] as? String).orEmpty()
         val rawPage = opts["page_url"] as? String
-        if (!Lyrics.isMusic(track, songArtist, album, rawPage)) return
+        if (!Lyrics.isMusic(track, songArtist, album, rawPage)) return skip("the read named no song, artist or album and the page is not a music site")
         // Download options sends it in `stats` only; a playlist's add also has it in `video`.
         fun secsIn(key: String) = ((opts[key] as? Map<*, *>)?.get("duration_sec") as? Number)?.toDouble()
         val duration = secsIn("video") ?: secsIn("stats")
@@ -126,7 +130,15 @@ object LyricsStaging {
         val captions = (opts["lyrics_captions"] as? String)?.takeIf { page != null && it.matches(Regex("[A-Za-z0-9_-]{1,32}")) }
         // Nothing about a signed-in or non-public video goes to a third party, and only what the read gave goes to LRCLIB.
         val queries = if (opts["lyrics_private"] == true) emptyList() else Lyrics.queriesOf(track, songArtist, lead, album, duration)
-        if (captions == null && queries.isEmpty()) return
+        if (captions == null && queries.isEmpty()) {
+            return skip(when {
+                opts["lyrics_private"] == true -> "LRCLIB is not asked (not public, or a placeholder or the poster as the artist) and the site has no subtitle track"
+                track.isBlank() -> "the read named no song name, and the site has no subtitle track"
+                songArtist.isBlank() -> "the read named no song artist, and the site has no subtitle track"
+                else -> "the song name or artist is a placeholder, and the site has no subtitle track"
+            })
+        }
+        Log.i(TAG, "lyrics $downloadId: looking up (subtitles ${if (captions != null) "first" else "none"}, ${queries.size} LRCLIB queries)")
         synchronized(lock) {
             val d = dir(context, downloadId)
             d.mkdirs()
