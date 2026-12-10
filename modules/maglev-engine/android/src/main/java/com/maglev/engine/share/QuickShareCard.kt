@@ -92,6 +92,8 @@ class VideoCardState(
     val segment: List<VChip> = emptyList(),
     /** "Use your account on {site} automatically next time?", above Download after a read with your account worked. */
     val question: Question? = null,
+    /** The channel under the title (a YouTube video, from its oEmbed page until the read names it). Null shows nothing. */
+    val channel: String? = null,
 )
 
 /** Everything the card shows. The activity builds one per state; [QuickShareCard.render] draws it. */
@@ -303,6 +305,7 @@ class QuickShareCard(
         } else {
             body.addView(pictureView(v), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
             v.title?.let { gap(label(it, 15f, palette.text, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }) }
+            v.channel?.let { gap(label(it, 13f, palette.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }, top = 4) }
             v.status?.let {
                 gap(label(it, 12f, palette.muted).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
             }

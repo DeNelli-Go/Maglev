@@ -71,6 +71,7 @@ import type {
   VideoQueueEntry,
   SignInMode,
   SignInUse,
+  VideoSitePeek,
   SignInStatus,
   SignInSite,
   CookiesFileInfo,
@@ -1094,6 +1095,10 @@ export class MaglevMockEngine implements MaglevEngineApi {
   }
   public videoSitesSubtitles(_url: string, _languages: string[], _downloadId: string, _signIn?: 'auto' | 'off'): Promise<EngineResult<{}>> {
     return Promise.resolve({ ok: true });
+  }
+  /** Dev and web only. The simulator can't ask YouTube, so it has no title to show. */
+  public videoSitesPeek(_url: string): Promise<VideoSitePeek | null> {
+    return Promise.resolve(null);
   }
   public videoSitesCancel(_readId: string): Promise<EngineResult<{ killed: boolean }>> {
     return Promise.resolve({ ok: true, killed: false });
