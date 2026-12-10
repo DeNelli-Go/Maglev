@@ -12,6 +12,8 @@ export type { SegmentedControlProps, SegmentOption } from './SegmentedControl';
 export { Chip } from './Chip';
 export type { ChipProps } from './Chip';
 export { Banner } from './Banner';
+export { ButtonPair } from './ButtonPair';
+export type { ButtonPairProps } from './ButtonPair';
 export type { BannerProps, BannerTone } from './Banner';
 export { IconActionRow } from './IconActionRow';
 export type { IconAction } from './IconActionRow';

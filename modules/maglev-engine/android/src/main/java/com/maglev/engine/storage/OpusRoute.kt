@@ -54,8 +54,11 @@ internal object OpusRoute {
 
     private const val WORK_DIR = "join"
 
-    /** What goes into the tags: [cover] is a JPEG already sized for a tag (see [Mp3Converter.prepareCover]), empty for none. */
-    class Spec(val title: String, val artist: String, val cover: ByteArray)
+    /**
+     * What goes into the tags: [cover] is a JPEG already sized for a tag (see [Mp3Converter.prepareCover]), empty for none;
+     * [lyrics] the song's words as plain text (no LRC timestamps), empty for none.
+     */
+    class Spec(val title: String, val artist: String, val cover: ByteArray, val lyrics: String = "")
 
     /** How one conversion went, for the log. Sizes only. */
     data class Report(val route: String, val bytes: Long)
@@ -86,7 +89,7 @@ internal object OpusRoute {
         isCancelled: () -> Boolean,
         onProgress: (Int) -> Unit,
     ): Report {
-        if (output.exists()) throw StreamMuxer.MuxException("The output file already exists")
+        if (output.exists()) throw StreamMuxer.MuxException("A file with that name appeared in the folder. Try again.")
         val folder = output.parentFile ?: throw StreamMuxer.MuxException(FAILED)
         val tmp = File(folder, output.name + ".mux.tmp")
         // The packets are copied, so the file is about as big as its source, plus the cover.
@@ -106,7 +109,13 @@ internal object OpusRoute {
                 Mp3Route.copyDurably(work, tmp, isCancelled, onProgress)
                 work.delete()
             }
-            if (!tmp.renameTo(output)) throw StreamMuxer.MuxException(FAILED)
+            // The check at the top ran minutes ago. Claim the name in one step that fails if anything took it meanwhile
+            // (createNewFile is exclusive), so the rename only ever replaces our own empty placeholder, as in Mp3Route.
+            if (!output.createNewFile()) throw StreamMuxer.MuxException("A file with that name appeared in the folder. Try again.")
+            if (!tmp.renameTo(output)) {
+                output.delete()
+                throw StreamMuxer.MuxException(FAILED)
+            }
             // Only now is the file whole and in place; the bar was at 990 at most until here.
             onProgress(1000)
             return Report(if (work == null) "save folder" else "app storage", output.length())
@@ -158,7 +167,7 @@ internal object OpusRoute {
             } ?: throw StreamMuxer.MuxException(FAILED)
             val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else -1L
 
-            handle = NativeCore.nativeOpusOpen(dest.path, head, spec.title, spec.artist, spec.cover, "image/jpeg")
+            handle = NativeCore.nativeOpusOpen(dest.path, head, spec.title, spec.artist, spec.lyrics, spec.cover, "image/jpeg")
             if (handle == NATIVE_OPEN_NO_SPACE) { handle = 0L; throw StreamMuxer.MuxException(STORAGE_FULL) }
             if (handle <= 0L) { handle = 0L; throw StreamMuxer.MuxException(FAILED) }
 

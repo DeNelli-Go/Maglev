@@ -1,6 +1,6 @@
-// Pure helpers for playlists (YouTube, and JioSaavn albums and lists): spotting a playlist link, reading the playlist JSON, picking entries.
+// Pure helpers for playlists (YouTube, and music sites' albums and lists): spotting a playlist link, reading the playlist JSON, picking entries.
 // Plain Node can import this file directly (relative `.ts` imports only). The queue itself runs in Kotlin.
-import { cleanTitle, VIDEO_SITE_MESSAGES, type VideoSiteErrorCode } from './videoSites.ts';
+import { cleanTitle, isMusicLink, isSongListUrl, VIDEO_SITE_MESSAGES, type VideoSiteErrorCode } from './videoSites.ts';
 
 export type PlaylistQuality = 'best' | '720p' | '480p' | 'audio';
 
@@ -11,8 +11,8 @@ export const PLAYLIST_QUALITIES: readonly PlaylistQuality[] = ['best', '720p', '
  * up to 1080p, so a higher setting starts there too; Audio as the default type starts on Audio.
  */
 export function defaultPlaylistQuality(setting: string | undefined, type?: string, url?: string): PlaylistQuality {
-  // A music site's list is songs: there is no picture to pick a height for.
-  if (type === 'audio' || (url !== undefined && isJioSaavnListUrl(url))) return 'audio';
+  // A music site's list is songs: it starts on Audio, also where the songs have pictures (YouTube Music).
+  if (type === 'audio' || (url !== undefined && isMusicLink(url))) return 'audio';
   if (setting === 'ask' || setting === '720') return '720p';
   if (setting === '480' || setting === '360') return '480p';
   return 'best';
@@ -58,8 +58,9 @@ function parseYouTubeUrl(rawUrl: string): { host: string; path: string; params: 
 function usableListId(list: string | null): string | null {
   const clean = (list ?? '').trim();
   if (!clean) return null;
-  // Auto-generated mixes and radios (`RD...`) are endless personalised streams, not playlists.
-  if (/^RD/i.test(clean)) return null;
+  // Auto-generated mixes and radios (`RD...`) are endless personalised streams, not playlists. YouTube Music's curated
+  // playlists (`RDCLAK5uy...`) share the prefix but are fixed lists of songs.
+  if (/^RD/i.test(clean) && !/^RDCLAK5uy/.test(clean)) return null;
   return clean;
 }
 
@@ -76,22 +77,9 @@ export function isYouTubePlaylistUrl(url: string): boolean {
   return usableListId(parsed.params.get('list')) !== null;
 }
 
-/**
- * True for a JioSaavn album, playlist, featured list or artist page (`jiosaavn.com` or `saavn.com`). yt-dlp reads each
- * of these as a list of songs, so they open Choose videos instead of saving only the first song.
- * Mirrors `VideoHosts.isJioSaavnList` in Kotlin.
- */
-export function isJioSaavnListUrl(url: string): boolean {
-  const m = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)(?::\d+)?(\/[^?#]*)?/i.exec((url ?? '').trim());
-  if (!m) return false;
-  const host = m[1].toLowerCase().replace(/\.$/, '');
-  if (!/^(?:www\.)?(?:jio)?saavn\.com$/.test(host)) return false;
-  return /^\/(?:album|artist|featured|s\/playlist\/[^/]+)\/[^/]+\/[^/]+/i.test(m[2] || '/');
-}
-
-/** A link to a whole list Choose videos opens: a YouTube playlist or a JioSaavn album or list. */
+/** A link to a whole list Choose videos opens: a YouTube playlist or a music site's album or list. */
 export function isPlaylistUrl(url: string): boolean {
-  return isYouTubePlaylistUrl(url) || isJioSaavnListUrl(url);
+  return isYouTubePlaylistUrl(url) || isSongListUrl(url);
 }
 
 /** The playlist link for `/playlist?list=...` or `/watch?v=...&list=...` (skipping auto-mix `RD*`), else null. */
@@ -150,6 +138,14 @@ export function formatPlaylistDuration(sec: number | null): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
+/**
+ * A playlist position as the digits a file name starts with ("01 - Title"): two digits at least, and as wide as the
+ * playlist is long, so the files sort in playlist order in any file manager.
+ */
+export function playlistNumber(position: number, total: number): string {
+  return String(position).padStart(Math.max(2, String(Math.max(total, position)).length), '0');
+}
+
 /** The 1-based range `from`..`to` as entry indexes (0-based), or null when it isn't a valid range of `count` entries. */
 export function rangeIndexes(fromText: string, toText: string, count: number): number[] | null {
   const from = Number(fromText.trim());
@@ -163,15 +159,26 @@ export function rangeIndexes(fromText: string, toText: string, count: number): n
 export interface QueueEntryLike {
   result: string;
   code?: string | null;
+  /** In a link batch, what the link is: `file`, `torrent`, `stream`, `link` or `video`. */
+  kind?: string | null;
 }
 
-/** What a queue entry's result says: "Added", "Already in Maglev", the read's error, and so on. */
+/**
+ * What a queue entry's result says: "Added", "Already in Maglev", the read's error, and so on. [failedByKind] gives a
+ * batch's words for a link that isn't a video page: its failure carries a download or engine code, or none, and a
+ * video read's "Couldn't read this video" would be wrong for a file or a torrent. A video code keeps its own words.
+ */
 export function entryResultLabel(
   e: QueueEntryLike,
   labels: Record<string, string>,
+  failedByKind?: Readonly<Record<string, string>>,
 ): string {
   if (e.result === 'failed') {
-    return VIDEO_SITE_MESSAGES[(e.code ?? '') as VideoSiteErrorCode] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
+    const code = e.code ?? '';
+    const ownWords = code !== 'SITE_FAILED' && code in VIDEO_SITE_MESSAGES;
+    const byKind = e.kind ? failedByKind?.[e.kind] : undefined;
+    if (byKind && !ownWords) return byKind;
+    return VIDEO_SITE_MESSAGES[code as VideoSiteErrorCode] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
   }
   return labels[e.result] ?? '';
 }

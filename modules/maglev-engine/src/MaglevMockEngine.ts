@@ -1213,6 +1213,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
   public videoQueueRetryWithAccount(_id: string): Promise<EngineResult<{}>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
+  public videoQueueRetryFailed(_id: string, _entryId?: string | null): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
+  }
   public videoQueueStopAccount(_id: string): Promise<EngineResult<{}>> {
     return Promise.resolve({ ok: false, code: 'VIDEO_SITES_UNAVAILABLE', debugMessage: "Video sites aren't available in this build." });
   }
@@ -1224,6 +1227,15 @@ export class MaglevMockEngine implements MaglevEngineApi {
     if (b?.queue.state === 'undoing') return Promise.resolve({ ok: false, code: 'INVALID_STATE', debugMessage: 'Still removing.' });
     this.batches.delete(id);
     return Promise.resolve({ ok: true });
+  }
+  public setTransfersOnScreen(_onScreen: boolean): Promise<void> {
+    return Promise.resolve();
+  }
+  public animationsOff(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+  public takeNeedsYouNote(): Promise<boolean> {
+    return Promise.resolve(false);
   }
   public videoWorkCancel(_id: string): Promise<EngineResult<{}>> {
     return Promise.resolve({ ok: true });

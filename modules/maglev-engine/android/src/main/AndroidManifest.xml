@@ -27,6 +27,10 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="http" android:mimeType="audio/*" />
         </intent>
+        <!-- WebViewSupport.openSettings opens the system page of whichever WebView provider is installed (API 30+ package visibility). -->
+        <package android:name="com.android.chrome" />
+        <package android:name="com.google.android.webview" />
+        <package android:name="com.android.webview" />
     </queries>
 
     <application

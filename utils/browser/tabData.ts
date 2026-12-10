@@ -3,7 +3,7 @@
  * reported (page, found list, blocked count, ...), the address each view loaded when it mounted, the pop-up prompts,
  * and who owns the native views. View refs are not here; they stay per screen instance.
  */
-import type { BrowserBlockedPageEvent, BrowserPageEvent, FoundItem } from 'maglev-engine';
+import type { BrowserBlockedPageEvent, BrowserLoadErrorEvent, BrowserPageEvent, FoundItem } from 'maglev-engine';
 import { emptyPopups, type PopupsState } from './popups.ts';
 import type { FoundHintState } from './hardening.ts';
 
@@ -18,8 +18,6 @@ export type TabData = {
   blocked: number;
   crashed: boolean;
   refused: 'ssl' | 'local' | null;
-  // The missing-site notice of a load that failed while the tab was in the background, shown when the tab comes forward.
-  missing?: string;
   lastUrl: string;
   blockedRedirects?: readonly BlockedRedirect[];
   notes: Set<string>;
@@ -28,13 +26,19 @@ export type TabData = {
   // A main-frame load the filter lists blocked as a page, or the first engine that never came: the blocked page covers
   // the empty page under it until the tab goes elsewhere.
   blockedPage: BrowserBlockedPageEvent | null;
+  /** The last load failed (no such site, no connection, refused); Maglev's own page shows over WebView's raw one. */
+  loadError: BrowserLoadErrorEvent | null;
+  /** Try again was tapped: Maglev's page stays over WebView's raw error page until the new load shows a page. */
+  loadRetrying: boolean;
 };
 
-const newTabData = (): TabData => ({ page: null, found: [], dismissed: new Set(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null });
+const newTabData = (): TabData => ({ page: null, found: [], dismissed: new Set(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null, loadError: null, loadRetrying: false });
 
 export const tabData = new Map<string, TabData>();
 /** The address each view loaded when it mounted. It never follows the page. */
 export const initialUrls = new Map<string, string>();
+/** The Referer a tab opened from a page sends on its first load (see referrer.ts). Only tabs opened from a page have one. */
+export const initialReferrers = new Map<string, string>();
 
 let popups: PopupsState = emptyPopups();
 let owner: string | null = null;
@@ -77,6 +81,8 @@ export function setViewOwner(id: string): void {
   owner = id;
   // The views of the old owner are going away and the new owner mounts fresh ones at each tab's current address.
   initialUrls.clear();
+  // A remounted view would send the Referer again with a page that was already loaded long ago.
+  initialReferrers.clear();
   tabData.clear();
   notifyTabData();
 }
@@ -85,6 +91,7 @@ export function releaseViewOwner(id: string): void {
   if (owner !== id) return;
   owner = null;
   initialUrls.clear();
+  initialReferrers.clear();
   tabData.clear();
   notifyTabData();
 }

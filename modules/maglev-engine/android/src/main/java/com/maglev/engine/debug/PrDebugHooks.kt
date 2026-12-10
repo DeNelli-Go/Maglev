@@ -106,7 +106,8 @@ object PrDebugHooks {
         if (!enabled(c)) return
         val turnOn = Runnable {
             try {
-                WebView.setWebContentsDebuggingEnabled(true)
+                // Only once the WebView loads: with no provider named, leave every WebView class alone.
+                if (com.maglev.engine.browser.WebViewSupport.probe()) WebView.setWebContentsDebuggingEnabled(true)
             } catch (e: Throwable) {
                 Log.w(TAG, "WebView debugging not turned on: " + e.javaClass.simpleName)
             }

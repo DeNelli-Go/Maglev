@@ -78,7 +78,7 @@ async function main() {
   const rules = read('native/maglev-core/src/http_dl/rules.rs');
   check('probe: 401 is Auth, 403 is Refused', /401 => ProbeVerdict::Auth/.test(rules) && /403 => ProbeVerdict::Refused/.test(rules));
   const drv = readRustModule('native/maglev-core/src/http_dl/driver.rs');
-  check('needs_link_info splits 401 / 403 by the login in the link', /fn needs_link_info\(status: Option<u16>, needs_login: bool, link_login: bool\)/.test(drv) && /"LINK_REFUSED"/.test(drv));
+  check('needs_link_info splits 401 / 403 by the login in the link', /fn needs_link_info\(status: Option<u16>, needs_login: bool, link_login: bool, read_page: bool\)/.test(drv) && /"LINK_REFUSED"/.test(drv));
   check('browser cookies never set link_login', /rec\.link_login = auth\.is_some\(\);/.test(drv) && !/link_login = [^;]*cookie/.test(drv));
   check('probe error maps to LinkRefused', /ErrorCode::LinkRefused/.test(drv));
   check('direct files share one header set (probe, GET, segments)', /LinkHeaders::from_live/.test(drv) && /fn probe_request\([\s\S]{0,200}hdrs: &LinkHeaders/.test(drv) && /LinkHeaders::from_live/.test(read('native/maglev-core/src/http_dl/driver/segments.rs')));
@@ -88,6 +88,15 @@ async function main() {
   const sr = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
   check('streams: 401 Auth, 403 Refused', /Status\(401, _\) => ProbeFail::Auth\(401\)/.test(sr) && /Status\(403, _\) => ProbeFail::Refused\(403\)/.test(sr));
   check('Rust tests exist', /mod link_refused_tests/.test(drv) && /a_403_is_a_refused_link_unless_the_link_carried_a_login/.test(drv));
+
+  // The Link row and Copy show a scrubbed page address: no user name, password or secret-looking query value.
+  const shown = copy.shownLink({ urlDisplay: 'https://cdn.test/s.m3u8', pageUrl: 'https://me:pw@www.youtube.com/watch?v=abc&token=zzz', fromRead: true });
+  check('shownLink drops userinfo and secret query keys', shown === 'https://www.youtube.com/watch?v=abc', shown);
+  check('sourceHost of the shown link is the bare host', copy.sourceHost(shown) === 'www.youtube.com');
+  // A probe failure with a 404 or 410 answer becomes HTTP_404, and only the runFile probe path uses it.
+  const pq = read(KT + 'videosites/PlaylistQueue.kt');
+  check('probeFailureCode maps 404 and 410 to HTTP_404', /code == "HTTP_STATUS" && \(httpStatus == 404 \|\| httpStatus == 410\)\) "HTTP_404"/.test(pq));
+  check('probeFailureCode is used by the probe path only', (pq.match(/probeFailureCode\(code,/g) || []).length === 1);
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

@@ -129,10 +129,12 @@ Only numbers the code enforces. `scripts/test-power-budget.js` checks the servic
 | Notification updates | at most every 2 s | `NOTIFY_MIN_INTERVAL_MS` |
 | Rust runtime | one tokio runtime, 2 worker threads | `RS/engine.rs` |
 | Live browser tabs | 3 live WebViews, 50 tabs; older ones sleep | `utils/browser/tabs.ts` `MAX_LIVE`, `MAX_TABS` |
+| Browser filter engine at start | Loaded at start only on a phone with a working WebView and at least 2.5 GB that Android doesn't call low-RAM (so not on 2 GB phones); otherwise when the browser first opens. There the daily list update runs only once the browser has loaded it. No WebView is created at start: only `CookieManager`, once, when the engine starts. A phone with no working WebView keeps downloads, torrents and video links, without the browser ([engine-boundary](engine-boundary.md#phones-without-a-webview)). | `KT/browser/filters/FilterStore.kt` `warmAtStart`, `KT/browser/WebViewSupport.kt` |
 | Free-space reserve | 200 MB kept free; "tight" within 1 GB | `utils/admission.ts`, `KT/storage/Admission.kt` |
 | Link download retries | 10 attempts, 5 for stalls | `RS/http_dl/machine.rs` |
 | Stream counts as active | 60 s after the last byte served | `RS/streaming.rs` |
 | Native library | built for size (`opt-level = "s"`, LTO, stripped); CI rejects a `.so` under 3 MB or without 16 KB page alignment | `native/maglev-core/Cargo.toml`, `.github/workflows/_rust-android.yml` |
+| JavaScript engine for yt-dlp | QuickJS `qjs` as `libqjs.so` from the youtubedl-android library (about 0.9 MB on arm64), 16 KB aligned on 64-bit ABIs; run once to check it works | CI's APK check, `KT/videosites/JsEngine.kt` |
 | Release JS bundle | the simulator engine can't be reached from release code, so Metro drops it | `scripts/test-bundle-slim.js` |
 
 ## Repo map

@@ -70,7 +70,7 @@ import { MoveSheet } from '../../components/detail/MoveSheet';
 import { useTorrentDetail } from '../../components/detail/useTorrentDetail';
 import { buildMagnet, clockTime, isStreamable, limitText, moveFailure } from '../../components/detail/torrentLabels';
 import { actionsFor, type ErrorAction } from '../../components/detail/errorActions';
-import { addTorrentFilterCopy, banners, empty, existingFilesCopy, notices, playCopy, sortByTypeCopy } from '../../constants/copy';
+import { addTorrentFilterCopy, banners, empty, existingFilesCopy, notices, playCopy, sortByTypeCopy, trackerListCopy } from '../../constants/copy';
 import { deselectVisibleFiles, filterTorrentFiles, selectVisibleFiles, visibleSelectionFlags } from '../../components/add/fileFilter';
 import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { pickPlayFile, playVisible } from '../../components/detail/play';
@@ -119,12 +119,14 @@ const TABS = [
 interface Notice {
   tone: 'info' | 'danger';
   text: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 export default function TorrentDetailScreen() {
   const { colors } = useTheme();
   const { settings } = useSettings();
-  // Compact or Detailed, from Settings > Appearance > Download page.
+  // Compact or Detailed, from Settings > Appearance > Download page look.
   const compact = settings.appearance.telemetryDensity === 'COMPACT';
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
@@ -135,6 +137,7 @@ export default function TorrentDetailScreen() {
   const { detail, pieces, status, error, tick, retry } = useTorrentDetail(id, tab === 'pieces');
 
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<any>(null);
   const [fixOpen, setFixOpen] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -173,7 +176,8 @@ export default function TorrentDetailScreen() {
   const showNotice = useCallback((n: Notice) => {
     setNotice(n);
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    noticeTimer.current = setTimeout(() => setNotice(null), 3500);
+    // A notice with a button stays long enough to read it and reach the button.
+    noticeTimer.current = setTimeout(() => setNotice(null), n.actionLabel ? 8000 : 3500);
   }, []);
   useEffect(() => () => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
@@ -843,7 +847,7 @@ export default function TorrentDetailScreen() {
           onPress={ruleResume ? handleResumeAnyway : handlePlayPause}
         />
       )}
-      <IconButton icon="more" accessibilityLabel="More options" onPress={() => setMoreOpen(true)} />
+      <IconButton icon="more" accessibilityLabel="More options" pressableRef={moreRef} onPress={() => setMoreOpen(true)} />
     </>
   ) : null;
 
@@ -1040,7 +1044,7 @@ export default function TorrentDetailScreen() {
       ) : null}
       {error ? (
         <View style={styles.block}>
-          <Banner tone="warning" title={banners.detail.updatesPaused.title} body={error} actionLabel="Retry" onAction={retry} />
+          <Banner tone="warning" title={banners.detail.updatesPaused.title} body={error} actionLabel="Retry" onAction={retry} actionBeside />
         </View>
       ) : null}
       {healthBanner ? (
@@ -1259,12 +1263,12 @@ export default function TorrentDetailScreen() {
         </View>
       ) : null}
       {tab === 'trackers' ? (
-        <View style={styles.block}>
+        <View style={[styles.block, styles.filterRow]}>
+          {trackers.length > 0 ? <Text style={styles.muted}>{trackerListCopy.count(trackers.length)}</Text> : <View />}
           <Button
             label="Add tracker"
             icon="plus"
             variant="secondary"
-            fullWidth
             disabled={moving}
             onPress={() => sendTrk({ type: 'OPEN_ADD', existing: trackers.map((t) => t.url) })}
           />
@@ -1341,7 +1345,8 @@ export default function TorrentDetailScreen() {
         ListFooterComponent={
           tab === 'pieces' ? <PiecesMatrix cells={pieces} totalPieces={detail.pieceCount} /> : undefined
         }
-        contentContainerStyle={styles.content}
+        // The last rows end above the system navigation: Screen leaves the bottom edge to tab bars, and this screen has none.
+        contentContainerStyle={[styles.content, { paddingBottom: spacing.xxxl + insets.bottom }]}
         initialNumToRender={12}
         windowSize={7}
         keyboardShouldPersistTaps="handled"
@@ -1352,7 +1357,13 @@ export default function TorrentDetailScreen() {
           (a refusal, "Freed 2 GB") would otherwise land in the header, far above the files. */}
       {notice ? (
         <View style={[styles.noticeDock, { paddingBottom: selection ? spacing.sm : Math.max(insets.bottom, spacing.md) }]}>
-          <Banner tone={notice.tone} title={notice.text} onDismiss={() => setNotice(null)} />
+          <Banner
+            tone={notice.tone}
+            title={notice.text}
+            actionLabel={notice.actionLabel}
+            onAction={notice.onAction ? () => { setNotice(null); notice.onAction?.(); } : undefined}
+            onDismiss={() => setNotice(null)}
+          />
         </View>
       ) : null}
 
@@ -1461,6 +1472,7 @@ export default function TorrentDetailScreen() {
         onConfirm={() => sendRemove({ type: 'CONFIRM' })}
       />
       <TorrentMoreSheet
+        returnFocusRef={moreRef}
         visible={moreOpen}
         onClose={() => setMoreOpen(false)}
         state={snap.state}
@@ -1504,6 +1516,7 @@ export default function TorrentDetailScreen() {
         state={snap.state}
         retryInSecs={retryInSecs}
         storageGone={storageGone}
+        filesMissing={snap.health === 'files_missing'}
         onRecheck={handleRecheck}
         onReannounce={handleReannounce}
       />

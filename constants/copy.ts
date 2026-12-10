@@ -88,7 +88,7 @@ export const notices = {
     removeFailed: (name: string | number) => `Couldn't remove ${toName(name)}. Try again.`,
     removeFailedMany: (count: string | number) => `Couldn't remove ${toName(count)} transfers. Try again.`,
     /** A finished file couldn't be moved into the chosen folder (deleted, say). It stays in app storage. */
-    copyFailed: "Can't save to your download folder. Pick it again in storage settings.",
+    copyFailed: "Can't save to your folder.",
     pauseFailed: (label: string | number) => `Couldn't pause ${toName(label)}. Try again.`,
     resumeFailed: (label: string | number) => `Couldn't resume ${toName(label)}. Try again.`,
     pauseAllFailed: "Couldn't pause all. Try again.",
@@ -105,8 +105,6 @@ export const notices = {
     popup: 'Blocked a pop-up.',
     scheme: 'Blocked a link that opens another app.',
     permission: 'Blocked a request for your camera, mic or location.',
-    notFound: "Couldn't find this site. Check the address.",
-    redirectNotFound: "This site sent you to a missing page. Go back or retry.",
     drm: "This video is protected. Maglev can't save it.",
     blob: "This player streams in a way Maglev can't save.",
     /** Copying a file the page built itself (a Download or Export button). */
@@ -141,6 +139,7 @@ export const notices = {
     listError: {
       BLOCKED: 'Blocked by your network settings.',
       INVALID_STATE: 'Blocking is busy. Try again in a moment.',
+      NO_WEBVIEW: "The browser can't open on this phone, so its lists aren't used.",
       OTHER: "Couldn't update the lists. Blocking still uses the copies on your phone.",
     },
   },
@@ -180,7 +179,7 @@ export const notices = {
 export const banners = {
   settings: {
     notificationsOff: { title: 'Notifications are off', body: 'Downloads may stop in the background.' },
-    batteryRestricted: { title: 'Android may stop downloads to save battery' },
+    batteryRestricted: { title: 'Battery limits may stop downloads' },
     legacyStorageDenied: { title: 'Storage access denied', body: 'Files are saved in app storage instead.' },
   },
   storage: {
@@ -302,8 +301,7 @@ export const empty = {
       body: `${toName(connected)} connected. The list fills in shortly.`,
     }),
     noPeers: { title: 'No peers connected', body: 'Peers show up while the torrent is running.' },
-    noTrackers: { title: 'No trackers', body: 'Peers can still be found without one. Add a tracker to look for more.' },
-  },
+    noTrackers: { title: 'No trackers', body: 'Peers can still be found without one. Add a tracker to look for more.' },  },
   browser: {
     start: { title: 'Nothing open yet', body: 'Type an address or search for something above.' },
     crashed: { title: 'This page stopped working', body: 'Reload to try it again.' },
@@ -329,6 +327,11 @@ export const empty = {
  * The Filter files box on Add torrent and on a torrent's Files tab, and the buttons that act on the files that match.
  * Short labels and button names, not sentences.
  */
+/** Torrent page, Trackers tab: the count beside Add tracker, over the list. */
+export const trackerListCopy = {
+  count: (n: number) => (n === 1 ? '1 tracker' : `${n} trackers`),
+} as const;
+
 export const addTorrentFilterCopy = {
   placeholder: 'Filter files',
   clear: 'Clear file filter',
@@ -447,6 +450,28 @@ export const historyCopy = {
 } as const;
 
 /** Labels for browser tabs, the link menu and pop-ups. */
+/**
+ * A phone with no working WebView (Chrome and Android System WebView both off or broken). Maglev's browser, its sign-in
+ * and the Cloudflare check need one; downloads, torrents and video links don't.
+ */
+export const noWebView = {
+  title: "The browser can't open",
+  body:
+    "Maglev's browser needs Android System WebView or Chrome. Turn one of them on in app settings, then come back. If the browser still doesn't open, close Maglev from your recent apps and open it again. Downloads, torrents and video links still work.",
+  openSettings: 'Open app settings',
+  back: 'Back',
+  /** A WebView part broke while no WebView was on: only a new start of Maglev brings the browser back. */
+  restartBody:
+    "Maglev's browser needs Android System WebView or Chrome. Turn one of them on in app settings, then restart Maglev so the browser can use it. Downloads, torrents and video links still work.",
+  /** The same, while downloads run: Maglev restarts itself only when nothing would be cut off. */
+  restartBusyBody:
+    "Maglev's browser needs Android System WebView or Chrome. Turn one of them on in app settings. Then Maglev has to restart, and it can only do that while nothing is downloading or seeding. Pause your downloads, then come back here.",
+  restart: 'Restart Maglev',
+  restartFailed: "Maglev couldn't restart. Close it from your recent apps and open it again.",
+  solver:
+    "This check needs Android System WebView or Chrome. Turn one of them on, then come back. If it still doesn't open, close Maglev from your recent apps and open it again.",
+};
+
 export const browserTabs = {
   tabButtonLabel: (count: number | string) => `Tabs, ${count} open`,
   /** Shown in the tab button above 99. */
@@ -505,6 +530,55 @@ export const browserTabs = {
     remove: 'Remove',
     darkPages: 'Dark pages',
     darkPagesSubtitle: 'Darken pages that only have a light look, when Maglev is dark.',
+  },
+  /** Tab groups (handbook/designs/tab-groups.md). */
+  groups: {
+    newGroup: 'New tab group',
+    editGroup: 'Edit group',
+    nameLabel: 'Name',
+    namePlaceholder: 'Optional',
+    colourLabel: 'Colour',
+    create: 'Create group',
+    done: 'Done',
+    count: (n: number) => (n === 1 ? '1 tab' : `${n} tabs`),
+    unnamed: 'Unnamed group',
+    addToGroup: 'Add tab to group',
+    newGroupRow: 'New group',
+    removeFromGroup: 'Remove from group',
+    closeTab: 'Close tab',
+    openInGroup: 'Open in new tab in group',
+    newTabInGroup: 'New tab in group',
+    rename: 'Rename',
+    changeColour: 'Change colour',
+    ungroup: 'Ungroup',
+    deleteGroup: 'Delete group',
+    menuLabel: 'Group options',
+    moveUp: 'Move up',
+    moveDown: 'Move down',
+    deleted: (name: string) => (name ? `Deleted ${name}.` : 'Deleted group.'),
+    added: (name: string) => (name ? `Added to ${name}.` : 'Added to group.'),
+    openedInGroup: (name: string) => (name ? `Opened in ${name}.` : 'Opened in group.'),
+    setting: 'Open links in this group',
+    settingSubtitle: 'New tabs opened from a tab in a group join that group.',
+    settingsSection: 'Tabs',
+    colours: {
+      blue: 'Blue',
+      purple: 'Purple',
+      pink: 'Pink',
+      red: 'Red',
+      orange: 'Orange',
+      yellow: 'Yellow',
+      green: 'Green',
+      cyan: 'Cyan',
+      grey: 'Grey',
+    },
+    cardLabel: (name: string, n: number, colour: string) =>
+      name ? `${name}, group, ${n === 1 ? '1 tab' : `${n} tabs`}, ${colour.toLowerCase()}` : `Group, ${n === 1 ? '1 tab' : `${n} tabs`}, ${colour.toLowerCase()}`,
+    deleteGroupLabel: (name: string) => (name ? `Delete group ${name}` : 'Delete group'),
+    colourDotLabel: (colour: string) => `Colour: ${colour.toLowerCase()}. Change colour`,
+    titleLabel: (title: string) => `${title}. Rename group`,
+    newTabInLabel: (name: string) => (name ? `New tab in ${name}` : 'New tab in group'),
+    stripGroupLabel: (name: string, n: number) => `${name ? `${name} group` : 'Group'}, ${n === 1 ? '1 tab' : `${n} tabs`}. Show group`,
   },
 } as const;
 
@@ -637,7 +711,6 @@ export const linkBatchCopy = {
     later: 'Link · checked when added',
   },
   notices: {
-    adding: (n: number) => `Queued ${n} ${n === 1 ? 'link' : 'links'}.`,
     added: (ok: number, total: number) => `Added ${ok} of ${total} links.`,
     someFailed: (n: number) => `${n} couldn't be added.`,
   },
@@ -686,6 +759,21 @@ export const linkBatchCopy = {
   summaryUndone: 'Removed the links you added.',
   detailsTitle: 'Links',
   notAFile: 'Not a file, and no video on the page.',
+  /** A link that isn't a video page and couldn't be added, by its kind, on the details screen. */
+  failedByKind: {
+    file: "Couldn't download this file. Try again.",
+    stream: "Couldn't download this file. Try again.",
+    torrent: "Couldn't add this torrent. Try again.",
+    link: "Couldn't use this link. Try again.",
+  },
+  /** Why a file or link entry failed, by the check's own code. Anything not listed reads as the one-link message. */
+  failures: {
+    NETWORK: "Can't reach this site. Check the address.",
+    HTTP_404: "This page doesn't exist (404).",
+    HTTP_STATUS: 'The server returned an error.',
+    AUTH_REQUIRED: 'This link needs a sign in.',
+    LINK_REFUSED: 'The site refused this link.',
+  },
   siteStopped: (site: string) => `${site} stopped these. The rest carried on.`,
   shareGone: "This shared list isn't here any more.",
 } as const;
@@ -1137,6 +1225,8 @@ export const quickShareCopy = {
   /** The card got no usable answer (no network, an error, or 5 s passed). It is not a claim that the link is a page. */
   couldNotCheck: "Couldn't check this link",
   tryAgain: 'Try again',
+  /** A cloud share link with no file behind it (a folder, a private or deleted file): opens Add a link. */
+  pasteAnother: 'Paste another link',
   noLink: 'No link in what you shared',
   copyDetails: 'Copy details',
   detailsCopied: 'Copied. Paste it into your bug report.',
@@ -1171,6 +1261,7 @@ export const quickShareCopy = {
     lookingForVideo: 'Looking for a video on this page…',
     readingPlaylist: 'Reading the playlist…',
     stillReading: 'Still reading. Some sites take a while.',
+    downloadAfterRead: "Download saves it as soon as it's read.",
     gettingReady: 'Getting video support ready…',
     moreOptions: 'More options',
     pickQuality: 'Pick a quality',
@@ -1192,7 +1283,7 @@ export const quickShareCopy = {
     /** A background job whose add the engine refused because the download folder can't be written. */
     storageTitle: "Maglev can't save to your download folder",
     storageBody: 'Pick the folder again in Storage settings.',
-    openStorage: 'Open storage settings',
+    openStorage: 'Storage settings',
     show: 'Show',
     /** Under the quality chips when Download right away is on and Video quality is Ask each time; Change opens the setting. */
     askHint: 'You chose Ask each time for video quality. To download without this card, pick a quality in Settings › Video sites.',
@@ -1228,6 +1319,7 @@ export const quickShareCopy = {
       SITE_UPCOMING: "This video hasn't started yet",
       NETWORK: "You're offline",
       VIDEO_SITES_OUTDATED: 'Video support needs an update',
+      SITE_JS_ENGINE_FAILED: "Can't read YouTube on this phone",
       PLAYLIST_EMPTY: 'Nothing to download in this playlist',
       LAN_ADDRESS: 'This address is on your own network',
       SITE_FAILED: "Couldn't read this video",
@@ -1363,8 +1455,7 @@ export const updateCopy = {
   notices: {
     invalid: "This update didn't pass Maglev's checks, so it wasn't installed.",
     needsPermission: 'To install updates, allow Maglev to install apps.',
-    restartWarning: 'Maglev restarts to finish. Downloads pick up where they left off.',
-    downloadFailed: "Couldn't download the update. Try again.",
+    restartWarning: 'Maglev closes to install. Tap the notice to open it again.',    downloadFailed: "Couldn't download the update. Try again.",
     blocked: "Can't download right now. Check your connection, then try again.",
     storageFull: "There isn't enough space for the update.",
     installFailed: "Android didn't install the update. Try again.",
@@ -1420,6 +1511,7 @@ export const listsCopy = {
     autoUpdateSubtitle: 'Filter lists, search sources and trackers, once a day.',
     rejected: "The list didn't pass Maglev's checks, so it wasn't used.",
     blocked: 'Your network settings block this download right now.',
+    noBrowser: "The browser can't open on this phone, so the ad lists aren't used.",
   },
   providers: {
     turnedOff: 'Turned off by Maglev',
@@ -1552,7 +1644,7 @@ export const subtitleSettingsCopy = {
     },
     sheet: {
       rejectedTitle: "OpenSubtitles didn't accept this key",
-      quotaUsedUp: (time: string) => `You've used today's OpenSubtitles downloads. More at ${time}.`,
+      quotaUsedUp: (time: string) => `Out of OpenSubtitles downloads until ${time}`,
       openSettings: 'Open settings',
       quotaLeft: (remaining: number, limit: number) => `OpenSubtitles · ${remaining} of ${limit} left today`,
     },
@@ -1730,6 +1822,18 @@ export const blockedPageCopy = {
   tryAgain: 'Try again',
 } as const;
 
+/** The browser's own page for a load that failed. A title that says what happened, one line on what to do, Try again. */
+export const loadErrorCopy = {
+  notFound: { title: "Can't find this site", body: 'Check the address for typos, then try again.' },
+  redirectNotFound: { title: "Can't find where this link goes", body: 'The site sent you to an address that does not exist.' },
+  offline: { title: 'No connection', body: 'Check your Wi-Fi or mobile data, then try again.' },
+  timeout: { title: 'This site took too long', body: 'It may be down or slow. Try again in a moment.' },
+  refused: { title: "Can't connect to this site", body: "The site didn't accept the connection. It may be down." },
+  other: { title: "Couldn't open this page", body: 'Something stopped it from loading. Try again.' },
+  tryAgain: 'Try again',
+  goBack: 'Go back',
+} as const;
+
 /** Detail screens: when a download was added and when it finished. Unknown times hide their row. */
 export const timeRowsCopy = {
   started: 'Started',
@@ -1766,6 +1870,8 @@ export const PLAYLIST_COPY = {
   reading: 'Reading the playlist…',
   readFailedTitle: "Couldn't read this playlist",
   tryAgain: 'Try again',
+  /** On a finished playlist: runs only the videos that failed again, in the same list. */
+  tryAgainFailed: (n: number) => `Try again for ${n} failed`,
   back: 'Back',
   picked: (n: number, total: number) => `${n} of ${total} picked`,
   showingFirst: (shown: number, total: number) => `Showing the first ${shown} of ${total}`,
@@ -1900,8 +2006,11 @@ export const signInCopy = {
   siteBad: "That isn't a site Maglev can use your account on. Try something like youtube.com.",
   stopUsing: 'Stop using my account',
   removeTitle: (site: string) => `Stop using your account on ${site}?`,
-  removeKeep: 'Stop, stay signed in',
-  removeSignOut: 'Stop and sign out',
+  removeKeep: 'Stay signed in',
+  removeSignOut: 'Sign out too',
+  /** Screen readers hear what each short button does to the account. */
+  removeKeepLabel: 'Stop using your account, stay signed in',
+  removeSignOutLabel: 'Stop using your account and sign out',
   cancel: 'Cancel',
   removeSignOutCaption: (site: string) => `Also signs you out of ${site} in Maglev's browser.`,
   removeSignOutCaptionGoogle: "Also signs you out of YouTube and Google (Gmail too) in Maglev's browser.",
@@ -1933,9 +2042,9 @@ export const signInCopy = {
     'For YouTube, export from a private window: sign in, go to youtube.com/robots.txt in the same tab, export, then close the window. Otherwise YouTube signs the copy out.',
   privateOffTitle: 'Turn off private browsing?',
   privateOffBody:
-    "On this phone, turning it off signs you out of every site in Maglev's browser. You'll need to sign in again to use your account.",
-  privateOffYes: 'Turn off and sign out',
-  privateOffNo: 'Keep it on',
+    "This signs you out of every site in Maglev's browser.",
+  privateOffYes: 'Turn off',
+  privateOffNo: 'Keep on',
   /** A title by code, for the screens (the card's shorter ones are `quickShareCopy.video.errorTitles`). */
   titles: {
     SITE_NEEDS_LOGIN: 'This video needs your account',
@@ -1958,6 +2067,8 @@ export const signInCopy = {
  */
 export function videoReadErrorTitle(code: string | null | undefined, post = false): string {
   switch (code) {
+    case 'NETWORK':
+      return "You're offline";
     case 'READ_TIMEOUT':
       return 'The site took too long';
     case 'SITE_UNAVAILABLE':
@@ -1994,6 +2105,8 @@ export function videoReadErrorTitle(code: string | null | undefined, post = fals
       return 'Video support needs an update';
     case 'VIDEO_SITES_UNAVAILABLE':
       return "Video sites aren't available";
+    case 'SITE_JS_ENGINE_FAILED':
+      return "Can't read YouTube on this phone";
     case 'LAN_ADDRESS':
       return empty.addDownload.badLink.title;
     default:
@@ -2021,11 +2134,17 @@ export const RELINK = {
   pasteLabel: 'Paste',
   notALink: "That isn't a link.",
   clipboardEmpty: 'Your clipboard is empty.',
-  waitingBanner: (name: string) => `Tap the file you want. Maglev will use its link for ${name}.`,
-  useForThis: 'Use this link for this download',
+  /** The browser's banner while it waits: a short title beside Cancel, and the download's name in the line under it. */
+  waitingTitle: 'Tap the file you want',
+  waitingBody: (name: string) => `Maglev will use its link for ${name}.`,
+  /** Short enough to sit beside Cancel; screen readers hear the whole sentence (useForThisLabel). */
+  useForThis: 'Use this link',
+  useForThisLabel: 'Use this link for this download',
   heldWifi: 'Waits until Wi-Fi only allows downloads.',
   heldVpn: 'Waits until VPN only allows downloads.',
   updated: 'Link updated.',
+  /** A pasted link the site refused, after the download's own page gave a fresh one. */
+  refusedReadPage: 'That link was refused. Got a fresh link from the page instead.',
   keepOld: 'Keep the old link',
   startOver: 'Start over with this link',
   choiceBody: 'Keep the old link, or start over from 0 with this one. Starting over deletes what this download has so far.',
@@ -2045,6 +2164,17 @@ export const videoSitesCopy = {
     captionAsk: 'Video quality is set to Ask each time, so video links still open the card. Pick a quality below to skip it.',
     captionNoNotifications: "Maglev needs notifications to tell you when a download can't start, so the card still opens.",
     turnOnNotifications: 'Turn on notifications',
+  },
+  embedInVideo: {
+    title: 'Put subtitles, cover and chapters in the video',
+    caption:
+      'Joined videos get their title, channel, date, cover, chapters and the subtitles you pick inside the file. Subtitles are still saved as their own file too.',
+  },
+  playlist: {
+    folders: 'Playlists get their own folder',
+    foldersSubtitle: 'A playlist or album is saved in a folder with its name.',
+    numbering: 'Number files in playlist order',
+    numberingSubtitle: 'Files start with their place in the list, like 01 - Title.',
   },
 } as const;
 
@@ -2124,6 +2254,10 @@ export const audioCopy = {
   formats: { best: 'Best quality', original: 'Original', opus: 'Opus', m4a: 'M4A', mp3: 'MP3' },
   mp3Label: 'MP3 bitrate',
   mp3Caption: 'Variable adapts to the sound. A fixed bitrate above the source makes a bigger file, not a better one.',
+  lyricsLabel: 'Lyrics',
+  lyricsCaption: 'Save song lyrics next to the audio and inside it, when they can be found.',
+  /** The second line under the Lyrics toggle: exactly what leaves the phone (see LyricsStaging.kt). */
+  lyricsSent: "When the site has no lyrics or is slow, LRCLIB gets the song's name, artist, album and length. Never for private videos.",
   mp3Rates: { variable: 'Variable', '320': '320 kbps', '256': '256 kbps', '192': '192 kbps', '128': '128 kbps', '96': '96 kbps' },
   /** Download options: the section titles above the ladder, the format chips and the MP3 chips. */
   soundQuality: 'Sound quality',
@@ -2156,6 +2290,34 @@ export const notificationsCopy = {
   stopRetry: 'Try again',
 } as const;
 
+/**
+ * Sample words for the drawn notification previews in Settings → Notifications. They copy the real lines built in
+ * modules/maglev-engine/android/src/main/java/com/maglev/engine/service/DownloadNoticeText.kt (severalTitle,
+ * everyOwnTitle, oneText, EACH_HAS_OWN, and the PAUSE, CANCEL, PAUSE_ALL and OPEN_MAGLEV labels). Names and numbers
+ * are made up, never live data. With several downloads the real summary has no text line: its expanded view lists
+ * one "name · percent" row per file, so the preview does the same.
+ */
+export const notificationPreviewCopy = {
+  summaryTitle: '3 on the way · 12.4 MB/s · about 4 min left',
+  eachSummaryTitle: '3 on the way',
+  eachSummaryText: 'Each has its own notification',
+  bigSummaryTitle: '2 on the way · 9.1 MB/s · about 3 min left',
+  files: [
+    { file: 'Holiday video.mp4', pct: 72, text: '72% · 5.2 MB/s · 2 min left' },
+    { file: 'Album.zip', pct: 41, text: '41% · 3.9 MB/s · 4 min left' },
+    { file: 'Linux.iso', pct: 18, text: '18% · 3.3 MB/s · 21 min left' },
+  ],
+  pauseAll: 'Pause all',
+  openMaglev: 'Open Maglev',
+  example: 'Example',
+  pause: 'Pause',
+  cancel: 'Cancel',
+  appName: 'Maglev',
+  spokenSummary: 'One notification shows everything that is downloading.',
+  spokenSummaryBig: 'One notification shows everything that is downloading, and big downloads get their own.',
+  spokenEach: 'Each download gets its own notification with its own progress bar.',
+} as const;
+
 /** The header menu on the Transfers tab. */
 export const transfersMenuCopy = {
   title: 'More',
@@ -2168,6 +2330,8 @@ export const transfersMenuCopy = {
   clearFinished: 'Clear finished…',
   clearFinishedBody: 'Removes finished downloads from the list.',
   clearFinishedNone: 'No finished downloads yet.',
+  /** Beside Clear finished on the Done filter. */
+  finishedCount: (n: number) => `${n} finished`,
   openFolder: 'Open download folder',
   openFolderBody: 'Shows your downloads in the Files app.',
   openFolderFailed: "Couldn't open the download folder. Open your Files app and look in Downloads.",
@@ -2184,6 +2348,16 @@ export const refreshCopy = {
   accessibilityAction: 'Refresh',
 };
 
+/** A torrent whose downloaded files were deleted outside Maglev: the card says how many are gone, never "Done". */
+export const filesMissingCopy = {
+  /** The card's status line. A count of 0 means the engine hasn't counted yet. */
+  lead: (n: number): string => (n === 1 ? '1 file missing' : n > 1 ? `${n} files missing` : 'Files missing'),
+  /** The card's button: it opens the torrent's page, where the choice (download them again, or pick a folder) is. */
+  action: 'Fix files',
+  /** Under Fix problems → Recheck files, while files are missing: a recheck downloads them again. */
+  recheckHint: 'Missing files are downloaded again',
+};
+
 /** Said to screen readers when a copy button turns into a check (nothing is shown as a toast). */
 export const copiedCopy = {
   link: 'Link copied',
@@ -2197,6 +2371,13 @@ export const recognisedCopy = {
   video: (site: string) => `${site} video`,
   post: (site: string) => `${site} post`,
   song: (site: string) => `${site} song`,
+  /** A cloud share link Maglev downloads as a file: "Google Drive file", "MediaFire folder". */
+  share: (site: string, folder: boolean) => `${site} ${folder ? 'folder' : 'file'}`,
+  songs: (site: string) => `${site} album or playlist`,
+  /** A music site's artist page, which lists the artist's songs. */
+  artist: (site: string) => `${site} artist`,
+  /** A music site's featured page, a playlist the site curates. */
+  featured: (site: string) => `${site} playlist`,
   /** Any other address. */
   other: (host: string) => `Link to ${host}`,
 };
@@ -2240,6 +2421,8 @@ export const existingFile = {
     picture: 'Picture',
     sound: 'Sound',
     whole: 'Downloaded',
+    /** A stream track counts whole parts, not bytes. */
+    parts: (done: number, total: number) => `${done} of ${total} ${total === 1 ? 'part' : 'parts'}`,
     details: 'Maglev saved this part earlier. Start over deletes it and downloads again.',
     // Another downloader's shorter file of the same name: Continue takes it over once the folder is allowed.
     detailsOther: 'Another app saved it. Android will ask you to open this folder for Maglev. Start over saves a copy under a new name.',
@@ -2248,3 +2431,46 @@ export const existingFile = {
   percent: (n: number) => `${n}%`,
   height: (h: number) => `${h}p`,
 };
+
+/** The message bar above Transfers: one line for what is not one download (see handbook/designs/message-bar.md). */
+export const messageBarCopy = {
+  notices: {
+    hidden: 'Message bar hidden.',
+    /** Once, for someone who had blocked the old Problems channel: where those notices went. */
+    needsYou: "Videos and links that couldn't be added now send a notification.",
+    undoFailed: "Couldn't remove the links you added. Try again.",
+    /** Undo was tapped after the batch's window ended (or on a list that can't be undone): nothing to try again. */
+    undoEnded: 'Undo has ended. The links you added stay.',
+    /** A batch or playlist where everything went in: the one toast it gets. */
+    added: (n: number, batch: boolean) => {
+      const noun = batch ? 'link' : 'video';
+      return n === 1 ? `Added 1 ${noun}.` : `Added all ${n} ${noun}s.`;
+    },
+  },
+  undo: 'Undo',
+  tryAgain: 'Try again',
+  openSettings: 'Open settings',
+  /** A batch's or playlist's line while it is being added (folded, each item's words joined). One link has no count. */
+  adding: (done: number, total: number, noun: 'links' | 'videos' | null) =>
+    total === 1 ? `Adding 1 ${noun === 'videos' ? 'video' : 'link'}` : `Adding ${done} of ${total}${noun ? ` ${noun}` : ''}`,
+  /** The bar's line while the train docks. */
+  arrived: (n: number, batch: boolean) => {
+    const noun = batch ? 'link' : 'video';
+    return n === 1 ? `1 ${noun} added` : `All ${n} ${noun}s added`;
+  },
+  lowSpace: 'Low space',
+  copiedLink: 'Copied link',
+  label: (n: number, line: string) => `Message bar, ${n} ${n === 1 ? 'item' : 'items'}. ${line}`,
+  openHint: 'Shows the details.',
+  foldHint: 'Hides the details.',
+  hide: 'Hide the message bar',
+} as const;
+
+/** Rows in the Transfers list for links and videos that aren't transfers yet. */
+export const workRowCopy = {
+  links: 'Links',
+  remove: 'Remove',
+  freeSpace: 'Free up space',
+  update: 'Update',
+  openHint: 'Opens the details.',
+} as const;

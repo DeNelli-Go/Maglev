@@ -113,6 +113,10 @@ pub struct DlRecord {
     pub sorted_into: Option<String>,
     /// True when creating/writing the type folder failed (non-ENOSPC) and we fell back to root.
     pub sort_fallback: bool,
+    /// The playlist folder kept while the type folder waits for the first probe; it goes inside the type folder. Once the
+    /// folder is fixed it is part of `folder` and `sorted_into`, and this is no longer read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subfolder: Option<String>,
     /// Explicit category hint captured at Add while type-folder resolution waits for first probe.
     #[serde(default)]
     pub sort_category: Option<String>,
@@ -189,6 +193,7 @@ impl Default for DlRecord {
             sort_pending: false,
             sorted_into: None,
             sort_fallback: false,
+            subfolder: None,
             sort_category: None,
             sort_folders: None,
             video: None,

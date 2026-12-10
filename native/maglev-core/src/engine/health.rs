@@ -152,6 +152,7 @@ impl MaglevEngine {
             m.health = tag.map(str::to_string);
             if tag != Some(HEALTH_FILES_MISSING) {
                 m.lost_files.clear();
+                m.missing.clear();
             }
         });
         self.save_meta();
@@ -182,6 +183,7 @@ impl MaglevEngine {
             m.health = tag.map(str::to_string);
             if tag != Some(HEALTH_FILES_MISSING) {
                 m.lost_files.clear();
+                m.missing.clear();
             }
             written = true;
         });
@@ -246,11 +248,33 @@ impl MaglevEngine {
                 warn!("could not close the handle of file {}: {e:#}", p.index);
             }
         }
-        match health_change(health.as_deref(), rollup(&states)) {
-            HealthChange::Keep => false,
+        let found = rollup(&states);
+        let missing: Vec<u32> = states
+            .iter()
+            .filter(|(_, s)| *s == FileState::Missing)
+            .map(|(i, _)| *i)
+            .collect();
+        // Files this scan couldn't look at: a file counted as gone before stays counted only if it is one of these.
+        let unknown: Vec<u32> = probes
+            .iter()
+            .filter(|p| p.included && !p.padding && p.on_disk == OnDisk::Unknown)
+            .map(|p| p.index)
+            .collect();
+        match health_change(health.as_deref(), found) {
+            HealthChange::Keep => {
+                // Still missing: the count is what this scan found, so a file that went since the last scan joins it
+                // and one that was put back leaves it.
+                if health.as_deref() == Some(HEALTH_FILES_MISSING) && found == Some(HEALTH_FILES_MISSING) {
+                    self.remember_missing(id, &missing, &unknown);
+                }
+                false
+            }
             HealthChange::Set(tag) => {
                 if !self.set_health_if_current(id, h, health.as_deref(), Some(tag)).await {
                     return false;
+                }
+                if tag == HEALTH_FILES_MISSING {
+                    self.remember_missing(id, &missing, &unknown);
                 }
                 self.tick_soon().await;
                 true
@@ -265,7 +289,7 @@ impl MaglevEngine {
             HealthChange::ClearMissing => {
                 // Every missing file is back. Check the torrent again, then let the planner resume it.
                 let rechecked =
-                    tokio::time::timeout(DELETE_TIMEOUT, self.recheck_async(id, h.info_hash(), h, None)).await;
+                    tokio::time::timeout(DELETE_TIMEOUT, self.recheck_async(id, h.info_hash(), h, None, false)).await;
                 match rechecked {
                     Ok(Ok(())) => {
                         self.set_meta_health(id, None);
@@ -278,6 +302,20 @@ impl MaglevEngine {
                     }
                 }
             }
+        }
+    }
+
+    /// Counts files found gone while `files_missing` holds the torrent, so the snapshot can say how many ("2 files
+    /// missing") for files deleted while Maglev was open too. Only the count (`missing`) is written, never
+    /// `lost_files`, and only while the tag still holds: a Recheck that cleared it must not get the count back.
+    /// `unknown` are the files the scan couldn't look at (see `refresh_missing`).
+    pub(super) fn remember_missing(&self, id: &str, missing: &[u32], unknown: &[u32]) {
+        let mut changed = false;
+        self.meta.lock().update(id, |m| {
+            changed = refresh_missing(m, missing, unknown);
+        });
+        if changed {
+            self.save_meta();
         }
     }
 
@@ -369,10 +407,12 @@ impl MaglevEngine {
                     // The files_missing check runs before the torrent may resume: if files are still
                     // gone the torrent stays stopped, now under the files_missing tag.
                     if let Some(hh) = &h {
-                        if self.files_missing(&id, hh).is_some() {
-                            self.meta
-                                .lock()
-                                .update(&id, |m| m.health = Some(HEALTH_FILES_MISSING.to_string()));
+                        let gone = self.missing_files_now(&id, hh);
+                        if !gone.is_empty() {
+                            self.meta.lock().update(&id, |m| {
+                                m.health = Some(HEALTH_FILES_MISSING.to_string());
+                                grow_missing(m, &gone);
+                            });
                         }
                     }
                 }

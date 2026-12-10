@@ -90,7 +90,7 @@ function trimLink(raw: string): string {
 }
 
 /** Hosts where `s`, `t`, `si`, `feature`, `pp` and `ref` only say where a link was shared from. Anywhere else they may pick the file. */
-const SHARE_HOSTS = /^(?:(?:www|m|mobile)\.)?(?:youtube\.com|youtu\.be|x\.com|twitter\.com|instagram\.com|reddit\.com|facebook\.com|tiktok\.com)$/i;
+const SHARE_HOSTS = /^(?:(?:www|m|mobile)\.)?(?:youtube\.com|music\.youtube\.com|youtu\.be|x\.com|twitter\.com|instagram\.com|reddit\.com|facebook\.com|tiktok\.com|soundcloud\.com)$/i;
 const SHARE_PARAMS = /^(?:s|si|t|feature|ref|ref_src|ref_url|pp)$/i;
 const ANY_TRACKING = /^(?:utm_.*|fbclid|igsh|igshid)$/i;
 

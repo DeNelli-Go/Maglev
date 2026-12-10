@@ -45,6 +45,7 @@ object SignInSites {
     )
 
     const val YOUTUBE = "youtube.com"
+    const val INSTAGRAM = "instagram.com"
 
     private const val YOUTUBE_SIGN_IN =
         "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F"
@@ -58,9 +59,17 @@ object SignInSites {
             "LOGIN_INFO", "SID", "HSID", "SSID", "APISID", "SAPISID",
             "__Secure-1PSID", "__Secure-3PSID", "__Secure-1PAPISID", "__Secure-3PAPISID",
         ),
+        INSTAGRAM to setOf("sessionid"),
     )
 
-    /** Domains Stop and sign out expires as well, because the site signs itself back in from them. */
+    /**
+     * Sites where one cookie says you're signed in: a non-empty cookie of this name on the site. Instagram's `sessionid`
+     * is there only while signed in, so Maglev can tell without a "signed in here" record, and a sign-in that only
+     * rewrites cookies the browser already had still counts. (YouTube has its own, stricter check.)
+     */
+    private val LOGIN_COOKIES: Map<String, String> = mapOf(INSTAGRAM to "sessionid")
+
+    /** Domains Sign out too expires as well, because the site signs itself back in from them. */
     private val AUTH_DOMAINS: Map<String, List<String>> = mapOf(
         YOUTUBE to listOf("google.com", "accounts.google.com", "accounts.youtube.com"),
     )
@@ -124,6 +133,9 @@ object SignInSites {
     /** Cookie names the cap keeps first, or empty when the site has none known. */
     fun authCookieNames(site: String): Set<String> = AUTH_COOKIES[site] ?: emptySet()
 
-    /** Domains (beside the site) that Stop and sign out expires too. */
+    /** The one cookie that means signed in for [site] (see `LOGIN_COOKIES`), or null when the site has none known. */
+    fun loginCookieName(site: String): String? = LOGIN_COOKIES[site]
+
+    /** Domains (beside the site) that Sign out too expires too. */
     fun authDomains(site: String): List<String> = AUTH_DOMAINS[site] ?: emptyList()
 }

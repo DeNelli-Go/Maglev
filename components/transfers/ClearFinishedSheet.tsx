@@ -1,7 +1,5 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
-import { spacing } from '../../constants/theme';
-import { Button, Sheet } from '../ui';
+import { Button, ButtonPair, Sheet } from '../ui';
 import { clearFinishedCopy } from './model';
 
 export interface ClearFinishedSheetProps {
@@ -16,12 +14,10 @@ export function ClearFinishedSheet({ visible, count, onClose, onConfirm }: Clear
   const copy = clearFinishedCopy(count);
   return (
     <Sheet visible={visible} onClose={onClose} title={copy.title} subtitle={copy.body}>
-      <View style={styles.stack}>
+      <ButtonPair>
         <Button label={copy.confirm} icon="check" fullWidth onPress={onConfirm} />
         <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
-      </View>
+      </ButtonPair>
     </Sheet>
   );
 }
-
-const styles = StyleSheet.create({ stack: { gap: spacing.sm } });

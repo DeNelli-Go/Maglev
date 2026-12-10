@@ -1,7 +1,8 @@
 /**
  * Timing and pure helpers for the small touches: the finish flip, the button that becomes the bar, the refresh
- * train, the file list arriving, the copied check and the Stats count-up. Every one is 600 ms or less, moves in
- * hard pixel steps (never a smooth tween), and has a still version for "Remove animations".
+ * train, the file list arriving, the copied check and the Stats count-up. Most are 600 ms or less; the refresh train
+ * is the exception (up to 1.5 s, and at least 650 ms once it starts). Each moves in hard pixel steps (never a smooth
+ * tween) and has a still version for "Remove animations".
  * No React Native imports here, so the Node checks can load it.
  */
 

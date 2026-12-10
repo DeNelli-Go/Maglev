@@ -8,6 +8,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.maglev.engine.R
+import com.maglev.engine.service.Notifications
 import com.maglev.engine.share.ShareHandoff
 
 /**
@@ -18,8 +19,11 @@ import com.maglev.engine.share.ShareHandoff
 object WatchNotifier {
     const val CHANNEL = "maglev_watches"
 
-    /** Same as utils/watch/logic.ts notificationId: 7000 + (String.hashCode() and 0xFFFF). */
-    fun notificationId(watchId: String): Int = 7000 + (watchId.hashCode() and 0xFFFF)
+    /**
+     * Same as utils/watch/logic.ts notificationId: the watch band plus (String.hashCode() and 0xFFFF). A band of its
+     * own, so a watch never replaces a torrent's error notice (they once shared 7000 + hash).
+     */
+    fun notificationId(watchId: String): Int = Notifications.banded(Notifications.WATCH_BAND, watchId)
 
     private fun ensureChannel(c: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return

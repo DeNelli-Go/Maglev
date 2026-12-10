@@ -85,7 +85,7 @@ Alternatives considered for Ask each time:
 | Use 1080p | Always one step. | Breaks `NoDownloadWithoutQuality` and silently overrides a setting the user chose. |
 | Grey out Download right away while Ask is on | Nothing surprising at share time. | Two settings lock each other; harder to explain than a caption. |
 
-**When the read has only one kind.** The card already switches itself when a read has only pictures or only sound: an audio-only page (SoundCloud) saves as audio whatever Save as says, and a video with no sound saves as video. The job must do the same. Today it does not: tap Download on the card while it still reads a SoundCloud link with Save as on Video and the job ends on "Maglev can't save this video" (`VideoJobs.add` asks `VideoSiteInfo.pick` for a picture row and gets none). That is a 1.3 bug, and the first unit of this work fixes it for both the card's job and this one.
+**When the read has only one kind.** The card already switches itself when a read has only pictures or only sound: an audio-only page (SoundCloud) saves as audio whatever Save as says, and a video with no sound saves as video. Links from a music site (YouTube Music, SoundCloud, JioSaavn) start on Audio whatever Save as says, and the Save as row says so; an album, set or curated playlist from one is a playlist, so Download right away opens Choose videos for it. The job must do the same. Today it does not: tap Download on the card while it still reads a SoundCloud link with Save as on Video and the job ends on "Maglev can't save this video" (`VideoJobs.add` asks `VideoSiteInfo.pick` for a picture row and gets none). That is a 1.3 bug, and the first unit of this work fixes it for both the card's job and this one.
 
 ## The confirmation
 
@@ -134,19 +134,19 @@ Undo must be one function, `VideoJobs.cancel(c, id)`, with the job-file step und
 
 ## Every state and its outcome
 
-"Card" means the 1.3 Quick card exactly as today. "Job" means a `VideoJobs` job written before the bar shows. "Notification" means the Problems channel, described in the next section.
+"Card" means the 1.3 Quick card exactly as today. "Job" means a `VideoJobs` job written before the bar shows. "Notification" means the Needs you channel, described in the next section.
 
 ### Decided at share time (no read yet)
 
 | # | What was shared | Outcome |
 |---|---|---|
 | S1 | One video on a known video site (`VideoHosts.videoPage` matches, not a playlist), not from a web page, notifications on, quality not Ask (or Save as is Audio) | Job written; bar "Adding to Maglev". |
-| S2 | A YouTube playlist link (`VideoHosts.isYouTubePlaylist`) | Card (playlist card, Choose videos). Always: a playlist always needs a choice. |
+| S2 | A playlist, album or set link (`VideoHosts.isPlaylist`: a YouTube playlist, a SoundCloud set, a YouTube Music or JioSaavn album) | Card (playlist card, Choose videos). Always: a playlist always needs a choice. |
 | S3 | A video that is part of a playlist (`watch?v=…&list=…`) | S1: the one video. The card's "Get the playlist" is not offered, as no card shows. |
 | S4 | Video quality is Ask each time and Save as is Video | Card. |
 | S5 | A link from a web page (`ACTION_VIEW` with `CATEGORY_BROWSABLE`) | Card, in its "Read this video" state, as today. |
 | S6 | Any link that is not a known video page: an unknown site, a channel, a profile, a file link, a magnet, a `.torrent` | As today: the server check and the card, or Add without asking for files and magnets. This setting does not touch them. |
-| S7 | Notifications off for Maglev, or the Problems channel blocked | Card, with one muted line (see [Notifications off](#notifications-off)). |
+| S7 | Notifications off for Maglev, or the Needs you channel blocked | Card, with one muted line (see [Notifications off](#notifications-off)). |
 | S8 | The same link already has a live job (waiting, reading or adding) | No new job. Bar "Already adding this video" with **Open** only. |
 | S9 | Several links shared in quick succession | Each one is its own share: each writes its own job, and each new bar replaces the one before (the activity is `singleTop`; `CurrentCard` closes an older one in another task). Undo on a bar applies to that bar's job only. Earlier ones can be cancelled in Transfers. |
 | S10 | Writing the job fails (disk full to the point a few KB can't be written, or an I/O error) | Card with "Couldn't add that. Try again." The share is not lost. |
@@ -171,7 +171,7 @@ The same-link check in S8 compares page links the way the job's restart lookup d
 | J11 | Already in Transfers (`DUPLICATE` from the engine, or a download whose page link and kind, video or audio, match) | "Already in Maglev", "It's in Transfers.", action **Show**. The job checks Transfers by page link before it adds, because the engine's own duplicate check compares file links, and a video site's file links change on every read. |
 | J12 | Not enough free space for the estimated size | "Not enough space for this video", "Free up <size> to download it.", action **Free up space**. The job never adds it paused onto a full disk. |
 | J13 | Wi-Fi only is on and the phone is on mobile data | The read runs (it is small, and the card reads on mobile data in 1.3 too). The download is added and waits for Wi-Fi like any other: Transfers says "Waiting for Wi-Fi". No notification: nothing failed. |
-| J14 | The download folder can't be used when the job adds (the engine answers `PERMISSION` or `DISK_FULL` to the add) | "Maglev can't save to your download folder", "Pick the folder again in Storage settings.", action **Open storage settings**. A picked folder whose access was lost already falls back to staging (`StorageManager.activeTarget`), so this only shows when even that fails. |
+| J14 | The download folder can't be used when the job adds (the engine answers `PERMISSION` or `DISK_FULL` to the add) | "Maglev can't save to your download folder", "Pick the folder again in Storage settings.", action **Storage settings**. A picked folder whose access was lost already falls back to staging (`StorageManager.activeTarget`), so this only shows when even that fails. |
 | J15 | Video support needs an update (`VIDEO_SITES_OUTDATED`) | The 1.3 text, action **Update now**. |
 | J16 | The engine can't start | "Maglev couldn't start. Open the app and try again.", action **Show**. |
 | J17 | Android closes Maglev mid-read or mid-add | The job resumes after the restart and ends on J1 to J16. See [Android closing Maglev](#android-closing-maglev). |
@@ -197,7 +197,7 @@ The job's states are 1.3's. The only new transitions are the share writing a job
 
 ## Failure notifications
 
-All on the existing **Problems** channel (`maglev_problems`, default importance, "A video Maglev couldn't add, and why"), through `VideoNotices.jobFailed`, one per job so a Try again replaces it in place. No new channel: a share that works posts nothing, and a share that fails is the same failure the card's job already reports.
+All on the **Needs you** channel (`maglev_reminders`, default importance, "Only when you need to do something, with the fix as its button"; it took over the old Problems channel, `maglev_problems`), through `VideoNotices.jobFailed`, one per job so a Try again replaces it in place. No new channel: a share that works posts nothing, and a share that fails is the same failure the card's job already reports.
 
 Every failure notification has:
 
@@ -212,7 +212,7 @@ Today `VideoErrorSteps.jobAction` gives no button to codes whose card answer is 
 | `SITE_NO_VIDEO` | Open in Maglev's browser | You see the post and what is on it. |
 | `SITE_UPCOMING` | Try again | It may be out by the time you look. |
 | `SITE_PROTECTED`, `LAN_ADDRESS`, `VIDEO_SITES_UNAVAILABLE`, `SITE_RATE_LIMITED` | Show | Nothing else helps; the Transfers line explains and can be dismissed. |
-| `PERMISSION`, `DISK_FULL` from the add | Open storage settings | New code text, J14. Needs `settings/storage` in `ShareHandoff`'s route allowlist. |
+| `PERMISSION`, `DISK_FULL` from the add | Storage settings | New code text, J14. Needs `settings/storage` in `ShareHandoff`'s route allowlist. |
 | every other code | as `VideoErrorSteps.jobAction` today | |
 
 The TypeScript twin (`videoSiteErrorAction` in `utils/videoSites.ts`) keeps the card's main and second step unchanged; the new job column lives next to it as `videoJobAction`, mirrored by `VideoErrorSteps.jobAction`, and `scripts/test-video-sites.js` keeps the two equal.
@@ -222,7 +222,7 @@ The TypeScript twin (`videoSiteErrorAction` in `utils/videoSites.ts`) keeps the 
 Without notifications, a share that fails after the bar is gone has only a Transfers line, which nobody sees until they open Maglev. That is a silent failure. So the share checks, at the moment of the share:
 
 - `NotificationManagerCompat.areNotificationsEnabled()`, which is false when POST_NOTIFICATIONS is denied on Android 13 and later or the app's notifications are off;
-- the Problems channel exists (create it first, `VideoNotices.ensureChannel`) and its importance is not `IMPORTANCE_NONE`.
+- the Needs you channel exists (create it first, `VideoNotices.ensureChannel`) and its importance is not `IMPORTANCE_NONE`.
 
 If either fails, the card opens as if the setting were **Show the card**, with one muted line under the title: "Download right away needs notifications. Turn them on in Settings." The card works as it does today.
 
@@ -322,7 +322,7 @@ The card's error copy, per [Every state and its outcome](#every-state-and-its-ou
 | Code | Title | Body |
 |---|---|---|
 | Add answered `PERMISSION` or `DISK_FULL` | Maglev can't save to your download folder | Pick the folder again in Storage settings. |
-| Button | Open storage settings | |
+| Button | Storage settings | |
 
 ## Boundary changes and where the code goes
 
@@ -350,7 +350,7 @@ A pull request for this feature must keep these. Name the ones it touches in the
 4. With Ask each time for Video, nothing is downloaded before a quality is picked (`NoDownloadWithoutQuality`).
 5. The bar shows only after the job is on disk. A job that could not be written opens the card.
 6. Every share the bar confirmed ends added, undone, or on a notification with one action and a Transfers line, also after Android closed Maglev (`BackgroundEndsVisible`, `DownloadTapEnds`).
-7. With notifications off or the Problems channel blocked, a share opens the card.
+7. With notifications off or the Needs you channel blocked, a share opens the card.
 8. Undo leaves nothing behind, at any job state (`UndoLeavesNothing`).
 9. One live job per page link (`OneJobPerLink`).
 10. A job never adds a video twice, also across a restart (`JobAddedOnce`).

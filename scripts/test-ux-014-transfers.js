@@ -66,7 +66,7 @@ async function main() {
   // Static checks
   const index = read('app/(tabs)/index.tsx');
   check('index no longer renders the notice banner', !/\{notice \?/.test(index) && !/dismissNotice/.test(index));
-  check('index feeds one list (no downloads header)', !/ListHeaderComponent/.test(index) && /mergeTransfers/.test(index));
+  check('index feeds one list (only the work rows sit above the transfers)', /ListHeaderComponent=\{listHeader\}/.test(index) && /mergeTransfers/.test(index));
   check('Clear finished reachable from every filter (sort sheet)', /onClearFinished=/.test(index) && /onClearFinished/.test(read('components/transfers/SortSheet.tsx')));
   const card = read('components/TransferCard.tsx');
   const dsheet = read('app/download/[id].tsx');

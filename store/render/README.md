@@ -21,7 +21,7 @@ Pillow 11.2 or newer; `sharp` is not in the app's dependencies.
 |---|---|
 | `store/images/canon/<id>.png` | Every frame, 1080 x 1920. The first six names stay fixed: other listings link to them. |
 | `fastlane/metadata/android/en-US/images/phoneScreenshots/1.png`..`8.png` | The frames in `FASTLANE` (`frames.mjs`), in that order.  |
-| `store/render/out/screens/<site id>.png` | Bare 1080 x 2400 screens for frames with a `site` id. `encode-site.py` turns them into `site/assets/screens/<id>-{540,1080}.{webp,avif}`, and `site/build/content.json` refers to them by id. |
+| `store/render/out/screens/<site id>.png` | Bare 1080 x 2400 screens for frames with a `site` id, and for the website-only screens in `SITE_ONLY` (`frames.mjs`). `encode-site.py` turns them into `site/assets/screens/<id>-{540,1080}.{webp,avif}`, and `site/build/content.json` refers to them by id. |
 
 `store/render/out/` is scratch (the generated HTML pages and the bare screens) and is not committed.
 
@@ -29,7 +29,7 @@ Pillow 11.2 or newer; `sharp` is not in the app's dependencies.
 
 | Piece | Source |
 |---|---|
-| Words | `constants/copy.ts`, `constants/debridAddCopy.ts`, `utils/subtitles/copy.ts`, `utils/browser/hardening.ts`, `components/transfers/model.ts`. Words written inline in a component are checked with `inline(file, text)` in `lib/app.mjs`: the render stops if the app no longer says them. |
+| Words | `constants/copy.ts`, `utils/subtitles/copy.ts`, `utils/browser/hardening.ts`. Transfers cards take their status line, button and file icon from the app's own model (`components/transfers/model.ts`, `utils/downloadCopy.ts`, `utils/cardIcon.ts`). Words written inline in a component are checked with `inline(file, text)` in `lib/app.mjs`: the render stops if the app no longer says them. |
 | Colours | `buildColors()` from `constants/theme.ts`, the default OLED theme with the lime accent |
 | Fonts | Inter and Silkscreen from `node_modules/@expo-google-fonts` (the Clean font style) |
 | Icons | `components/icons.generated.ts` (Pixelarticons) and the tab glyphs in `components/tabs/tabGlyphs.ts` |

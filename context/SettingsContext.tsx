@@ -8,6 +8,7 @@ import {
   setOpenLinks,
   settingsStore,
 } from 'maglev-engine';
+import { setHapticsEnabled } from '../constants/haptics';
 import { kvGet, kvSet } from '../utils/prefs/kv';
 import { getBrowserPrefs, subscribeBrowserPrefs } from '../utils/prefs/browser';
 import { getLinkDownloadPrefs, subscribeLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
@@ -39,7 +40,18 @@ function readSettingsWithFreshDefaults(): MaglevSettings {
 }
 
 export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [settings, setSettings] = useState<MaglevSettings>(readSettingsWithFreshDefaults);
+  const [settings, setSettings] = useState<MaglevSettings>(() => {
+    const initial = readSettingsWithFreshDefaults();
+    // Child effects run before this provider's effect, so set the flag now: an early buzz must obey a saved "off".
+    setHapticsEnabled(initial.appearance.vibration);
+    return initial;
+  });
+
+  // Haptics fire from handlers outside React, so they read a plain flag that follows the Vibration setting.
+  const vibration = settings.appearance.vibration;
+  useEffect(() => {
+    setHapticsEnabled(vibration);
+  }, [vibration]);
 
   useEffect(() => {
     // Subscribe to store updates (< 1ms dispatch)
@@ -59,7 +71,9 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         audioQuality: p.audioQuality,
         audioFormat: p.audioFormat,
         mp3Bitrate: p.mp3Bitrate,
+        lyrics: p.lyrics,
         shareAction: p.shareAction,
+        embedInVideo: p.embedInVideo,
       });
     };
     push();

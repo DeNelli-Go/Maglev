@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
-import { Button, Sheet, TextField } from '../ui';
+import { Button, ButtonPair, Sheet, TextField } from '../ui';
 
 interface AddProps {
   visible: boolean;
@@ -77,8 +77,10 @@ export function RemoveTrackerSheet({ url, last, busy, onClose, onRemove }: Remov
           : 'Maglev stops asking this tracker for peers. The other trackers keep working.'}
       </Text>
       <View style={s.stack}>
-        <Button label="Remove" variant="danger" fullWidth loading={busy} onPress={onRemove} />
-        <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
+        <ButtonPair>
+          <Button label="Remove" variant="danger" fullWidth loading={busy} onPress={onRemove} />
+          <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
+        </ButtonPair>
       </View>
     </Sheet>
   );
