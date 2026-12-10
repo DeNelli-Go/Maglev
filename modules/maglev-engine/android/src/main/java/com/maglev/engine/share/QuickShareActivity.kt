@@ -179,8 +179,10 @@ class QuickShareActivity : Activity() {
         }
         // A link whose name doesn't say what it is (10Mb.dat, /get?id=5) may still be a file: ask its server before
         // calling it a page. A BROWSABLE VIEW can come from a web page, which must not make Maglev send requests, so a share
-        // link there waits on the page card too (Find videos opens it on a tap). Open with on a share link asks (above).
-        checking = cls.kind == ShareKind.WEB_PAGE && (!fromBrowser || aliasShare)
+        // link there waits on the page card too (Find videos opens it on a tap). Open with on a share link asks (above),
+        // unless the alias was reached by a BROWSABLE VIEW, which a web page can send.
+        checking = cls.kind == ShareKind.WEB_PAGE &&
+            (!fromBrowser || (aliasShare && !original.hasCategory(Intent.CATEGORY_BROWSABLE)))
         val c = QuickShareCard(this, QuickShareCard.palette(this, QuickSharePrefs.appearanceMode(applicationContext)), ::onAction, ::finish)
         card = c
         setContentView(c.view)

@@ -25,10 +25,19 @@ enum Kind {
     /// No ETag or date (a bare record, as Drive's large files are). The first address serves the whole file once and
     /// then refuses (403): its signature ran out just before the final look. Every later address serves any range.
     BareExpiresAtEnd,
+    /// The first address sends this many bytes once and then answers any request with a web page (200, `text/html`),
+    /// as an expired share address does; later addresses serve the file.
+    PageOnResumeFirst(usize),
+    /// Every address sends this many bytes from the start, and answers any resume with a web page (200).
+    PageOnResumeAll(usize),
+    /// A part request (a closed range) that starts at this offset answers 404 on every address; anything else is served.
+    PartGone(usize),
 }
 
 struct Host {
     kind: Kind,
+    /// The file's length.
+    len: usize,
     /// One line per request: `<gen> <range or ->`.
     log: std::sync::Mutex<Vec<String>>,
     gens: std::sync::Mutex<HashSet<u32>>,
@@ -37,7 +46,11 @@ struct Host {
 }
 
 fn body() -> Vec<u8> {
-    (0..LEN).map(|i| (i % 251) as u8).collect()
+    body_of(LEN)
+}
+
+fn body_of(len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i % 251) as u8).collect()
 }
 
 async fn answer(mut sock: TcpStream, host: Arc<Host>) -> std::io::Result<()> {
@@ -71,16 +84,17 @@ async fn answer(mut sock: TcpStream, host: Arc<Host>) -> std::io::Result<()> {
     } else {
         "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"a.bin\"\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close"
     };
-    let data = body();
+    let len = host.len;
+    let data = body_of(len);
     if range.as_deref() == Some("bytes=0-0") {
-        let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{LEN}\r\n{common}\r\n\r\n");
+        let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{len}\r\n{common}\r\n\r\n");
         sock.write_all(head.as_bytes()).await?;
         sock.write_all(&data[..1]).await?;
         return sock.shutdown().await;
     }
     if first {
         // The read of the share link: the host answers with the file, which the read drops unread.
-        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {LEN}\r\n{common}\r\n\r\n");
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n{common}\r\n\r\n");
         sock.write_all(head.as_bytes()).await?;
         let _ = sock.write_all(&data).await;
         return sock.shutdown().await;
@@ -91,29 +105,44 @@ async fn answer(mut sock: TcpStream, host: Arc<Host>) -> std::io::Result<()> {
         *n += 1;
         *n
     };
-    let (refuse, cut) = match host.kind {
-        Kind::RefuseFirst => (gen == 1, LEN),
-        Kind::RefuseAll => (true, LEN),
-        Kind::OneUseEach(chunk) => (n > 1, chunk),
-        Kind::BareExpiresAtEnd => (gen == 1 && n > 1, LEN),
-    };
-    if refuse {
-        let status = if matches!(host.kind, Kind::OneUseEach(_)) { "404 Not Found" } else { "403 Forbidden" };
-        sock.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await?;
-        return sock.shutdown().await;
-    }
     let start = range
         .as_deref()
         .and_then(|r| r.strip_prefix("bytes="))
         .and_then(|r| r.split('-').next())
         .and_then(|n| n.parse::<usize>().ok())
         .unwrap_or(0);
-    // A bare host answers a closed range exactly (the final look asks for slices).
     let end = range.as_deref().and_then(|r| r.rsplit('-').next()).and_then(|n| n.parse::<usize>().ok());
-    if let (true, Some(end)) = (bare, end) {
-        let end = end.min(LEN - 1);
+    let (refuse, cut) = match host.kind {
+        Kind::RefuseFirst => (gen == 1, len),
+        Kind::RefuseAll => (true, len),
+        Kind::OneUseEach(chunk) => (n > 1, chunk),
+        Kind::BareExpiresAtEnd => (gen == 1 && n > 1, len),
+        Kind::PartGone(at) => (end.is_some() && start == at, len),
+        Kind::PageOnResumeFirst(chunk) | Kind::PageOnResumeAll(chunk) => (false, chunk),
+    };
+    let page = match host.kind {
+        Kind::PageOnResumeFirst(_) => gen == 1 && n > 1,
+        Kind::PageOnResumeAll(_) => start > 0,
+        _ => false,
+    };
+    if page {
+        let html = "<html><title>Sign in</title></html>";
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", html.len());
+        sock.write_all(head.as_bytes()).await?;
+        sock.write_all(html.as_bytes()).await?;
+        return sock.shutdown().await;
+    }
+    if refuse {
+        let status = if matches!(host.kind, Kind::OneUseEach(_) | Kind::PartGone(_)) { "404 Not Found" } else { "403 Forbidden" };
+        sock.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+        return sock.shutdown().await;
+    }
+    // A closed range is answered exactly (the final look of a bare download asks for slices, and each part asks for
+    // its own range).
+    if let Some(end) = end {
+        let end = end.min(len - 1);
         let head = format!(
-            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{LEN}\r\n{common}\r\n\r\n",
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{len}\r\n{common}\r\n\r\n",
             end + 1 - start
         );
         sock.write_all(head.as_bytes()).await?;
@@ -122,24 +151,30 @@ async fn answer(mut sock: TcpStream, host: Arc<Host>) -> std::io::Result<()> {
         return sock.shutdown().await;
     }
     let head = if start == 0 {
-        format!("HTTP/1.1 200 OK\r\nContent-Length: {LEN}\r\n{common}\r\n\r\n")
+        format!("HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n{common}\r\n\r\n")
     } else {
         format!(
-            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{}/{LEN}\r\n{common}\r\n\r\n",
-            LEN - start,
-            LEN - 1
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{}/{len}\r\n{common}\r\n\r\n",
+            len - start,
+            len - 1
         )
     };
     sock.write_all(head.as_bytes()).await?;
-    sock.write_all(&data[start..(start + cut).min(LEN)]).await?;
+    sock.write_all(&data[start..(start + cut).min(len)]).await?;
     sock.flush().await?;
     sock.shutdown().await
 }
 
 /// Serves Drive id `id` from 127.0.0.1.
 async fn serve(id: &str, kind: Kind) -> Arc<Host> {
+    serve_len(id, kind, LEN).await
+}
+
+/// `serve` with a file of `len` bytes.
+async fn serve_len(id: &str, kind: Kind, len: usize) -> Arc<Host> {
     let host = Arc::new(Host {
         kind,
+        len,
         log: std::sync::Mutex::new(Vec::new()),
         gens: std::sync::Mutex::new(HashSet::new()),
         uses: std::sync::Mutex::new(HashMap::new()),
@@ -311,5 +346,54 @@ async fn a_bare_share_download_whose_address_ran_out_at_the_end_reads_the_link_a
     assert_eq!(reads(&host), 2, "{:?}", host.log.lock().unwrap());
     let log = host.log.lock().unwrap();
     assert!(log.iter().any(|l| l.starts_with("1 bytes=")) && log.iter().any(|l| l.starts_with("2 bytes=")), "{log:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_sent_to_a_resume_reads_the_share_link_again_and_keeps_the_bytes_held() {
+    let id = "sharePageResume001";
+    let (dir, host) = (tmpdir("page-resume"), serve(id, Kind::PageOnResumeFirst(1200)).await);
+    let d = build(&dir);
+    d.add(&link(id), r#"{"segments":1}"#).unwrap();
+    let snap = wait_until(&d, &["finished", "error"]).await;
+    assert_eq!(snap["state"], "finished", "{snap} {:?}", host.log.lock().unwrap());
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), body());
+    let log = host.log.lock().unwrap();
+    // The new address was asked to go on from the bytes held, never for the whole file again.
+    assert!(log.iter().any(|l| l.starts_with("2 bytes=") && !l.starts_with("2 bytes=0-")), "{log:?}");
+    assert_eq!(log.iter().filter(|l| l.as_str() == "2 -").count(), 1, "only the read asks address 2 without a range: {log:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_page_again_right_after_a_fresh_read_ends_on_an_error_and_never_empties_the_part_file() {
+    let id = "sharePageAgain0001";
+    let (dir, host) = (tmpdir("page-again"), serve(id, Kind::PageOnResumeAll(1200)).await);
+    let d = build(&dir);
+    d.add(&link(id), r#"{"segments":1}"#).unwrap();
+    let snap = wait_until(&d, &["error", "finished"]).await;
+    assert_eq!(snap["error"]["code"], "SHARE_CHANGED", "{snap} {:?}", host.log.lock().unwrap());
+    let rid = snap["id"].as_str().unwrap().to_string();
+    let held = d.inner.lock().records.get(&rid).map(|r| r.held).unwrap_or(0);
+    assert!(held >= 1200, "held {held}: {snap}");
+    // No request after the first one started the file over.
+    let log = host.log.lock().unwrap();
+    assert!(!log.iter().any(|l| l.starts_with("2 bytes=0-") || l.starts_with("3 ")), "{log:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_part_refused_for_good_falls_back_to_one_connection_after_a_few_reads() {
+    let id = "sharePartGone0001";
+    // 8 MiB in two parts; the second part's range answers 404 on every address, an open range is always served.
+    let len = 8 * 1024 * 1024;
+    let (dir, host) = (tmpdir("part-gone"), serve_len(id, Kind::PartGone(len / 2), len).await);
+    let d = build(&dir);
+    d.add(&link(id), r#"{"segments":2}"#).unwrap();
+    let snap = wait_until(&d, &["finished", "error"]).await;
+    assert_eq!(snap["state"], "finished", "{snap}");
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), body_of(len));
+    // The probe's read, then at most `MAX_PART_READS` reads for the refused part.
+    assert!(reads(&host) <= 1 + super::transfer::MAX_PART_READS as usize, "{} reads", reads(&host));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -176,11 +176,11 @@ fn a_onedrive_page_is_never_private_from_its_words() {
 }
 
 #[test]
-fn an_old_drive_open_link_that_answers_404_may_be_a_folder_or_a_docs_file() {
+fn an_old_drive_open_link_that_answers_404_is_not_found_in_words_that_name_a_folder_too() {
     let id = "1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ";
     let open = recognise(&format!("https://drive.google.com/open?id={id}")).unwrap();
     assert_eq!(open, ShareLink::DriveFile(id.into(), None, true));
-    assert!(matches!(read_status(&open, 404), ResolveFail::Problem(ShareProblem::Folder, OPEN_GONE_MSG)));
+    assert!(matches!(read_status(&open, 404), ResolveFail::Problem(ShareProblem::Gone, OPEN_GONE_MSG)));
     // The address that names a file still means a deleted file.
     assert!(matches!(read_status(&drive(id).unwrap(), 404), ResolveFail::Problem(ShareProblem::Gone, GONE_MSG)));
 }
@@ -268,10 +268,10 @@ fn statuses_map_to_plain_errors() {
     assert!(matches!(read_status(&d, 403), ResolveFail::Problem(ShareProblem::Private, _)));
     assert!(matches!(read_status(&d, 429), ResolveFail::Problem(ShareProblem::Quota, _)));
     assert!(matches!(read_status(&m, 403), ResolveFail::Problem(ShareProblem::Changed, CHECK_MSG)));
-    assert!(matches!(read_status(&m, 503), ResolveFail::Status(503)));
+    assert!(matches!(read_status(&m, 503), ResolveFail::Status(503, None)));
     let o = ShareLink::OneDrive(url("https://1drv.ms/u/s!abc?download=1"));
     assert!(matches!(read_status(&o, 403), ResolveFail::Problem(ShareProblem::Private, ONEDRIVE_PRIVATE_MSG)));
-    assert!(matches!(read_status(&o, 503), ResolveFail::Status(503)));
+    assert!(matches!(read_status(&o, 503), ResolveFail::Status(503, None)));
 }
 
 #[test]
@@ -450,7 +450,7 @@ mod wire {
         .await;
         let first = url(&format!("http://127.0.0.1:{port}/s?download=1"));
         let link = ShareLink::OneDrive(first.clone());
-        let got = resolve_from(&client(), &link, first, None).await.unwrap();
+        let got = resolve_from(&client(), &link, first, None, None).await.unwrap();
         assert_eq!(got.url, format!("http://127.0.0.1:{port}/file.bin"));
         assert_eq!(got.cookie.as_deref(), Some("sess=abc"));
     }
@@ -471,13 +471,13 @@ mod wire {
         let first = url(&format!("http://127.0.0.1:{port}/file/abcdefg/a.zip/file"));
         let link = ShareLink::MediaFire(first.clone());
         assert!(matches!(
-            resolve_from(&client(), &link, first, None).await,
+            resolve_from(&client(), &link, first, None, None).await,
             Err(ResolveFail::Problem(ShareProblem::Changed, _))
         ));
         let first = url(&format!("http://127.0.0.1:{port}/file/hijklmn/b.zip/file"));
         let link = ShareLink::MediaFire(first.clone());
         assert!(matches!(
-            resolve_from(&client(), &link, first, None).await,
+            resolve_from(&client(), &link, first, None, None).await,
             Err(ResolveFail::Problem(ShareProblem::Changed, _))
         ));
     }
@@ -492,7 +492,7 @@ mod wire {
         for (p, want) in [("/busy", ShareProblem::Quota), ("/private", ShareProblem::Private)] {
             let first = url(&format!("http://127.0.0.1:{port}{p}"));
             let link = ShareLink::DriveFile("abcdefghijk".into(), None, false);
-            match resolve_from(&client(), &link, first, None).await {
+            match resolve_from(&client(), &link, first, None, None).await {
                 Err(ResolveFail::Problem(got, _)) => assert_eq!(got, want, "{p}"),
                 other => panic!("{p}: {other:?}"),
             }
@@ -522,7 +522,7 @@ mod wire {
         let first = url(&format!("http://127.0.0.1:{port}/page"));
         let link = ShareLink::MediaFire(first.clone());
         let t0 = std::time::Instant::now();
-        let got = resolve_within(&client(), &link, first, None, std::time::Duration::from_millis(600)).await;
+        let got = resolve_within(&client(), &link, first, None, None, std::time::Duration::from_millis(600)).await;
         assert!(matches!(got, Err(ResolveFail::TimedOut)), "{got:?}");
         assert!(t0.elapsed() < std::time::Duration::from_secs(3));
     }
@@ -537,10 +537,64 @@ mod wire {
         for (p, want) in [("/private?download=1", ShareProblem::Private), ("/gone?download=1", ShareProblem::Gone)] {
             let first = url(&format!("http://127.0.0.1:{port}{p}"));
             let link = ShareLink::OneDrive(first.clone());
-            match resolve_from(&client(), &link, first, None).await {
+            match resolve_from(&client(), &link, first, None, None).await {
                 Err(ResolveFail::Problem(got, _)) => assert_eq!(got, want, "{p}"),
                 other => panic!("{p}: {other:?}"),
             }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_drive_link_from_the_browser_is_read_with_its_sign_in() {
+        // A file shared only with the signed-in account: without the account's cookie Drive sends a sign-in page.
+        let port = serve(|path, cookie| match path {
+            p if p.starts_with("/download") && cookie.is_some_and(|c| c.split("; ").any(|kv| kv == "SID=me")) => answer(
+                "200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"a.bin\"",
+                "data",
+            ),
+            _ => answer("302 Found\r\nLocation: https://accounts.google.com/ServiceLogin", ""),
+        })
+        .await;
+        let first = url(&format!("http://127.0.0.1:{port}/download?id=abcdefghijk&export=download"));
+        let link = ShareLink::DriveFile("abcdefghijk".into(), None, false);
+        let typed = format!("http://127.0.0.1:{port}/download?id=abcdefghijk&export=download&authuser=0");
+        let given = CookiePicker::for_link(&typed, Some("SID=me"), &[]);
+        let got = resolve_from(&client(), &link, first.clone(), None, Some(&given)).await.unwrap();
+        assert_eq!(got.cookie.as_deref(), Some("SID=me"));
+        assert!(matches!(
+            resolve_from(&client(), &link, first.clone(), None, None).await,
+            Err(ResolveFail::Problem(ShareProblem::Private, _))
+        ));
+        // A cookie given for another host never goes along.
+        let elsewhere = CookiePicker::for_link("http://other.test/x", Some("SID=me"), &[]);
+        assert!(matches!(
+            resolve_from(&client(), &link, first, None, Some(&elsewhere)).await,
+            Err(ResolveFail::Problem(ShareProblem::Private, _))
+        ));
+    }
+
+    #[test]
+    fn a_drive_cookie_reaches_drives_other_hosts_only() {
+        let link = ShareLink::DriveFile("abcdefghijk".into(), None, false);
+        let given = CookiePicker::for_link("https://drive.google.com/file/d/abcdefghijk/view", Some("SID=me"), &[]);
+        let jar = Jar::default();
+        let at = |u: &str| hop_cookie(Some(&given), &link, &jar, &url(u));
+        assert_eq!(at("https://drive.usercontent.google.com/download?id=abcdefghijk").as_deref(), Some("SID=me"));
+        assert_eq!(at("https://drive.google.com/uc?id=abcdefghijk").as_deref(), Some("SID=me"));
+        assert_eq!(at("https://accounts.google.com/x"), None);
+        assert_eq!(at("https://evil.test/x"), None);
+        let mf = ShareLink::MediaFire(url("https://www.mediafire.com/file/abcdefg/a.zip/file"));
+        assert_eq!(hop_cookie(Some(&given), &mf, &jar, &url("https://drive.usercontent.google.com/x")), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_busy_host_passes_on_its_retry_after() {
+        let port = serve(|_, _| answer("429 Too Many Requests\r\nRetry-After: 30", "")).await;
+        let first = url(&format!("http://127.0.0.1:{port}/file/abcdefg/a.zip/file"));
+        let link = ShareLink::MediaFire(first.clone());
+        match resolve_from(&client(), &link, first, None, None).await {
+            Err(ResolveFail::Status(429, Some(d))) => assert_eq!(d, std::time::Duration::from_secs(30)),
+            other => panic!("{other:?}"),
         }
     }
 }

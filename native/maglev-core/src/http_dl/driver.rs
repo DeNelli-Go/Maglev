@@ -1751,12 +1751,14 @@ fn probe_error(f: ProbeFail) -> EngineError {
     }
 }
 
-/// Reads a share link to its file's own address (`share_link::resolve`), with the link's user agent. The probe, Change
-/// link and the transfer all come here, so each request for bytes starts from a fresh read.
-async fn read_share(client: &Client, link: &share_link::ShareLink, typed: &str, user_agent: Option<&str>) -> Result<Resolved, ProbeFail> {
-    share_link::resolve(client, link, user_agent).await.map_err(|f| match f {
+/// Reads a share link to its file's own address (`share_link::resolve`), with the link's user agent and the cookies it
+/// came with (a download started in Maglev's browser carries the page's sign-in, which a file shared only with that
+/// account needs). The probe, Change link and the transfer all come here, so each request for bytes starts from a
+/// fresh read.
+async fn read_share(client: &Client, link: &share_link::ShareLink, typed: &str, hdrs: &LinkHeaders) -> Result<Resolved, ProbeFail> {
+    share_link::resolve(client, link, hdrs.user_agent.as_deref(), Some(&hdrs.picker(typed))).await.map_err(|f| match f {
         share_link::ResolveFail::Problem(p, msg) => ProbeFail::Share(p, msg),
-        share_link::ResolveFail::Status(s) => ProbeFail::Status(s, None),
+        share_link::ResolveFail::Status(s, retry_after) => ProbeFail::Status(s, retry_after),
         share_link::ResolveFail::TimedOut => ProbeFail::Net,
         share_link::ResolveFail::Send(e) => match refusal(&e, &host_of(typed)) {
             Some(Refusal::LanAddress) => ProbeFail::LanAddress,
@@ -1779,7 +1781,7 @@ async fn probe_any(
     let Some(link) = share_link::recognise(url) else {
         return probe_request(client, url, auth, hdrs).await.map(|r| (r, None));
     };
-    let found = read_share(client, &link, url, hdrs.user_agent.as_deref()).await?;
+    let found = read_share(client, &link, url, hdrs).await?;
     let mut reply = probe_request(client, &found.url, None, &hdrs.for_direct(&found)).await?;
     reply.final_url = url.to_string();
     Ok((reply, Some(found)))

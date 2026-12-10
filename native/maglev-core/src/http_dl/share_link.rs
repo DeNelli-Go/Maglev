@@ -22,7 +22,11 @@
 //!   go along; without them it ends on `login.live.com`. The anonymous `api.onedrive.com/v1.0/shares` call answers
 //!   401 since late 2024 (learn.microsoft.com/en-us/answers/questions/2138092), so it is not used.
 
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT_ENCODING, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, LOCATION, SET_COOKIE, USER_AGENT};
+use reqwest::header::{
+    HeaderMap, HeaderValue, ACCEPT_ENCODING, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, LOCATION, RETRY_AFTER, SET_COOKIE, USER_AGENT,
+};
+
+use super::redirect::CookiePicker;
 use reqwest::{Client, Url};
 
 /// Hops one read may take, redirects and pages together.
@@ -39,6 +43,8 @@ const RESOLVE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(25)
 const PRIVATE_MSG: &str = "This file is private. Ask the owner to share it with anyone who has the link.";
 const QUOTA_MSG: &str = "Google says too many people downloaded this today. Try later.";
 const DOCS_MSG: &str = "This is a Google Docs file, not a download.";
+/// A download that ends on a Google app link no longer knows which app it was: the words name them all.
+const GOOGLE_APP_MSG: &str = "This is a Google Docs, Sheets, Slides or Forms file, not a download.";
 const SHEETS_MSG: &str = "This is a Google Sheets file, not a download.";
 const SLIDES_MSG: &str = "This is a Google Slides file, not a download.";
 const FORMS_MSG: &str = "This is a Google Forms page, not a download.";
@@ -112,7 +118,7 @@ impl ShareProblem {
         match self {
             ShareProblem::Private => PRIVATE_MSG,
             ShareProblem::Quota => QUOTA_MSG,
-            ShareProblem::NotAFile => DOCS_MSG,
+            ShareProblem::NotAFile => GOOGLE_APP_MSG,
             ShareProblem::Folder => FOLDER_MSG,
             ShareProblem::Gone => GONE_MSG,
             ShareProblem::Changed => CHANGED_MSG,
@@ -144,8 +150,9 @@ pub struct Resolved {
 #[derive(Debug)]
 pub enum ResolveFail {
     Problem(ShareProblem, &'static str),
-    /// Another failing status (429 from MediaFire, 5xx): handled like the same status on a file link.
-    Status(u16),
+    /// Another failing status (429 from MediaFire, 5xx), with its `Retry-After`: handled like the same status on a
+    /// file link.
+    Status(u16, Option<std::time::Duration>),
     /// The read took longer than `RESOLVE_DEADLINE`: handled like a network failure.
     TimedOut,
     /// The request couldn't be sent (DNS, connect, TLS, or a refused redirect onto the local network).
@@ -335,7 +342,8 @@ pub fn read_hop(to: &Url) -> Option<Step> {
 pub fn read_status(link: &ShareLink, status: u16) -> ResolveFail {
     let drive = matches!(link, ShareLink::DriveFile(..));
     match status {
-        404 | 410 if matches!(link, ShareLink::DriveFile(_, _, true)) => ResolveFail::Problem(ShareProblem::Folder, OPEN_GONE_MSG),
+        // Not a folder: the same 404 is a deleted file too, so it is "not found" with words that name all three.
+        404 | 410 if matches!(link, ShareLink::DriveFile(_, _, true)) => ResolveFail::Problem(ShareProblem::Gone, OPEN_GONE_MSG),
         404 | 410 => ResolveFail::Problem(ShareProblem::Gone, GONE_MSG),
         401 => ResolveFail::Problem(ShareProblem::Private, PRIVATE_MSG),
         // Drive's 403 is a file not shared with you (its quota page is read from the body first, `read_failed`), MediaFire's
@@ -347,7 +355,7 @@ pub fn read_status(link: &ShareLink, status: u16) -> ResolveFail {
         403 if matches!(link, ShareLink::MediaFire(_)) => ResolveFail::Problem(ShareProblem::Changed, CHECK_MSG),
         403 if matches!(link, ShareLink::OneDrive(_)) => ResolveFail::Problem(ShareProblem::Private, ONEDRIVE_PRIVATE_MSG),
         429 if drive => ResolveFail::Problem(ShareProblem::Quota, QUOTA_MSG),
-        s => ResolveFail::Status(s),
+        s => ResolveFail::Status(s, None),
     }
 }
 
@@ -730,17 +738,49 @@ fn http_date(s: &str) -> Option<i64> {
     Some((era * 146_097 + doe - 719_468) * 86_400 + t)
 }
 
+fn is_drive_host(host: &str) -> bool {
+    matches!(host, "drive.google.com" | "docs.google.com" | "drive.usercontent.google.com")
+}
+
+/// The `Cookie` header for one hop of a read: the cookie the link came with for that host (Maglev's browser picks one
+/// per host, `CookiePicker`), then the ones the read's own hops set. A Drive link's cookie also goes to Drive's other
+/// hosts, which share its sign-in: a link from `drive.google.com` is read at `drive.usercontent.google.com`. Nothing
+/// goes to any other host.
+fn hop_cookie(given: Option<&CookiePicker>, link: &ShareLink, jar: &Jar, url: &Url) -> Option<String> {
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let own = given.and_then(|p| {
+        if let Some(v) = p.for_host(&host) {
+            return v.to_str().ok().map(str::to_string);
+        }
+        let drive = matches!(link, ShareLink::DriveFile(..)) && is_drive_host(&host) && is_drive_host(&p.link_host);
+        if drive {
+            p.link_cookie.clone()
+        } else {
+            None
+        }
+    });
+    match (own.filter(|c| !c.is_empty()), jar.header_for(url)) {
+        (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+        (a, b) => a.or(b),
+    }
+}
+
 /// Reads the share link and follows it to the file's own address. Every hop is sent by hand: the client never follows
 /// a redirect itself (`driver::build_client` refuses a hop onto the local network and hands the rest back), and https
 /// to http is refused. The file's answer is dropped unread; the probe and the transfer ask the address again.
-pub async fn resolve(client: &Client, link: &ShareLink, user_agent: Option<&str>) -> Result<Resolved, ResolveFail> {
+pub async fn resolve(
+    client: &Client,
+    link: &ShareLink,
+    user_agent: Option<&str>,
+    given: Option<&CookiePicker>,
+) -> Result<Resolved, ResolveFail> {
     if let ShareLink::NoFile(p, m) = link {
         return Err(ResolveFail::Problem(*p, m));
     }
     let Some(first) = first_url(link) else {
         return Err(ResolveFail::Problem(ShareProblem::Changed, CHANGED_MSG));
     };
-    resolve_within(client, link, first, user_agent, RESOLVE_DEADLINE).await
+    resolve_within(client, link, first, user_agent, given, RESOLVE_DEADLINE).await
 }
 
 /// `resolve_from` that gives up after `deadline`, the request in flight dropped with it.
@@ -749,9 +789,10 @@ async fn resolve_within(
     link: &ShareLink,
     first: Url,
     user_agent: Option<&str>,
+    given: Option<&CookiePicker>,
     deadline: std::time::Duration,
 ) -> Result<Resolved, ResolveFail> {
-    tokio::time::timeout(deadline, resolve_from(client, link, first, user_agent)).await.unwrap_or(Err(ResolveFail::TimedOut))
+    tokio::time::timeout(deadline, resolve_from(client, link, first, user_agent, given)).await.unwrap_or(Err(ResolveFail::TimedOut))
 }
 
 /// A page's body, up to `MAX_PAGE_BYTES`, as text.
@@ -776,11 +817,23 @@ async fn read_failed(link: &ShareLink, status: u16, resp: &mut reqwest::Response
             }
         }
     }
-    read_status(link, status)
+    match read_status(link, status) {
+        ResolveFail::Status(s, _) => {
+            let wait = resp.headers().get(RETRY_AFTER).and_then(|v| v.to_str().ok());
+            ResolveFail::Status(s, super::rules::parse_retry_after(wait))
+        }
+        other => other,
+    }
 }
 
 /// `resolve` from a given first address (tests start on a local server).
-async fn resolve_from(client: &Client, link: &ShareLink, first: Url, user_agent: Option<&str>) -> Result<Resolved, ResolveFail> {
+async fn resolve_from(
+    client: &Client,
+    link: &ShareLink,
+    first: Url,
+    user_agent: Option<&str>,
+    given: Option<&CookiePicker>,
+) -> Result<Resolved, ResolveFail> {
     let mut url = first;
     let mut jar = Jar::default();
     let mut pages = 0;
@@ -792,7 +845,7 @@ async fn resolve_from(client: &Client, link: &ShareLink, first: Url, user_agent:
         if let Some(ua) = user_agent {
             b = b.header(USER_AGENT, ua);
         }
-        if let Some(c) = jar.header_for(&url) {
+        if let Some(c) = hop_cookie(given, link, &jar, &url) {
             b = b.header(COOKIE, c);
         }
         let mut resp = b.send().await.map_err(ResolveFail::Send)?;
@@ -819,7 +872,7 @@ async fn resolve_from(client: &Client, link: &ShareLink, first: Url, user_agent:
         let header = |h| resp.headers().get(h).and_then(|v: &HeaderValue| v.to_str().ok()).map(str::to_string);
         let (ctype, disposition) = (header(CONTENT_TYPE), header(CONTENT_DISPOSITION));
         if is_file_answer(ctype.as_deref(), disposition.as_deref()) {
-            return Ok(Resolved { url: url.to_string(), cookie: jar.header_for(&url) });
+            return Ok(Resolved { url: url.to_string(), cookie: hop_cookie(given, link, &jar, &url) });
         }
         pages += 1;
         if pages > MAX_PAGES {

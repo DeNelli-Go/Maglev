@@ -153,7 +153,7 @@ pub(super) enum PartReply {
 }
 
 /// How a share link's file address answers once it has run out: refused, gone, or a web page instead of bytes.
-fn direct_ran_out(status: u16, h: &Headers) -> bool {
+pub(super) fn direct_ran_out(status: u16, h: &Headers) -> bool {
     let html = h.content_type.as_deref().is_some_and(|c| c.trim().to_ascii_lowercase().starts_with("text/html"));
     matches!(status, 401 | 403 | 404 | 410) || html
 }

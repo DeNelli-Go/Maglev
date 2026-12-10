@@ -28,7 +28,7 @@ object QuickShareText {
         "SHARE_QUOTA" -> "Too many downloads today"
         "SHARE_NOT_A_FILE" -> "Not a download"
         "SHARE_FOLDER" -> "A folder, not a file"
-        "SHARE_GONE" -> "File not found"
+        "SHARE_GONE" -> "Couldn't find the file"
         else -> "Couldn't find the file"
     }
     const val NO_LINK = "No link in what you shared"

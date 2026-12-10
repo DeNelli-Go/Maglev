@@ -16,6 +16,9 @@ fn share_read_event(d: &Downloads, id: &str, f: ProbeFail) -> Event {
     }
 }
 
+/// Reads of a share link that refused parts may ask for in one transfer (see `part_reads` in `transfer`).
+pub(super) const MAX_PART_READS: u32 = 3;
+
 /// What the transfer does after asking for a share link's file address.
 enum DirectRead {
     Ready,
@@ -234,6 +237,10 @@ impl Downloads {
         let share = share_link::is_share_link(&self.update(&id, |r, _| r.url.clone()).unwrap_or_default());
         // The share link was just read again and no byte has moved since.
         let mut read_again = false;
+        // Reads of the share link that a refused part asked for in this transfer. A host that refuses one part for
+        // good while the others move bytes would otherwise read the link again after every run; past the cap a
+        // refused part is judged as on any link, so the download goes on over fewer connections.
+        let mut part_reads = 0u32;
         loop {
             if share {
                 match self.direct_or_wait(&id, &client).await {
@@ -248,10 +255,12 @@ impl Downloads {
             let Parts::Split { segs, fresh } = tokio::task::block_in_place(|| self.choose_parts(&id)) else { break };
             let host = self.update(&id, |r, _| host_of(&r.url)).unwrap_or_default();
             let held_before = self.update(&id, |r, _| r.held).unwrap_or(0);
-            match self.run_parts(&id, &client, segs, fresh, &host, share && !read_again).await {
+            let may_refresh = share && !read_again && part_reads < MAX_PART_READS;
+            match self.run_parts(&id, &client, segs, fresh, &host, may_refresh).await {
                 PartsEnd::Done | PartsEnd::Stop => return,
                 PartsEnd::Fallback => break,
                 PartsEnd::Expired => {
+                    part_reads += 1;
                     // The parts were refused at the file address: read the share link again and split on from the
                     // saved layout. A run that moved bytes first may do this again next time.
                     read_again = self.update(&id, |r, _| r.held).unwrap_or(0) <= held_before;
@@ -334,6 +343,27 @@ impl Downloads {
             let judged_ranged = ranged && !(chunked && status == 200);
             // Resumed with a plain Range (no validator): the total in the 206 is the only proof of the same file.
             let bare_changed = bare && judged_ranged && held > 0 && status == 206 && !bare_resume_holds(&headers, total);
+            // A share link's file address that answers 401, 403, 404, 410 or a web page has usually run out: read the
+            // share link again before judging. This comes before `judge_get`, which would take a page sent as 200 to
+            // a resume for the whole file again and empty the part file.
+            if share && super::segments::direct_ran_out(status, &headers) {
+                if !read_again {
+                    read_again = true;
+                    self.update(&id, |r, l| {
+                        if matches!(status, 401 | 403) {
+                            r.status = Some(status);
+                        }
+                        l.direct = None;
+                    });
+                    continue;
+                }
+                if judged_ranged && held > 0 && status == 200 {
+                    // A page again, from an address read just now: the bytes held stay, and the download ends on a
+                    // page Maglev can't read (Retry reads the share link again).
+                    self.dispatch(&id, Event::ShareRefused(DlError::ShareChanged));
+                    return;
+                }
+            }
             let reply = if bare_changed {
                 Reply::Event(Event::ValidatorChanged)
             } else {
@@ -509,14 +539,16 @@ impl Downloads {
     /// A share link's file address for the transfer: the one the probe found, or a fresh read when there is none (a
     /// download restored after Android closed Maglev, or one whose address was refused).
     pub(super) async fn ensure_direct(&self, id: &str, client: &Client) -> Result<(), ProbeFail> {
-        let Some((url, has, ua)) = self.update(id, |r, l| (r.url.clone(), l.direct.is_some(), l.user_agent.clone())) else {
+        // With no address held, `from_live` gives the link's own headers: its user agent and the cookies it came with
+        // (the in-app browser's sign-in), for the share link's host only.
+        let Some((url, has, hdrs)) = self.update(id, |r, l| (r.url.clone(), l.direct.is_some(), LinkHeaders::from_live(l))) else {
             return Err(ProbeFail::Net);
         };
         let Some(link) = share_link::recognise(&url) else { return Ok(()) };
         if has {
             return Ok(());
         }
-        let found = read_share(client, &link, &url, ua.as_deref()).await?;
+        let found = read_share(client, &link, &url, &hdrs).await?;
         self.update(id, |_, l| l.direct = Some(found));
         Ok(())
     }
