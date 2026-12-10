@@ -18,7 +18,7 @@ import {
   PLAYLIST_QUALITIES, addedCount, buildVideoPlaylistInfo, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
   playlistNumber, rangeIndexes, retryableEntries, type PlaylistQuality, type VideoPlaylistEntry,
 } from '../utils/videoPlaylist';
-import { batchDone, listStoppedLine } from '../components/transfers/VideoWorkBanners';
+import { batchDone, listStoppedLine } from '../components/transfers/useVideoWork';
 
 /** The playlist's own page size: Kotlin reads 100 entries from `start`. */
 const PAGE = 100;
@@ -640,7 +640,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
           return (
             <View style={styles.resultRow}>
               <Text style={styles.rowTitle} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
-              <Text style={[styles.rowMeta, failed && styles.failed]}>{isBatch && failed ? batchFailureLabel(item.code) ?? entryResultLabel(item, BC.results) : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
+              <Text style={[styles.rowMeta, failed && styles.failed]}>{isBatch && failed ? batchFailureLabel(item.code) ?? entryResultLabel(item, BC.results, BC.failedByKind) : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
               {canRetryOne ? (
                 <View style={styles.rowAction}>
                   <Button label={C.tryAgain} variant="secondary" disabled={busy} onPress={() => void retryFailedHere(item.id)} />

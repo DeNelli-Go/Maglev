@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, alpha, radius, spacing, type } from '../../constants/theme';
+import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { Button } from './Button';
 import { IconButton } from './IconButton';
@@ -23,6 +23,11 @@ export interface BannerProps {
    * solid surface underneath: the page doesn't show through the text and the tone's colour still reads.
    */
   floating?: boolean;
+  /**
+   * A one-line snackbar for a notice: the title, then its action as an inline text button or a dismiss button, all
+   * on one row. No icon and no body, so it takes the least room over the list.
+   */
+  compact?: boolean;
   testID?: string;
 }
 
@@ -34,11 +39,27 @@ const ICONS: Record<BannerTone, PixelIconName> = {
   neutral: 'about',
 };
 
-export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDismiss, extraAction, floating, testID }: BannerProps) {
+export function Banner({ tone = 'info', title, body, actionLabel, onAction, onDismiss, extraAction, floating, compact, testID }: BannerProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const tint = { info: colors.download, warning: colors.warning, danger: colors.danger, success: colors.success, neutral: colors.textMuted }[tone];
   const surface = tone === 'neutral' ? { backgroundColor: colors.surface, borderColor: colors.border } : { backgroundColor: alpha(tint, 0.1), borderColor: alpha(tint, 0.4) };
+  if (compact) {
+    return (
+      <View
+        style={[styles.compact, surface, floating && tone !== 'neutral' ? styles.backing : null]}
+        testID={testID}
+        accessibilityRole={tone === 'danger' || tone === 'warning' ? 'alert' : undefined}
+        accessibilityLiveRegion={tone === 'danger' ? 'assertive' : 'polite'}
+      >
+        <Text style={styles.compactTitle} numberOfLines={2}>
+          {title}
+        </Text>
+        {actionLabel && onAction ? <Button label={actionLabel} onPress={onAction} variant="ghost" /> : null}
+        {onDismiss ? <IconButton icon="close" size={16} onPress={onDismiss} accessibilityLabel="Dismiss" /> : null}
+      </View>
+    );
+  }
   const banner = (
     <View
       style={[styles.wrap, surface]}
@@ -84,4 +105,16 @@ const makeStyles = (c: ThemeColors) =>
     title: { ...type.bodyStrong, fontSize: type.size.base, color: c.text },
     body: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginTop: 2, lineHeight: 18 },
     action: { marginTop: spacing.md, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
+    compact: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      minHeight: touch.min + spacing.sm,
+      paddingLeft: spacing.lg,
+      paddingRight: spacing.xs,
+      paddingVertical: spacing.xs,
+      borderRadius: radius.md,
+      borderWidth: 1,
+    },
+    compactTitle: { ...type.bodyStrong, fontSize: type.size.base, color: c.text, flex: 1 },
   });

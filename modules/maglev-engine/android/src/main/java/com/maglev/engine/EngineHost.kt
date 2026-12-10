@@ -34,6 +34,7 @@ import com.maglev.engine.service.CompletionPolicy
 import com.maglev.engine.service.DownloadBatch
 import com.maglev.engine.service.DownloadNoticeModel
 import com.maglev.engine.service.NoticeFollow
+import com.maglev.engine.service.NoticeGate
 import com.maglev.engine.service.NoticeIds
 import com.maglev.engine.service.NoticePoster
 import com.maglev.engine.service.NoticePrefs
@@ -950,7 +951,7 @@ object EngineHost {
         runPendingMuxes(downloads)
         copyStagedDownloads(downloads)
         noteFolderErrors(downloads, torrents)
-        placeVideoSubtitles(downloads)
+        placeVideoSubtitles(downloads, restoring = summary.initializing > 0)
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
@@ -1497,6 +1498,12 @@ object EngineHost {
     /** Hands a finished batch to the poster, with the file's Open action when exactly one file was saved. */
     private fun deliverBatchDone(done: DownloadBatch.Done) {
         val open = if (done.saved.size == 1) finishOpen[done.saved[0].key] else null
+        // While Transfers is on screen its rows turn Done in front of the person: "N saved" would say it twice. A batch
+        // that also stopped or paused something is still posted, since those counts are news the rows don't sum up.
+        if (done.stopped == 0 && done.paused == 0 && ctx?.let { NoticeGate.screenShows(it) } == true) {
+            done.saved.forEach { finishOpen.remove(it.key) }
+            return
+        }
         // One lock for read, update and post, so a late correction of the old notice can't land after this newer one.
         synchronized(batchDoneLock) {
             // The new notice replaces the old one in place, so only its own items can take it away.
@@ -2729,6 +2736,8 @@ object EngineHost {
     /** Service action ACTION_SCHEDULE_RESUME: the schedule allows transfers again. */
     fun scheduleResume() {
         val c = ctx ?: return
+        // The work starts now, so "Scheduled downloads are ready" has nothing left to ask.
+        Notifications.cancel(c, Notifications.ID_SCHEDULE_READY)
         ScheduleManager.resetResumeThrottle()
         scheduleIdleSince = 0L
         if (!ScheduleManager.state(c).paused) ScheduleManager.setHeld(c, false)
@@ -2807,6 +2816,9 @@ object EngineHost {
                     }
                 }
                 FeedStore.remove(c, done)
+                // Their "Tap to download" notices go only once nothing is left to add: a match kept for retry, or an
+                // engine that didn't start, still needs that prompt.
+                if (FeedStore.pending(c).isEmpty()) Notifications.cancelFeedMatches(c)
                 FeedStore.addedDone(c, added)
                 pollNow()
             }
@@ -2904,7 +2916,7 @@ object EngineHost {
                         if (c == null) {
                             StreamMuxer.mux(v, a, o)
                         } else {
-                            val r = StreamMuxer.mux(c, job.id, v, a, o)
+                            val r = StreamMuxer.mux(c, job.id, v, a, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id))
                             Log.i(TAG, "join ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
@@ -2917,7 +2929,7 @@ object EngineHost {
                         if (c == null) {
                             StreamMuxer.remux(src, o)
                         } else {
-                            val r = StreamMuxer.remux(c, job.id, src, o)
+                            val r = StreamMuxer.remux(c, job.id, src, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id))
                             Log.i(TAG, "rewrap ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
@@ -3031,6 +3043,8 @@ object EngineHost {
         }
         // A sound file's cover is copied to a file of this download's own: the caller may hand over the shared
         // thumbnail, which the list still shows after the download is gone and which another download may use too.
+        // What a video carries inside its file is kept by Kotlin, not the engine: it is only read when the video is joined.
+        val videoTags = opts.remove("video_tags") as? Map<*, *>
         var ownCover: String? = null
         if (c != null && (opts["audio_format"] == "mp3" || opts["audio_format"] == "opus" || opts["audio_format"] == "m4a")) {
             ownCover = Mp3Converter.adoptCover(c, opts["audio_cover_path"] as? String)
@@ -3041,6 +3055,7 @@ object EngineHost {
         com.maglev.engine.videosites.ReadCookies.addTo(opts, url)
         val res = call { NativeCore.nativeAddDownload(url, Json.toJson(opts)) }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
+        if (videoTags != null && c != null && isOk(res)) (res["id"] as? String)?.let { com.maglev.engine.videosites.VideoEmbed.stage(c, it, videoTags) }
         pollNow()
         return res
     }
@@ -3175,6 +3190,8 @@ object EngineHost {
             missingDownloads.remove(id)
             // Its site subtitles, fetched or still being fetched, go with it.
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.discard(it, id) }
+            // So does what was kept to put inside the video.
+            ctx?.let { com.maglev.engine.videosites.VideoEmbed.discard(it, id) }
             // The ones already saved next to the video go too when its files are deleted.
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.removePlaced(it, id, deleteFiles) }
             forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
@@ -3261,8 +3278,9 @@ object EngineHost {
      * Writes the site subtitles of finished video downloads next to the video. When they could not be fetched or
      * written, the finished notice is posted again saying so: the video itself is fine.
      */
-    private fun placeVideoSubtitles(downloads: List<Map<String, Any?>>) {
+    private fun placeVideoSubtitles(downloads: List<Map<String, Any?>>, restoring: Boolean) {
         val c = ctx ?: return
+        com.maglev.engine.videosites.VideoEmbed.sweep(c, downloads, restoring)
         com.maglev.engine.videosites.SubtitleStaging.place(c, downloads, { StorageManager.copiedUri(c, DL_PREFIX + it) }) { d, note ->
             val id = d["id"] as? String ?: return@place
             val name = d["name"] as? String ?: id

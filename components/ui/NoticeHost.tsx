@@ -14,8 +14,8 @@ const NO_TAB_BAR_SCREENS = new Set(['browser-history', 'browser-bookmarks']);
 
 /**
  * The one place engine notices ("Added to Transfers.", "Link copied.", Undo after a remove) show.
- * It sits at the app root so every screen and sheet can raise one. A notice with an action keeps
- * its button and stays until the engine times it out; a plain one has a dismiss button.
+ * It sits at the app root so every screen and sheet can raise one. It is a one-line snackbar: the message, then its
+ * action (Undo, Retry…) inline, kept until the engine times it out, or a dismiss button for a plain one.
  */
 export function NoticeHost() {
   const { notice } = useEngineNotice();
@@ -28,6 +28,7 @@ export function NoticeHost() {
     <View style={[styles.wrap, { bottom: insets.bottom + spacing.lg + clearance }]} pointerEvents="box-none">
       <Banner
         tone="neutral"
+        compact
         title={notice.message}
         actionLabel={notice.actionLabel}
         onAction={notice.onAction}
