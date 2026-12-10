@@ -121,6 +121,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val sniffed = ArrayList<FoundItem>()
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
+    // Per page load: blocked requests by host (hosts only, never a path or query), so the debug log can show whether
+    // blocking broke a site. The cap keeps a page that loads from thousands of hosts cheap.
+    private val blockedHosts = java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>()
     /** Made once per view. The count restarts at 0 when a tab's view is made again, and this id is how the app tells. */
     private val viewId = java.util.UUID.randomUUID().toString()
     private val flushScheduled = AtomicBoolean(false)
@@ -1570,6 +1573,22 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         return n
     }
 
+    private fun noteBlockedHost(host: String?) {
+        val h = host?.lowercase() ?: return
+        if (blockedHosts.size >= MAX_BLOCKED_HOSTS && !blockedHosts.containsKey(h)) return
+        blockedHosts.getOrPut(h) { AtomicInteger(0) }.incrementAndGet()
+    }
+
+    /** One line per page load in the debug log: the page's host and the hosts blocked most, with their counts. */
+    private fun logBlockedHosts() {
+        if (blockedHosts.isEmpty()) return
+        val top = blockedHosts.entries.sortedByDescending { it.value.get() }.take(TOP_BLOCKED_HOSTS)
+        Log.i(
+            FILTERS_TAG,
+            "page ${pageHost ?: "?"} blocked ${blockedPage.get()}: " + top.joinToString(" ") { "${it.key}=${it.value.get()}" },
+        )
+    }
+
     private fun resetPageState() {
         tracker.clear()
         sniffGate.clear()
@@ -1577,6 +1596,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         sniffBlobNoted = false
         streamFound = false
         blockedPage.set(0)
+        blockedHosts.clear()
         hlsSeen = false
         newNonce()
         lastSentPage = 0
@@ -2177,6 +2197,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (blocked != null) {
                 blockedPage.incrementAndGet()
                 blockedTotal.incrementAndGet()
+                noteBlockedHost(host)
                 scheduleFlush()
                 return blocked
             }
@@ -2414,6 +2435,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             progress = 100
             loadedOnce = true
             FilterStore.pageFinished()
+            logBlockedHosts()
             if (referrerSent) firstReferrer = null
             endTryIfCommitted(url)
             if (!firstLoadDone) {
@@ -2712,6 +2734,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         @Volatile private var prBuild = false
         /** The logcat tag for files a page builds (blob: and data:), shared with [PageFileJobs] so one filter shows both. */
         private const val FILE_TAG = "PageFileJobs"
+        private const val FILTERS_TAG = "MaglevFilters"
+        private const val TOP_BLOCKED_HOSTS = 5
+        private const val MAX_BLOCKED_HOSTS = 200
         // Defined on the prototype, like the real property, so `"globalPrivacyControl" in navigator` and the getter both work.
         private const val GPC_SCRIPT = "try{Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get:function(){return true},configurable:true,enumerable:true})}catch(e){}"
 
