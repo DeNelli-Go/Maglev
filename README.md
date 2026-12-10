@@ -35,19 +35,19 @@
 ## Screenshots
 
 <div align="center">
-  <img src="store/images/canon/any-link.png" alt="The downloads list with videos, files and torrents together" width="31%">
+  <img src="store/images/canon/any-link.png" alt="The downloads list with a video, a torrent, a post photo, an APK and a PDF together" width="31%">
   <img src="store/images/canon/quality.png" alt="Picking a video quality or audio only, with each file size" width="31%">
   <img src="store/images/canon/search.png" alt="One torrent search across many sites" width="31%">
 </div>
 <div align="center">
   <img src="store/images/canon/browser.png" alt="The built-in browser saving a video from a page" width="31%">
   <img src="store/images/canon/subtitles.png" alt="Subtitles for a video, best match first" width="31%">
-  <img src="store/images/canon/feeds.png" alt="RSS feeds that add new releases on their own" width="31%">
+  <img src="store/images/canon/ad-blocker.png" alt="The browser blocking ads, with a switch for one site" width="31%">
 </div>
 <div align="center">
-  <img src="store/images/canon/ad-blocker.png" alt="The browser blocking ads, with a switch for one site" width="31%">
   <img src="store/images/canon/boost.png" alt="Boost mode using Wi-Fi and mobile data together" width="31%">
-  <img src="store/images/canon/photos.png" alt="Picking the photos and videos of a post to save" width="31%">
+  <img src="store/images/canon/customize.png" alt="Make it yours: light or dark, accent colours, font styles, and settings like Wi-Fi only, schedules and auto-download" width="31%">
+  <img src="store/images/canon/stats.png" alt="Stats: what you downloaded this week, drawn as a pixel city and a train" width="31%">
 </div>
 
 <p align="center"><sub>Film still: <em>Big Buck Bunny</em> © Blender Foundation, CC BY 3.0.</sub></p>
