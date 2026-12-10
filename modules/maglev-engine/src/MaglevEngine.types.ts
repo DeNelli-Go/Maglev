@@ -1600,7 +1600,7 @@ export interface MaglevEngineApi {
   videoSitesSubtitles(url: string, languages: string[], downloadId: string, signIn?: 'auto' | 'off'): Promise<EngineResult<{}>>;
   /**
    * A YouTube video's title and channel from YouTube's oEmbed page, in about a second, for a screen to show while
-   * `videoSitesResolve` reads. Null for any other link, a private or removed video, or no answer within 3 s. Never
+   * `videoSitesResolve` reads. Null for any other link, a private or removed video, or no answer within 3 s per step. Never
    * qualities. Never throws.
    */
   videoSitesPeek(url: string): Promise<VideoSitePeek | null>;

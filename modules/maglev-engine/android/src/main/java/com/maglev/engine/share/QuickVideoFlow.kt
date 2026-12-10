@@ -648,7 +648,13 @@ class QuickVideoFlow(
         val link = url
         worker.execute {
             val p = YouTubePeek.peek(link) ?: return@execute
-            ui.post { if (!host.gone() && url == link) { peeked = p; host.render() } }
+            ui.post {
+                if (!host.gone() && url == link) {
+                    peeked = p
+                    // Once the card has loaded, a late peek must not pop a line in.
+                    if (phase == Phase.READING || phase == Phase.SLOW) host.render()
+                }
+            }
         }
     }
 
@@ -788,7 +794,7 @@ class QuickVideoFlow(
                     question = nextTimeQuestion(v),
                     // The channel line the peek showed stays once the read lands (the read's own name for it first), so
                     // the card doesn't jump. Other sites' cards are as before.
-                    channel = peeked?.let { p -> info.uploader?.trim()?.ifEmpty { null } ?: p.channel },
+                    channel = info.uploader?.trim()?.ifEmpty { null } ?: peeked?.channel,
                 )
             }
         }

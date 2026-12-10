@@ -13,7 +13,7 @@ import java.net.URL
  * `thumbnail_url` in a fraction of a second, without the JavaScript check a full read has to solve. A screen shows
  * these while the read runs; the qualities still come only from the read.
  *
- * Never throws. A private, unlisted or removed video (401, 403, 404), a timeout or any odd answer is null, and the screen
+ * Never throws. A private or removed video (400, 401, 403, 404), a timeout or any odd answer is null, and the screen
  * behaves as if there were no peek. Answers, and videos YouTube says it won't describe, are kept in memory by video id
  * for the session; a timeout or a dropped connection is not, so the next share asks again.
  */
@@ -34,7 +34,7 @@ object YouTubePeek {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?): Boolean = size > MAX_KEPT
     }
 
-    /** The peek for [url], or null. Blocks for up to about 3 s: call it off the main thread. */
+    /** The peek for [url], or null. Blocks for up to about 3 s per step (connect, then read): call it off the main thread. */
     fun peek(url: String?): Peek? {
         val id = VideoHosts.youTubeId(url) ?: return null
         synchronized(kept) { kept[id] }?.let { return it as? Peek }
@@ -59,7 +59,7 @@ object YouTubePeek {
         c.setRequestProperty("Accept", "application/json")
         try {
             val code = c.responseCode
-            if (code == 401 || code == 404) return Miss
+            if (code == 400 || code == 401 || code == 403 || code == 404) return Miss
             if (code != 200) return null
             val bytes = c.inputStream.use { s ->
                 val out = java.io.ByteArrayOutputStream()
