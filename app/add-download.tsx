@@ -58,15 +58,8 @@ function splitName(name: string): { base: string; ext: string } {
 /** How long a guess on a page that isn't a known video site may take before it gives up and ends as a page link does. */
 const PAGE_READ_MS = 20_000;
 
-/**
- * The read failures where the read gave a real reason (a video that needs sign-in, is locked, private, removed or blocked
- * where you are, or a page that failed to load), so an unlisted page shows that reason instead of "Couldn't use this
- * link". Only "no video found" (SITE_NOT_SUPPORTED, SITE_NO_VIDEO) ends as a page link.
- */
-const PAGE_READ_KEEPS: ReadonlySet<string> = new Set([
-  'SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED', 'SITE_STREAM_ONLY', 'STREAM_LIVE', 'SITE_UPCOMING',
-  'SITE_UNAVAILABLE', 'SITE_FAILED', 'SITE_RATE_LIMITED', 'SITE_BLOCKED_WITH_SIGN_IN', 'SITE_JS_ENGINE_FAILED',
-]);
+/** The read failures that prove a video is on an unlisted page, so they show their own message instead of "no video here". */
+const PAGE_READ_KEEPS: ReadonlySet<string> = new Set(['SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED', 'SITE_STREAM_ONLY', 'STREAM_LIVE', 'SITE_UPCOMING']);
 
 const INVALID_TEXT = "That isn't a link. Use a link that starts with http or https.";
 
@@ -259,8 +252,8 @@ export default function AddDownloadScreen() {
       setPhase('error');
       return true;
     }
-    // On a page that isn't a known video site, an answer that gives a real reason (sign-in, locked, unavailable, a failed
-    // read, old reader) gets its own message. Only "no video found" ends as a page link always did.
+    // On a page that isn't a known video site, only an answer that proves a video is there (sign-in, locked, old reader)
+    // gets its own message. Every other failure is "no video here" and ends as a page link always did.
     if (quiet && !PAGE_READ_KEEPS.has(res.code ?? '') && !isSignInCode(res.code)) return false;
     setSiteCode(res.code ?? null);
     setSiteDetails(res.details ?? null);

@@ -14,7 +14,7 @@ const OUT = path.join(ROOT, 'constants', 'videoHosts.generated.ts');
 function render() {
   const { hosts } = JSON.parse(fs.readFileSync(path.join(ROOT, 'constants', 'videoHosts.json'), 'utf8'));
   const rows = hosts.map((h) => {
-    const extra = (h.music ? ', music: true' : '') + (h.list ? `, list: ${JSON.stringify(h.list)}` : '');
+    const extra = (h.music ? ', music: true' : '') + (h.list ? `, list: ${JSON.stringify(h.list)}` : '') + (h.query ? `, query: ${JSON.stringify(h.query)}` : '');
     return `  { host: ${JSON.stringify(h.host)}, name: ${JSON.stringify(h.name)}, path: ${JSON.stringify(h.path)}${extra} },`;
   });
   return [
@@ -29,6 +29,8 @@ function render() {
     '  music?: boolean;',
     '  /** A regular expression on the path of an album or playlist page, which opens Choose videos. */',
     '  list?: string;',
+    '  /** A regular expression on the query string (no "?") that also marks one video\'s page, for a site that opens a video over another page (vk.com/feed?z=video-1_2). */',
+    '  query?: string;',
     '}',
     '',
     'export const VIDEO_HOST_RULES: readonly VideoHostRule[] = [',

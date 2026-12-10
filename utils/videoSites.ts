@@ -14,6 +14,7 @@ import { snapchatCopy } from '../constants/copy.ts';
 const RULES = [...VIDEO_HOST_RULES].sort((a, b) => b.host.length - a.host.length);
 export const VIDEO_SITE_HOSTS: readonly string[] = VIDEO_HOST_RULES.map((h) => h.host);
 const PAGE_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.map((h) => [h.host, new RegExp(h.path)]));
+const PAGE_QUERIES: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.filter((h) => h.query).map((h) => [h.host, new RegExp(h.query as string)]));
 const LIST_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.filter((h) => h.list).map((h) => [h.host, new RegExp(h.list as string)]));
 
 /** Most heights offered. */
@@ -69,6 +70,12 @@ export function siteDisplayName(url: string, info?: { site: string; webpageUrl?:
   return brandOfHost(host) || plain || info.site;
 }
 
+/** The query of a link, without the "?" or the fragment. Empty when it has none. */
+function queryOf(url: string): string {
+  const m = /^https?:\/\/[^/?#]+[^?#]*\?([^#]*)/i.exec((url ?? '').trim());
+  return m?.[1] ?? '';
+}
+
 function pathOf(url: string): string {
   const m = /^https?:\/\/[^/?#]+(\/[^?#]*)?/i.exec((url ?? '').trim());
   return m?.[1] || '/';
@@ -81,7 +88,16 @@ function pathOf(url: string): string {
 export function isVideoLink(url: string): boolean {
   const host = videoSiteHost(url);
   if (!host) return false;
-  return PAGE_PATHS[host]?.test(pathOf(url)) ?? false;
+  return (PAGE_PATHS[host]?.test(pathOf(url)) ?? false) || (PAGE_QUERIES[host]?.test(queryOf(url)) ?? false);
+}
+
+/**
+ * True for a link worth reading as a video site's page. Any link on a listed site counts, except on VK, whose pages are
+ * also feeds, walls and chats: there only one video's own page counts.
+ */
+export function isReadableSiteUrl(url: string): boolean {
+  if (!isVideoSiteUrl(url)) return false;
+  return videoSiteName(url) === 'VK' ? isVideoLink(url) : true;
 }
 
 /** True for any link on a music site (JioSaavn, YouTube Music, SoundCloud): it opens on Audio. Mirrors `VideoHosts.isMusic`. */

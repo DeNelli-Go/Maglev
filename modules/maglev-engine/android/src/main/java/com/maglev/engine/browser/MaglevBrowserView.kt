@@ -124,6 +124,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Per page load: blocked requests by host (hosts only, never a path or query), so the debug log can show whether
     // blocking broke a site. The cap keeps a page that loads from thousands of hosts cheap.
     private val blockedHosts = java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>()
+    // The host the tally above belongs to: pageHost has already moved to the next page when the tally is written.
+    @Volatile private var tallyHost: String? = null
     /** Made once per view. The count restarts at 0 when a tab's view is made again, and this id is how the app tells. */
     private val viewId = java.util.UUID.randomUUID().toString()
     private val flushScheduled = AtomicBoolean(false)
@@ -1579,17 +1581,19 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         blockedHosts.getOrPut(h) { AtomicInteger(0) }.incrementAndGet()
     }
 
-    /** One line per page load in the debug log: the page's host and the hosts blocked most, with their counts. */
+    /** One line per page in the debug log, written as the next page starts: the page's host and the hosts blocked most, with their counts. */
     private fun logBlockedHosts() {
-        if (blockedHosts.isEmpty()) return
+        // Debug aid for PR builds only, and never from a private tab, whose hosts must not reach the log.
+        if (!prBuild || privateMode || blockedHosts.isEmpty()) return
         val top = blockedHosts.entries.sortedByDescending { it.value.get() }.take(TOP_BLOCKED_HOSTS)
         Log.i(
             FILTERS_TAG,
-            "page ${pageHost ?: "?"} blocked ${blockedPage.get()}: " + top.joinToString(" ") { "${it.key}=${it.value.get()}" },
+            "page ${tallyHost ?: "?"} blocked ${blockedPage.get()}: " + top.joinToString(" ") { "${it.key}=${it.value.get()}" },
         )
     }
 
     private fun resetPageState() {
+        logBlockedHosts()
         tracker.clear()
         sniffGate.clear()
         synchronized(sniffed) { sniffed.clear() }
@@ -1597,6 +1601,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         streamFound = false
         blockedPage.set(0)
         blockedHosts.clear()
+        tallyHost = pageHost
         hlsSeen = false
         newNonce()
         lastSentPage = 0
@@ -2435,7 +2440,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             progress = 100
             loadedOnce = true
             FilterStore.pageFinished()
-            logBlockedHosts()
             if (referrerSent) firstReferrer = null
             endTryIfCommitted(url)
             if (!firstLoadDone) {

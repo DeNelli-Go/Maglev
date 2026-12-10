@@ -9,6 +9,8 @@ export interface VideoHostRule {
   music?: boolean;
   /** A regular expression on the path of an album or playlist page, which opens Choose videos. */
   list?: string;
+  /** A regular expression on the query string (no "?") that also marks one video's page, for a site that opens a video over another page (vk.com/feed?z=video-1_2). */
+  query?: string;
 }
 
 export const VIDEO_HOST_RULES: readonly VideoHostRule[] = [
@@ -40,8 +42,8 @@ export const VIDEO_HOST_RULES: readonly VideoHostRule[] = [
   { host: "pinterest.com", name: "Pinterest", path: "^/pin/\\d+" },
   { host: "pin.it", name: "Pinterest", path: "^/\\w+/?$" },
   { host: "bsky.app", name: "Bluesky", path: "^/profile/[^/]+/post/\\w+" },
-  { host: "vk.com", name: "VK", path: "^/(?:(?:video|clip)-?\\d+_\\d+|video_ext\\.php$)" },
-  { host: "vk.ru", name: "VK", path: "^/(?:(?:video|clip)-?\\d+_\\d+|video_ext\\.php$)" },
-  { host: "vkvideo.ru", name: "VK", path: "^/(?:(?:video|clip)-?\\d+_\\d+|video_ext\\.php$)" },
+  { host: "vk.com", name: "VK", path: "^/(?:(?:video|clip)-?\\d+_\\d+|video_ext\\.php$)", query: "(?:^|&)z=(?:video|clip)-?\\d+_\\d+" },
+  { host: "vk.ru", name: "VK", path: "^/(?:(?:video|clip)-?\\d+_\\d+|video_ext\\.php$)", query: "(?:^|&)z=(?:video|clip)-?\\d+_\\d+" },
+  { host: "vkvideo.ru", name: "VK", path: "^/(?:(?:video|clip)-?\\d+_\\d+|video_ext\\.php$)", query: "(?:^|&)z=(?:video|clip)-?\\d+_\\d+" },
   { host: "flickr.com", name: "Flickr", path: "^/photos/[^/]+/\\d+" },
 ];
