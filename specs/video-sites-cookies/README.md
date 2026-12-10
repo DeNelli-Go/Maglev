@@ -180,6 +180,7 @@ Subdomains need no alias: `music.youtube.com`, `m.youtube.com`, `vm.tiktok.com`,
 | `tiktok` | `tiktok.com` |
 | `vimeo` | `vimeo.com` |
 | `twitch` | `twitch.tv` |
+| `vk` | `vk.com` |
 | `dailymotion` | `dailymotion.com` |
 | `bilibili`, `biliintl` | `bilibili.com`, `bilibili.tv` |
 | `niconico` | `nicovideo.jp` |

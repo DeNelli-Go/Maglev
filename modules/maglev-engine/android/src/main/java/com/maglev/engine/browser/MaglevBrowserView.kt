@@ -126,6 +126,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val blockedHosts = java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>()
     // The host the tally above belongs to: pageHost has already moved to the next page when the tally is written.
     @Volatile private var tallyHost: String? = null
+    // True when the tally above was counted in a private tab. Such a tally is dropped without a log line, even if the tab
+    // leaves private mode before the next page starts.
+    @Volatile private var tallyPrivate = false
     /** Made once per view. The count restarts at 0 when a tab's view is made again, and this id is how the app tells. */
     private val viewId = java.util.UUID.randomUUID().toString()
     private val flushScheduled = AtomicBoolean(false)
@@ -563,6 +566,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     fun setPrivateMode(value: Boolean) {
         if (value == privateMode) return
+        // Drop what a private page counted before the flag flips, so nothing from it can reach the log afterwards.
+        if (privateMode) clearBlockedTally()
         privateMode = value
         privateFallbackHosts.clear()
         if (destroyed) return
@@ -1592,8 +1597,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         )
     }
 
+    private fun clearBlockedTally() {
+        blockedPage.set(0)
+        blockedHosts.clear()
+        tallyHost = null
+    }
+
     private fun resetPageState() {
-        logBlockedHosts()
+        // A private tally is cleared, never logged.
+        if (tallyPrivate) clearBlockedTally() else logBlockedHosts()
+        tallyPrivate = privateMode
         tracker.clear()
         sniffGate.clear()
         synchronized(sniffed) { sniffed.clear() }
@@ -2459,6 +2472,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (destroyed) return
             if (url != null && !isReload) recordHistory(url)
             pageHost = url?.let { Uri.parse(it).host?.lowercase() } ?: pageHost
+            // A redirect or the load committing can change the host while the tally is still empty; keep the label current.
+            // A tab's last page is never logged: the tally is written only when the next page starts.
+            if (loading) tallyHost = pageHost
             // PushState/replaceState to another document URL never fires onPageStarted. Treat it as a new
             // document. A fragment-only change, a reload, or a URL we have already seen does nothing here.
             val prev = docUrl

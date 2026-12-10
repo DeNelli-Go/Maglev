@@ -250,6 +250,8 @@ class VideoSitesTest {
         assertEquals("Twitch", page("https://clips.twitch.tv/SomeClipSlug"))
         assertEquals(null, page("https://www.twitch.tv/somechannel"))
         assertEquals("Facebook", page("https://www.facebook.com/share/v/1AbCdEf/"))
+        assertEquals("VK", page("https://vk.com/feed?z=video-1_2"))
+        assertEquals(null, page("https://vk.com/feed"))
         assertEquals(null, page("https://www.linkedin.com/feed/"))
         assertEquals("LinkedIn", page("https://www.linkedin.com/posts/someone_activity-123"))
         assertEquals("dQw4w9WgXcQ", VideoHosts.youTubeId("https://youtu.be/dQw4w9WgXcQ?t=3"))
