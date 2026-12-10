@@ -22,8 +22,9 @@ import android.webkit.WebView
  * an `AndroidRuntimeException`). Downloads, torrents and video links need none of them, so every WebView call outside
  * the browser view goes through here and gets "" or nothing instead of a throw, and the screens hide what needs one.
  *
- * The answer is kept for the whole process: Android keeps a failed WebView load for the process too, so turning Chrome
- * back on takes effect when Maglev opens again.
+ * Only a real load failure is kept for the whole process, as Android keeps it too: then turning Chrome back on takes
+ * effect once Maglev is closed and opened again. "Android names no provider" is never kept: nothing was loaded, so a
+ * person who turns Chrome or Android System WebView on and comes back gets the browser at once.
  */
 object WebViewSupport {
     private const val TAG = "MaglevWebView"
@@ -39,42 +40,68 @@ object WebViewSupport {
     private const val WEBVIEW = "com.google.android.webview"
     private const val AOSP_WEBVIEW = "com.android.webview"
 
-    /** null until known; false once a WebView call failed or Android names no provider. */
+    /** null until known; true once the WebView loaded; false once it failed to load in this process. */
     @Volatile private var known: Boolean? = null
 
     /**
      * True when the WebView can be used. On the main thread, an unknown answer is settled at once with [probe]. Off it,
      * only Android's provider name is checked (a first `CookieManager` call off the main thread can wait on it), and
-     * the answer stays open until [probe] runs at the engine's start.
+     * the answer stays open until [probe] runs (posted to the main thread when the module starts, and again at the
+     * engine's start). Below API 26 that open answer is true, so the browser view guards its own WebView too.
      */
     fun available(c: Context?): Boolean {
         known?.let { return it }
-        if (!hasProvider()) {
-            known = false
-            Log.w(TAG, "no WebView provider: the browser is off for this run")
-            return false
-        }
+        // Not kept: the person may turn the WebView's app on and come back.
+        if (!hasProvider()) return false
         return if (Looper.myLooper() == Looper.getMainLooper()) probe() else true
     }
 
-    /** False only once Maglev knows there is no working WebView. Never loads it. */
-    fun usable(): Boolean = known != false
+    /** False once Maglev knows there is no working WebView, or while Android names no provider. Never loads it. */
+    fun usable(): Boolean = known ?: hasProvider()
 
     /**
      * Main thread. Creates `CookieManager` once (so a later read on a worker thread never needs the main thread to start
-     * the WebView) and records whether that worked.
+     * the WebView) and records whether that worked. A missing provider is answered but not recorded.
      */
     fun probe(): Boolean {
         known?.let { return it }
-        val ok = hasProvider() && try {
+        if (!hasProvider()) return false
+        return try {
             CookieManager.getInstance()
+            known = true
             true
         } catch (t: Throwable) {
             Log.w(TAG, "WebView didn't load: ${t.javaClass.simpleName}")
+            if (isLoadFailure(t)) known = false
             false
         }
-        known = ok
-        return ok
+    }
+
+    /**
+     * The browser view couldn't make its WebView. Kept for the process: the screens show "The browser can't open" until
+     * Maglev is closed and opened again.
+     */
+    fun markFailed(t: Throwable) {
+        Log.w(TAG, "the browser couldn't make a WebView: ${t.javaClass.simpleName}")
+        known = false
+    }
+
+    /**
+     * True when [t] is Android failing to load the WebView itself: `WebViewFactory` throws
+     * `MissingWebViewPackageException` (no provider) or wraps what went wrong in an `AndroidRuntimeException` while it
+     * loads the provider, so its frames are on the stack. Any other throw (a cookie call that failed once, say) says
+     * nothing about the WebView as a whole and is not kept.
+     */
+    private fun isLoadFailure(t: Throwable): Boolean {
+        var e: Throwable? = t
+        var depth = 0
+        while (e != null && depth < 8) {
+            if (e.javaClass.name.endsWith("MissingWebViewPackageException")) return true
+            if (e.stackTrace.any { it.className == "android.webkit.WebViewFactory" }) return true
+            e = e.cause
+            depth++
+        }
+        return false
     }
 
     /**
@@ -93,11 +120,11 @@ object WebViewSupport {
 
     /** The WebView's cookie jar, or null without a working WebView. */
     fun cookieManager(): CookieManager? {
-        if (known == false) return null
+        if (known == false || (known == null && !hasProvider())) return null
         return try {
-            CookieManager.getInstance()
+            CookieManager.getInstance().also { known = true }
         } catch (t: Throwable) {
-            known = false
+            if (isLoadFailure(t)) known = false
             null
         }
     }
@@ -111,24 +138,25 @@ object WebViewSupport {
 
     /** The WebView's own user agent, or [FALLBACK_USER_AGENT] when it can't be read. */
     fun userAgent(c: Context): String {
-        if (known == false) return FALLBACK_USER_AGENT
+        if (known == false || (known == null && !hasProvider())) return FALLBACK_USER_AGENT
         return try {
             WebSettings.getDefaultUserAgent(c).ifEmpty { FALLBACK_USER_AGENT }
-        } catch (_: Throwable) {
-            known = false
+        } catch (t: Throwable) {
+            if (isLoadFailure(t)) known = false
             FALLBACK_USER_AGENT
         }
     }
 
     /**
      * True on a phone where loading the browser's filter engine at every start costs too much memory: Android calls it
-     * a low-RAM device, or it has under 3 GB. There the engine loads when the browser first opens.
+     * a low-RAM device, or it has under 2.5 GB: a 2 GB phone. Phones sold as 3 GB report about 2.7 to 2.9 GB and load
+     * it at start. There the engine loads when the browser first opens.
      */
     fun lowMemory(c: Context): Boolean = try {
         val am = c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
-        am.isLowRamDevice || info.totalMem < 3L * 1024 * 1024 * 1024
+        am.isLowRamDevice || info.totalMem < 5L * 512 * 1024 * 1024
     } catch (_: Throwable) {
         false
     }

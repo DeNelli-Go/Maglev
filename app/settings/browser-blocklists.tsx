@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Stack } from 'expo-router';
-import type { FilterListState, FilterUpdateResult } from 'maglev-engine';
+import { useWebViewAvailable, type FilterListState, type FilterUpdateResult } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -49,6 +49,7 @@ export default function FilterListsSettings() {
   const [prefs, setPrefs] = useBrowserPrefs();
   const [listPrefs] = useListPrefs();
   const status = useFilterStatus();
+  const hasWebView = useWebViewAvailable();
   const [running, setRunning] = useState(false);
   // Update now's own result line: not stored, and not a time.
   const [result, setResult] = useState<FilterUpdateResult | null>(null);
@@ -113,7 +114,9 @@ export default function FilterListsSettings() {
   const updating = running || status?.state === 'updating';
   const head = !status
     ? { bold: null, rest: c.status.starting }
-    : applying
+    : status.state === 'starting'
+      ? { bold: null, rest: !hasWebView ? c.status.noBrowser : status.loadsWithBrowser ? c.status.loadsWithBrowser : c.status.starting }
+      : applying
       ? { bold: c.status.applying, rest: c.status.applyingBody }
       : updating
         ? { bold: c.status.updating(onCount), rest: c.status.updatingBody }

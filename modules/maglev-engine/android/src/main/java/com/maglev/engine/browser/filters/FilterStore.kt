@@ -818,7 +818,17 @@ object FilterStore {
      * Update now, or the daily job: every list that is on, with conditional requests, the checks, one compile and the
      * canaries. Blocking. Answers the `UpdateResult` of the boundary page, or a failure envelope.
      */
-    fun update(context: Context): Map<String, Any?> {
+    fun update(context: Context, background: Boolean = false): Map<String, Any?> {
+        val c = context.applicationContext
+        // No working WebView: there is no browser to block for, so nothing is loaded or fetched.
+        if (!com.maglev.engine.browser.WebViewSupport.available(c)) {
+            return mapOf("ok" to false, "code" to "NO_WEBVIEW", "message" to "The browser can't open on this phone.")
+        }
+        // The daily job on a phone with little memory: the engine comes into memory only when the browser opens, and a
+        // daily run must not load it. It runs only when the browser already did; Update now always runs.
+        if (background && com.maglev.engine.browser.WebViewSupport.lowMemory(c) && !synchronized(lock) { loadStarted }) {
+            return mapOf("ok" to false, "code" to "WAITS_FOR_BROWSER", "message" to "The lists load when the browser opens.")
+        }
         warm(context)
         BrowserGovernance.blockedReason(context)?.let { return mapOf("ok" to false, "code" to "BLOCKED", "message" to it) }
         if (!NativeCore.loaded) return mapOf("ok" to false, "code" to "ENGINE_UNAVAILABLE", "message" to "The filter engine isn't available.")
@@ -1193,6 +1203,9 @@ object FilterStore {
             "reverted" to reverted,
             "revertCount" to revertCount,
             "lastUpdate" to lastUpdate,
+            // No engine was started: on a phone without a working WebView or with little memory it loads when the
+            // browser first opens (warmAtStart).
+            "loadsWithBrowser" to (a == null && started && !loadStarted),
         )
     }
 

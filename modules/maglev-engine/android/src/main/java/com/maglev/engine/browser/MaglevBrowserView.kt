@@ -103,6 +103,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val onLoadError by EventDispatcher<Map<String, Any?>>()
     // Reload start / end.
     private val onReloadState by EventDispatcher<Map<String, Any?>>()
+    // No WebView could be made for this view: the screen swaps to "The browser can't open".
+    private val onNoWebView by EventDispatcher<Map<String, Any?>>()
 
     override val shouldUseAndroidLayout: Boolean = true
 
@@ -128,7 +130,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // resetFound() arrived while the page was loading: scan once the load ends.
     private var scanAfterLoad = false
 
-    private var webView: WebView
+    // Set in init. Never read once [destroyed] is true without it: a view whose WebView couldn't be made starts destroyed.
+    private lateinit var webView: WebView
     private var defaultUserAgent: String = ""
     // Cached so shouldInterceptRequest (background thread) never touches webView.settings.
     @Volatile private var currentUserAgent: String = ""
@@ -355,7 +358,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     init {
         MinerList.warm(context)
-        FilterStore.warm(context)
+        if (WebViewSupport.usable()) FilterStore.warm(context)
         refresh.setOnRefreshListener {
             reload()
             // A pull that could not reload (no page and no address) must not leave the layout refreshing.
@@ -368,10 +371,26 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         refresh.setDistanceToTriggerSync(pullTriggerPx.toInt())
         addView(refresh, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         refresh.addView(webHolder, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        webView = createWebView()
-        webHolder.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        liveViews.add(this)
-        CnameUncloak.init(context)
+        val made = try {
+            createWebView()
+        } catch (t: Throwable) {
+            WebViewSupport.markFailed(t)
+            null
+        }
+        if (made == null) {
+            // Chrome and Android System WebView are off or broken, and the screen couldn't know before it mounted this
+            // view (on Android 7, say, Android can't be asked without loading the WebView). Rather than close Maglev, the
+            // view stays empty, counts as destroyed so nothing touches a WebView, and tells the screen, which swaps to
+            // "The browser can't open". post: an event sent before the view is attached would be lost.
+            destroyed = true
+            removeAllViews()
+            post { onNoWebView(emptyMap()) }
+        } else {
+            webView = made
+            webHolder.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            liveViews.add(this)
+            CnameUncloak.init(context)
+        }
     }
 
     // region Props and commands (called on the main thread)
@@ -803,6 +822,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** Called after all props of an update are set. Loads the url prop when it changed. */
     fun applyProps() {
+        if (destroyed) return
         val u = pendingUrl ?: return
         pendingUrl = null
         // A woken tab takes back its history and scroll position instead of loading the url again.

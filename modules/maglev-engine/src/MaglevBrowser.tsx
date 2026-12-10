@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Platform, requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
-import { StyleSheet, Text, View } from 'react-native';
+import { AppState, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 
 /**
@@ -288,6 +288,7 @@ type NativeProps = {
   onReloadState?: (e: NativeEvent<BrowserReloadStateEvent>) => void;
   onBlockedPage?: (e: NativeEvent<BrowserBlockedPageEvent>) => void;
   onLoadError?: (e: NativeEvent<BrowserLoadErrorEvent>) => void;
+  onNoWebView?: (e: NativeEvent<object>) => void;
 };
 
 let Native: any = null;
@@ -314,12 +315,50 @@ const NO_WEBVIEW = "Maglev's browser needs Android System WebView or Chrome.";
  * True where there is no such answer (web, the dev simulator, an older build). Sync and cheap: Kotlin keeps the answer.
  */
 export function webViewAvailable(): boolean {
+  if (viewFailed) return false;
   try {
     if (typeof Native?.webViewAvailable !== 'function') return true;
     return Native.webViewAvailable() !== false;
   } catch {
     return true;
   }
+}
+
+/** A browser view reported that its WebView couldn't be made in this run (native keeps the same answer). */
+let viewFailed = false;
+const webViewListeners = new Set<() => void>();
+
+function markNoWebView() {
+  if (viewFailed) return;
+  viewFailed = true;
+  for (const l of webViewListeners) {
+    try {
+      l();
+    } catch {
+      // A screen that went away.
+    }
+  }
+}
+
+/**
+ * `webViewAvailable()` as React state. Read again when Maglev comes back to the front (the person may have turned
+ * Chrome or Android System WebView on in Settings) and when a browser view reports that it couldn't make its WebView.
+ */
+export function useWebViewAvailable(): boolean {
+  const [ok, setOk] = React.useState(webViewAvailable);
+  React.useEffect(() => {
+    const recheck = () => setOk(webViewAvailable());
+    webViewListeners.add(recheck);
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') recheck();
+    });
+    recheck();
+    return () => {
+      webViewListeners.delete(recheck);
+      sub.remove();
+    };
+  }, []);
+  return ok;
 }
 
 /** Opens the system page of Chrome or Android System WebView (whichever is installed), else the list of apps. */
@@ -367,8 +406,9 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
     [],
   );
 
-  // Read on every render: the answer can turn false once the WebView's first load failed, and the view must not mount.
-  const noWebView = NativeBrowser != null && !webViewAvailable();
+  // The answer can turn false once the WebView's first load failed, and then the view must not mount again.
+  const hasWebView = useWebViewAvailable();
+  const noWebView = NativeBrowser != null && !hasWebView;
   if (!NativeBrowser || noWebView) {
     return (
       <View style={[styles.fallback, rest.style]}>
@@ -397,6 +437,7 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
       onReloadState={onReloadState ? (e) => onReloadState(e.nativeEvent) : undefined}
       onBlockedPage={onBlockedPage ? (e) => onBlockedPage(e.nativeEvent) : undefined}
       onLoadError={onLoadError ? (e) => onLoadError(e.nativeEvent) : undefined}
+      onNoWebView={markNoWebView}
     />
   );
 });
@@ -418,6 +459,7 @@ export type FilterErrorCode =
   | 'INVALID_STATE'
   | 'INVALID_ARGUMENT'
   | 'ENGINE_UNAVAILABLE'
+  | 'NO_WEBVIEW'
   | 'INTERNAL';
 
 export type FilterResult<T> = ({ ok: true } & T) | { ok: false; code: FilterErrorCode; message: string };
@@ -451,6 +493,8 @@ export type FilterStatus = {
   reverted: string[] | null;
   revertCount: number;
   lastUpdate: FilterUpdateResult | null;
+  /** No engine was started: this phone (no working WebView, or 2 GB) loads it when the browser first opens. */
+  loadsWithBrowser?: boolean;
 };
 
 export type FilterConfig = {

@@ -237,6 +237,15 @@ class MaglevEngineModule : Module() {
                 com.maglev.engine.storage.ViewPng.clean(it)
             }
             EngineHost.emitter = { name, body -> sendEvent(name, body) }
+            // Learn early whether this phone has a working WebView, on the main thread (the only place a first WebView
+            // load is safe), so the browser screen usually knows before it mounts a view that would need one.
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                try {
+                    WebViewSupport.probe()
+                } catch (t: Throwable) {
+                    android.util.Log.w("MaglevWebView", "early WebView check skipped: ${t.javaClass.simpleName}")
+                }
+            }
             FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
             // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
             // browser first opens.
@@ -875,7 +884,7 @@ class MaglevEngineModule : Module() {
         View(MaglevBrowserView::class) {
             Events("onPage", "onFound", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
-                "onReloadState", "onBlockedPage", "onLoadError")
+                "onReloadState", "onBlockedPage", "onLoadError", "onNoWebView")
 
             Prop("url") { view: MaglevBrowserView, url: String -> view.setUrl(url) }
             Prop("urlSource") { view: MaglevBrowserView, source: String -> view.setUrlSource(source) }

@@ -18,7 +18,7 @@ import {
   type FoundItem,
   maglevEngine,
   type MaglevBrowserRef,
-  webViewAvailable,
+  useWebViewAvailable,
 } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
@@ -157,7 +157,8 @@ function normalSite(raw: string): string | null {
  * and mounting it would close Maglev.
  */
 export default function BrowserRoute({ inTab = false }: { inTab?: boolean }) {
-  if (!webViewAvailable()) return <NoWebView inTab={inTab} />;
+  const hasWebView = useWebViewAvailable();
+  if (!hasWebView) return <NoWebView inTab={inTab} />;
   return <BrowserScreen inTab={inTab} />;
 }
 

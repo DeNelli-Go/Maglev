@@ -139,6 +139,7 @@ export const notices = {
     listError: {
       BLOCKED: 'Blocked by your network settings.',
       INVALID_STATE: 'Blocking is busy. Try again in a moment.',
+      NO_WEBVIEW: "The browser can't open on this phone, so its lists aren't used.",
       OTHER: "Couldn't update the lists. Blocking still uses the copies on your phone.",
     },
   },
@@ -452,10 +453,11 @@ export const historyCopy = {
 export const noWebView = {
   title: "The browser can't open",
   body:
-    "Maglev's browser needs Android System WebView or Chrome. Turn on Chrome or Android System WebView, then open Maglev again. Downloads, torrents and video links still work.",
+    "Maglev's browser needs Android System WebView or Chrome. Turn one of them on in app settings, then come back. If the browser still doesn't open, close Maglev from your recent apps and open it again. Downloads, torrents and video links still work.",
   openSettings: 'Open app settings',
   back: 'Back',
-  solver: "This check needs Android System WebView or Chrome. Turn one on, then open Maglev again.",
+  solver:
+    "This check needs Android System WebView or Chrome. Turn one of them on, then come back. If it still doesn't open, close Maglev from your recent apps and open it again.",
 };
 
 export const browserTabs = {

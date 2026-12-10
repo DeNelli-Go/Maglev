@@ -110,7 +110,7 @@ class ListsUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
         }
         try {
             ListsUpdater.markRun(c, true)
-            val r = FilterStore.update(c)
+            val r = FilterStore.update(c, background = true)
             ListsUpdater.markRun(c, false)
             val kind = (r["result"] as? Map<*, *>)?.get("kind") as? String
             Log.i("MaglevLists", "background filter update: ${kind ?: r["code"]}")

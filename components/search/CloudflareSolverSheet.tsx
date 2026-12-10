@@ -3,7 +3,7 @@ import { Modal, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import type { WebViewMessageEvent } from 'react-native-webview';
-import { clearCookies, getCookies, webViewAvailable } from 'maglev-engine';
+import { clearCookies, getCookies, useWebViewAvailable } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Button } from '../ui';
@@ -55,7 +55,7 @@ export function CloudflareSolverSheet({
   const onCheckPage = useRef<boolean | null>(null);
   const [ready, setReady] = useState(false);
   // No working WebView on this phone: the check can't be shown, so the sheet says why instead of mounting one.
-  const hasWebView = webViewAvailable();
+  const hasWebView = useWebViewAvailable();
 
   const check = useCallback(
     async (url: string) => {
@@ -77,7 +77,8 @@ export function CloudflareSolverSheet({
   );
 
   useEffect(() => {
-    if (!visible) return;
+    // Nothing to load or time without a WebView: the sheet shows its line and Close only.
+    if (!visible || !hasWebView) return;
     done.current = false;
     ua.current = null;
     onCheckPage.current = null;
@@ -105,7 +106,7 @@ export function CloudflareSolverSheet({
       alive = false;
       clearTimeout(t);
     };
-  }, [visible, attempt, solverUrl]);
+  }, [visible, attempt, solverUrl, hasWebView]);
 
   const onMessage = useCallback(
     (e: WebViewMessageEvent) => {
@@ -130,7 +131,7 @@ export function CloudflareSolverSheet({
           <Text style={styles.title} accessibilityRole="header">
             {`Check ${providerName}`}
           </Text>
-          <Text style={styles.caption}>Cloudflare is checking that you're a person. If a box appears, tick it.</Text>
+          {hasWebView ? <Text style={styles.caption}>Cloudflare is checking that you're a person. If a box appears, tick it.</Text> : null}
         </View>
         <View style={styles.web}>
           {!hasWebView ? (
@@ -156,7 +157,7 @@ export function CloudflareSolverSheet({
           {timedOut && hasWebView ? <Text style={styles.error}>Didn't finish. Try again or close.</Text> : null}
           <View style={styles.actions}>
             {timedOut && hasWebView ? <Button label="Try again" variant="secondary" onPress={() => setAttempt((n) => n + 1)} /> : null}
-            <Button label="Close" variant={timedOut ? 'ghost' : 'secondary'} onPress={onClose} />
+            <Button label="Close" variant={!hasWebView ? 'primary' : timedOut ? 'ghost' : 'secondary'} onPress={onClose} />
           </View>
         </View>
       </View>
