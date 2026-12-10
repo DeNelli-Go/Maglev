@@ -26,7 +26,7 @@ import { haptic } from '../constants/haptics';
 import { bookmarkCopy } from '../constants/bookmarkCopy';
 import { addressCopy, banners, browserTabs, empty, findCopy, foundTray, historyCopy, notices, pageMenuCopy, RELINK, siteSheetCopy, torrentLinkCopy } from '../constants/copy';
 import { PixelIcon } from '../components/PixelIcon';
-import { Banner, Button, Dialog, EmptyBlock, IconActionRow, IconButton, ListRow, PressableScale, ProgressBar, Sheet, TextField, type TextFieldRef, Toggle } from '../components/ui';
+import { Banner, Button, ButtonPair, Dialog, EmptyBlock, IconActionRow, IconButton, ListRow, PressableScale, ProgressBar, Sheet, TextField, type TextFieldRef, Toggle } from '../components/ui';
 import { FoundTray } from '../components/browser/FoundTray';
 import { PageSlot, TabWebView, type PageSlotName, type TabHandlers } from '../components/browser/TabWebView';
 import { TabPlaceholder } from '../components/browser/TabPlaceholder';
@@ -1573,7 +1573,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           page in the column, not over it: a page's own heading would draw on top of an overlay. */}
       {relink.target ? (
         <View style={styles.relinkBanner}>
-          <Banner tone="info" title={RELINK.waitingBanner(relink.target.download.name)} actionLabel="Cancel" onAction={() => relink.end(false)} testID="relink-banner" />
+          <Banner
+            tone="info"
+            title={RELINK.waitingTitle}
+            body={RELINK.waitingBody(relink.target.download.name)}
+            actionLabel="Cancel"
+            onAction={() => relink.end(false)}
+            actionBeside
+            testID="relink-banner"
+          />
         </View>
       ) : null}
       <View style={styles.body} onLayout={(e: LayoutChangeEvent) => (pageWidth.value = e.nativeEvent.layout.width)}>
@@ -1963,10 +1971,10 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         onClose={() => setClearSiteOpen(false)}
         title={browserTabs.thisPage.clearSiteTitle}
         actions={
-          <>
+          <ButtonPair>
             <Button label={browserTabs.thisPage.clearSiteAction} variant="danger" fullWidth onPress={() => void clearSiteData()} />
             <Button label="Cancel" variant="secondary" fullWidth onPress={() => setClearSiteOpen(false)} />
-          </>
+          </ButtonPair>
         }
       >
         <Text style={styles.dialogBody}>{browserTabs.thisPage.clearSiteBody(pageHost)}</Text>

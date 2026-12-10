@@ -70,7 +70,7 @@ export function DoneActions({ id, files, onNotice }: DoneActionsProps) {
       <Sheet visible={chooser !== null} onClose={() => setChooser(null)} title={chooser === 'share' ? 'Share which file?' : 'Open which file?'}>
         <Text style={styles.hint}>This torrent has several videos.</Text>
         {pick.videos.map((f) => (
-          <ListRow key={f.index} title={fileName(f.path)} subtitle={formatBytes(f.length)} icon="file-video" onPress={() => choose(f.index)} />
+          <ListRow key={f.index} title={fileName(f.path)} value={formatBytes(f.length)} icon="file-video" onPress={() => choose(f.index)} />
         ))}
       </Sheet>
     </View>

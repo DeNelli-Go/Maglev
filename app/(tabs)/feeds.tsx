@@ -5,7 +5,7 @@ import { useMaglevEngine } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Banner, Button, Chip, EmptyBlock, Screen, Sheet } from '../../components/ui';
+import { Banner, Button, ButtonPair, Chip, EmptyBlock, Screen, Sheet } from '../../components/ui';
 import { FeedItemRow } from '../../components/feeds/FeedItemRow';
 import { NewFeedSheet } from '../../components/feeds/NewFeedSheet';
 import { MobileDataSheet } from '../../components/search/MobileDataSheet';
@@ -303,8 +303,10 @@ export default function FeedsScreen() {
       <NewFeedSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} onSubmit={addFeed} />
       <Sheet visible={!!removing} onClose={() => setRemoving(null)} title={`Remove ${removing?.name ?? 'feed'}?`} subtitle="Torrents you already added stay in your list.">
         <View style={styles.stack}>
-          <Button label="Remove feed" variant="danger" fullWidth onPress={() => removing && removeFeed(removing)} />
-          <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoving(null)} />
+          <ButtonPair>
+            <Button label="Remove feed" variant="danger" fullWidth onPress={() => removing && removeFeed(removing)} />
+            <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoving(null)} />
+          </ButtonPair>
         </View>
       </Sheet>
       <MobileDataSheet
@@ -347,6 +349,7 @@ export default function FeedsScreen() {
             body={states[f.id]?.error}
             actionLabel="Retry"
             onAction={() => void loadOne(f)}
+            actionBeside
           />
         </View>
       ))}

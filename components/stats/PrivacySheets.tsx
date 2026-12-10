@@ -7,7 +7,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { statsCopy as C, notices } from '../../constants/copy';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { useEngineActions } from '../../context/EngineContext';
-import { Button, Sheet } from '../ui';
+import { Button, ButtonPair, Sheet } from '../ui';
 import { useStatsStyles } from './cards';
 import { forgetHistory } from '../../utils/stats';
 
@@ -55,23 +55,27 @@ export function PrivacySheets({ privacy, onClosePrivacy, onOpenForget, forget, o
         <Text style={[s.cap, styles.note]}>{p.never}</Text>
         <Text style={[s.cap, styles.note]}>{p.backup}</Text>
         <View style={styles.actions}>
-          <Button
-            label={p.forget}
-            variant="danger"
-            fullWidth
-            onPress={() => {
-              onClosePrivacy();
-              onOpenForget();
-            }}
-          />
-          <Button label={p.close} variant="ghost" fullWidth onPress={onClosePrivacy} />
+          <ButtonPair>
+            <Button
+              label={p.forget}
+              variant="danger"
+              fullWidth
+              onPress={() => {
+                onClosePrivacy();
+                onOpenForget();
+              }}
+            />
+            <Button label={p.close} variant="ghost" fullWidth onPress={onClosePrivacy} />
+          </ButtonPair>
         </View>
       </Sheet>
       <Sheet visible={forget} onClose={onCloseForget} title={C.forget.title}>
         <Text style={s.cap}>{C.forget.body}</Text>
         <View style={styles.actions}>
-          <Button label={C.forget.confirm} variant="dangerFilled" fullWidth disabled={busy} onPress={doForget} />
-          <Button label={C.forget.cancel} variant="ghost" fullWidth onPress={onCloseForget} />
+          <ButtonPair>
+            <Button label={C.forget.confirm} variant="dangerFilled" fullWidth disabled={busy} onPress={doForget} />
+            <Button label={C.forget.cancel} variant="ghost" fullWidth onPress={onCloseForget} />
+          </ButtonPair>
         </View>
       </Sheet>
     </>

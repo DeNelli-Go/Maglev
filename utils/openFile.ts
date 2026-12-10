@@ -14,7 +14,7 @@ export const ACTION_NOTICE_MS = 8000;
 interface OpenOptions {
   /** The second argument is how long the notice stays; callers that only show a banner may ignore it. */
   showNotice: (n: OpenNotice, autoDismissMs?: number | null) => void;
-  /** Reveals the file's folder. With it, "no app can open this" offers Show in folder. */
+  /** Reveals the file's folder. With it, "no app can open this" offers Show folder. */
   showFolder?: () => Promise<EngineResult>;
   /** Used when the call itself threw. */
   fallback?: string;
@@ -22,10 +22,10 @@ interface OpenOptions {
 
 /**
  * Runs an open call and answers every outcome in plain words.
- * - No app for the type: says so and offers Show in folder.
+ * - No app for the type: says so and offers Show folder.
  * - The folder can't be read any more: when it is the download folder Maglev holds, offers Pick folder again and
  *   opens the file once more after a pick. Any other folder can't be fixed from here, so it only says so and
- *   offers Show in folder.
+ *   offers Show folder.
  * - An APK: Android's installer asks about "Install unknown apps" itself and carries on once the user allows it,
  *   so there is nothing to handle here.
  * https://developer.android.com/reference/android/Manifest.permission#REQUEST_INSTALL_PACKAGES
@@ -47,7 +47,7 @@ export async function openWithHelp(call: () => Promise<EngineResult>, opts: Open
 
   const code = (res.code ?? '').toUpperCase();
   if (code === 'NO_APP' && showFolder) {
-    withButton(NO_APP_HELP_TEXT, 'Show in folder', () => void showFolder().catch(() => {}));
+    withButton(NO_APP_HELP_TEXT, 'Show folder', () => void showFolder().catch(() => {}));
     return false;
   }
   if (code === 'PERMISSION') {
@@ -64,7 +64,7 @@ export async function openWithHelp(call: () => Promise<EngineResult>, opts: Open
           .catch(() => {});
       });
     } else if (showFolder) {
-      withButton(FOLDER_ACCESS_LOST_TEXT, 'Show in folder', () => void showFolder().catch(() => {}));
+      withButton(FOLDER_ACCESS_LOST_TEXT, 'Show folder', () => void showFolder().catch(() => {}));
     } else {
       showNotice({ message: FOLDER_ACCESS_LOST_TEXT });
     }

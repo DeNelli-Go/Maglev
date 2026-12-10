@@ -6,7 +6,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, alpha, radius, spacing, type, touch } from '../../constants/theme';
-import { Banner, Button, Chip, IconButton, ListRow, PressableScale, Sheet, TextField } from '../ui';
+import { Banner, Button, ButtonPair, Chip, IconButton, ListRow, PressableScale, Sheet, TextField } from '../ui';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { listSubtitleEntries } from '../../utils/lists';
 import { enabledProviders, providerEnabled } from '../../utils/subtitles/providers';
@@ -447,8 +447,10 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
       return (
         <View style={styles.stack}>
           <Text style={styles.body}>{privacyNotice(providers.map((p) => p.name))}</Text>
-          <Button label={NOTICE_CONTINUE} fullWidth onPress={continueNotice} />
-          <Button label={NOTICE_NOT_NOW} variant="ghost" fullWidth onPress={close} />
+          <ButtonPair>
+            <Button label={NOTICE_CONTINUE} fullWidth onPress={continueNotice} />
+            <Button label={NOTICE_NOT_NOW} variant="ghost" fullWidth onPress={close} />
+          </ButtonPair>
         </View>
       );
     }
@@ -459,13 +461,11 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
           <Text style={styles.mono} numberOfLines={2} ellipsizeMode="middle">
             {state.takenName}
           </Text>
-          <Button label={NAME_TAKEN_ACTIONS.replace} fullWidth onPress={() => send({ type: 'CHOOSE', choice: 'replace' })} />
-          {state.copiesFull ? null : (
-            <>
-              <Button label={NAME_TAKEN_ACTIONS.keepBoth} variant="secondary" fullWidth onPress={() => send({ type: 'CHOOSE', choice: 'keep-both' })} />
-              <Text style={styles.hint}>{`Keep both saves a second file. ${KEEP_BOTH_NOTE}`}</Text>
-            </>
-          )}
+          <ButtonPair>
+            <Button label={NAME_TAKEN_ACTIONS.replace} fullWidth onPress={() => send({ type: 'CHOOSE', choice: 'replace' })} />
+            {state.copiesFull ? null : <Button label={NAME_TAKEN_ACTIONS.keepBoth} variant="secondary" fullWidth onPress={() => send({ type: 'CHOOSE', choice: 'keep-both' })} />}
+          </ButtonPair>
+          {state.copiesFull ? null : <Text style={styles.hint}>{`Keep both saves a second file. ${KEEP_BOTH_NOTE}`}</Text>}
           <Button label={NAME_TAKEN_ACTIONS.cancel} variant="ghost" fullWidth onPress={() => send({ type: 'CHOOSE', choice: 'cancel' })} />
         </View>
       );
@@ -473,8 +473,8 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
     if (state.phase === 'failed' && state.error) {
       return (
         <View style={styles.stack}>
-          <Banner tone="danger" title={state.error.message} actionLabel={state.error.action} onAction={() => runAction(state.error!.actionKind)} />
-          <Button label="Close" variant="ghost" fullWidth onPress={close} />
+          {/* The banner's close button closes the sheet, so no separate Close row sits under it. */}
+          <Banner tone="danger" title={state.error.message} actionLabel={state.error.action} onAction={() => runAction(state.error!.actionKind)} onDismiss={close} />
         </View>
       );
     }

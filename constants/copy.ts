@@ -88,7 +88,7 @@ export const notices = {
     removeFailed: (name: string | number) => `Couldn't remove ${toName(name)}. Try again.`,
     removeFailedMany: (count: string | number) => `Couldn't remove ${toName(count)} transfers. Try again.`,
     /** A finished file couldn't be moved into the chosen folder (deleted, say). It stays in app storage. */
-    copyFailed: "Can't save to your download folder. Pick it again in storage settings.",
+    copyFailed: "Can't save to your folder.",
     pauseFailed: (label: string | number) => `Couldn't pause ${toName(label)}. Try again.`,
     resumeFailed: (label: string | number) => `Couldn't resume ${toName(label)}. Try again.`,
     pauseAllFailed: "Couldn't pause all. Try again.",
@@ -178,7 +178,7 @@ export const notices = {
 export const banners = {
   settings: {
     notificationsOff: { title: 'Notifications are off', body: 'Downloads may stop in the background.' },
-    batteryRestricted: { title: 'Android may stop downloads to save battery' },
+    batteryRestricted: { title: 'Battery limits may stop downloads' },
     legacyStorageDenied: { title: 'Storage access denied', body: 'Files are saved in app storage instead.' },
   },
   storage: {
@@ -300,8 +300,7 @@ export const empty = {
       body: `${toName(connected)} connected. The list fills in shortly.`,
     }),
     noPeers: { title: 'No peers connected', body: 'Peers show up while the torrent is running.' },
-    noTrackers: { title: 'No trackers', body: 'Peers can still be found without one. Add a tracker to look for more.' },
-  },
+    noTrackers: { title: 'No trackers', body: 'Peers can still be found without one. Add a tracker to look for more.' },  },
   browser: {
     start: { title: 'Nothing open yet', body: 'Type an address or search for something above.' },
     crashed: { title: 'This page stopped working', body: 'Reload to try it again.' },
@@ -327,6 +326,11 @@ export const empty = {
  * The Filter files box on Add torrent and on a torrent's Files tab, and the buttons that act on the files that match.
  * Short labels and button names, not sentences.
  */
+/** Torrent page, Trackers tab: the count beside Add tracker, over the list. */
+export const trackerListCopy = {
+  count: (n: number) => (n === 1 ? '1 tracker' : `${n} trackers`),
+} as const;
+
 export const addTorrentFilterCopy = {
   placeholder: 'Filter files',
   clear: 'Clear file filter',
@@ -1256,7 +1260,7 @@ export const quickShareCopy = {
     /** A background job whose add the engine refused because the download folder can't be written. */
     storageTitle: "Maglev can't save to your download folder",
     storageBody: 'Pick the folder again in Storage settings.',
-    openStorage: 'Open storage settings',
+    openStorage: 'Storage settings',
     show: 'Show',
     /** Under the quality chips when Download right away is on and Video quality is Ask each time; Change opens the setting. */
     askHint: 'You chose Ask each time for video quality. To download without this card, pick a quality in Settings › Video sites.',
@@ -1616,7 +1620,7 @@ export const subtitleSettingsCopy = {
     },
     sheet: {
       rejectedTitle: "OpenSubtitles didn't accept this key",
-      quotaUsedUp: (time: string) => `You've used today's OpenSubtitles downloads. More at ${time}.`,
+      quotaUsedUp: (time: string) => `Out of OpenSubtitles downloads until ${time}`,
       openSettings: 'Open settings',
       quotaLeft: (remaining: number, limit: number) => `OpenSubtitles · ${remaining} of ${limit} left today`,
     },
@@ -1978,8 +1982,11 @@ export const signInCopy = {
   siteBad: "That isn't a site Maglev can use your account on. Try something like youtube.com.",
   stopUsing: 'Stop using my account',
   removeTitle: (site: string) => `Stop using your account on ${site}?`,
-  removeKeep: 'Stop, stay signed in',
-  removeSignOut: 'Stop and sign out',
+  removeKeep: 'Stay signed in',
+  removeSignOut: 'Sign out too',
+  /** Screen readers hear what each short button does to the account. */
+  removeKeepLabel: 'Stop using your account, stay signed in',
+  removeSignOutLabel: 'Stop using your account and sign out',
   cancel: 'Cancel',
   removeSignOutCaption: (site: string) => `Also signs you out of ${site} in Maglev's browser.`,
   removeSignOutCaptionGoogle: "Also signs you out of YouTube and Google (Gmail too) in Maglev's browser.",
@@ -2011,9 +2018,9 @@ export const signInCopy = {
     'For YouTube, export from a private window: sign in, go to youtube.com/robots.txt in the same tab, export, then close the window. Otherwise YouTube signs the copy out.',
   privateOffTitle: 'Turn off private browsing?',
   privateOffBody:
-    "On this phone, turning it off signs you out of every site in Maglev's browser. You'll need to sign in again to use your account.",
-  privateOffYes: 'Turn off and sign out',
-  privateOffNo: 'Keep it on',
+    "This signs you out of every site in Maglev's browser.",
+  privateOffYes: 'Turn off',
+  privateOffNo: 'Keep on',
   /** A title by code, for the screens (the card's shorter ones are `quickShareCopy.video.errorTitles`). */
   titles: {
     SITE_NEEDS_LOGIN: 'This video needs your account',
@@ -2103,8 +2110,12 @@ export const RELINK = {
   pasteLabel: 'Paste',
   notALink: "That isn't a link.",
   clipboardEmpty: 'Your clipboard is empty.',
-  waitingBanner: (name: string) => `Tap the file you want. Maglev will use its link for ${name}.`,
-  useForThis: 'Use this link for this download',
+  /** The browser's banner while it waits: a short title beside Cancel, and the download's name in the line under it. */
+  waitingTitle: 'Tap the file you want',
+  waitingBody: (name: string) => `Maglev will use its link for ${name}.`,
+  /** Short enough to sit beside Cancel; screen readers hear the whole sentence (useForThisLabel). */
+  useForThis: 'Use this link',
+  useForThisLabel: 'Use this link for this download',
   heldWifi: 'Waits until Wi-Fi only allows downloads.',
   heldVpn: 'Waits until VPN only allows downloads.',
   updated: 'Link updated.',
@@ -2291,6 +2302,8 @@ export const transfersMenuCopy = {
   clearFinished: 'Clear finished…',
   clearFinishedBody: 'Removes finished downloads from the list.',
   clearFinishedNone: 'No finished downloads yet.',
+  /** Beside Clear finished on the Done filter. */
+  finishedCount: (n: number) => `${n} finished`,
   openFolder: 'Open download folder',
   openFolderBody: 'Shows your downloads in the Files app.',
   openFolderFailed: "Couldn't open the download folder. Open your Files app and look in Downloads.",

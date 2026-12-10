@@ -365,6 +365,7 @@ export default function AddLinksScreen() {
               body={addError}
               actionLabel={START_ENGINE_LABEL}
               onAction={() => void restartEngine().then((ok) => { if (ok) void add(); })}
+              actionBeside
             />
           ) : (
             <Banner tone="danger" title={addError} />

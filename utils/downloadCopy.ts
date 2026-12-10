@@ -66,7 +66,7 @@ const AUTH_REQUIRED_TEXT = 'This link needs you to sign in again. Paste the link
 const NO_APP_TEXT = 'No app on this phone can open this file.';
 /** Open on a file in a folder Maglev can't read any more (the grant was withdrawn or the folder moved). */
 export const FOLDER_UNREADABLE_TEXT = "Maglev can't open that folder any more.";
-export const NO_APP_HELP_TEXT = 'No app on this phone can open this file.';
+export const NO_APP_HELP_TEXT = 'No app can open this file.';
 /** Open on a file whose folder lost its grant, when picking the download folder again would not bring it back. */
 export const FOLDER_ACCESS_LOST_TEXT = "Maglev lost access to the folder this file is in.";
 /** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */

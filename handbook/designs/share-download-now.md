@@ -171,7 +171,7 @@ The same-link check in S8 compares page links the way the job's restart lookup d
 | J11 | Already in Transfers (`DUPLICATE` from the engine, or a download whose page link and kind, video or audio, match) | "Already in Maglev", "It's in Transfers.", action **Show**. The job checks Transfers by page link before it adds, because the engine's own duplicate check compares file links, and a video site's file links change on every read. |
 | J12 | Not enough free space for the estimated size | "Not enough space for this video", "Free up <size> to download it.", action **Free up space**. The job never adds it paused onto a full disk. |
 | J13 | Wi-Fi only is on and the phone is on mobile data | The read runs (it is small, and the card reads on mobile data in 1.3 too). The download is added and waits for Wi-Fi like any other: Transfers says "Waiting for Wi-Fi". No notification: nothing failed. |
-| J14 | The download folder can't be used when the job adds (the engine answers `PERMISSION` or `DISK_FULL` to the add) | "Maglev can't save to your download folder", "Pick the folder again in Storage settings.", action **Open storage settings**. A picked folder whose access was lost already falls back to staging (`StorageManager.activeTarget`), so this only shows when even that fails. |
+| J14 | The download folder can't be used when the job adds (the engine answers `PERMISSION` or `DISK_FULL` to the add) | "Maglev can't save to your download folder", "Pick the folder again in Storage settings.", action **Storage settings**. A picked folder whose access was lost already falls back to staging (`StorageManager.activeTarget`), so this only shows when even that fails. |
 | J15 | Video support needs an update (`VIDEO_SITES_OUTDATED`) | The 1.3 text, action **Update now**. |
 | J16 | The engine can't start | "Maglev couldn't start. Open the app and try again.", action **Show**. |
 | J17 | Android closes Maglev mid-read or mid-add | The job resumes after the restart and ends on J1 to J16. See [Android closing Maglev](#android-closing-maglev). |
@@ -212,7 +212,7 @@ Today `VideoErrorSteps.jobAction` gives no button to codes whose card answer is 
 | `SITE_NO_VIDEO` | Open in Maglev's browser | You see the post and what is on it. |
 | `SITE_UPCOMING` | Try again | It may be out by the time you look. |
 | `SITE_PROTECTED`, `LAN_ADDRESS`, `VIDEO_SITES_UNAVAILABLE`, `SITE_RATE_LIMITED` | Show | Nothing else helps; the Transfers line explains and can be dismissed. |
-| `PERMISSION`, `DISK_FULL` from the add | Open storage settings | New code text, J14. Needs `settings/storage` in `ShareHandoff`'s route allowlist. |
+| `PERMISSION`, `DISK_FULL` from the add | Storage settings | New code text, J14. Needs `settings/storage` in `ShareHandoff`'s route allowlist. |
 | every other code | as `VideoErrorSteps.jobAction` today | |
 
 The TypeScript twin (`videoSiteErrorAction` in `utils/videoSites.ts`) keeps the card's main and second step unchanged; the new job column lives next to it as `videoJobAction`, mirrored by `VideoErrorSteps.jobAction`, and `scripts/test-video-sites.js` keeps the two equal.
@@ -322,7 +322,7 @@ The card's error copy, per [Every state and its outcome](#every-state-and-its-ou
 | Code | Title | Body |
 |---|---|---|
 | Add answered `PERMISSION` or `DISK_FULL` | Maglev can't save to your download folder | Pick the folder again in Storage settings. |
-| Button | Open storage settings | |
+| Button | Storage settings | |
 
 ## Boundary changes and where the code goes
 

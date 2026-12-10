@@ -94,7 +94,7 @@ export default function BrowserBlockingSettings() {
         <Card>
           <ListRow
             title={browserSettingsCopy.blockedPopups.row}
-            subtitle={siteCountText(blockedSites)}
+            value={siteCountText(blockedSites)}
             onPress={() => router.push('/settings/browser-blocked-popups' as never)}
           />
           <ListRow
