@@ -117,7 +117,7 @@ const row = (o = {}) => ({
   check('selection mode skips held torrents', /isHeldByFiles\(t\)/.test(read('app/(tabs)/index.tsx')) && /skipTorrent/.test(read('app/(tabs)/index.tsx')));
   const more = read('components/detail/TorrentMoreSheet.tsx');
   check('the ⋮ menu has no Resume row (the header button does it)', !/Resume|onTogglePause/.test(more));
-  check('the detail page hides the header Resume when held', /MOVING' \|\| heldByFiles(?: \|\| snap\.allSkipped)? \? null/.test(read('app/torrent/[id].tsx')));
+  check('the detail page hides the header Resume when held', /MOVING' \|\| heldByFiles(?: \|\| snap\.allSkipped)?(?: \|\| doneForGood)? \? null/.test(read('app/torrent/[id].tsx')));
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
   // The whole function, up to the next one at the same indent, so an edit inside it can't push a check out of a window.
   const raAt = kt.indexOf('fun resumeAll(');

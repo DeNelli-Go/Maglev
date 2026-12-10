@@ -20,6 +20,17 @@ object QuickShareText {
     const val SERVER_BUSY = "The server is busy"
     const val COULD_NOT_CHECK = "Couldn't check this link"
     const val TRY_AGAIN = "Try again"
+    const val PASTE_ANOTHER = "Paste another link"
+
+    /** The card's title over a share link's own words (`SHARE_*`, http_dl/share_link.rs), short enough for one line. */
+    fun shareTitle(code: String): String = when (code) {
+        "SHARE_PRIVATE" -> "Private file"
+        "SHARE_QUOTA" -> "Too many downloads today"
+        "SHARE_NOT_A_FILE" -> "Not a download"
+        "SHARE_FOLDER" -> "A folder, not a file"
+        "SHARE_GONE" -> "Couldn't find the file"
+        else -> "Couldn't find the file"
+    }
     const val NO_LINK = "No link in what you shared"
     const val COPY_DETAILS = "Copy details"
     const val DETAILS_COPIED = "Copied. Paste it into your bug report."
@@ -78,7 +89,7 @@ object QuickShareText {
     fun barLine(site: String, what: String) = "$site · $what"
     const val STORAGE_TITLE = "Maglev can't save to your download folder"
     const val STORAGE_BODY = "Pick the folder again in Storage settings."
-    const val OPEN_STORAGE = "Open storage settings"
+    const val OPEN_STORAGE = "Storage settings"
 
     // Sign-in for video sites. Mirrors `signInCopy` in constants/copy.ts (the card's words).
     const val NEEDS_TITLE_SHORT = "Needs your account"
@@ -174,6 +185,7 @@ object QuickShareText {
         "SITE_UPCOMING" -> "This video hasn't started yet"
         "NETWORK" -> "You're offline"
         "VIDEO_SITES_OUTDATED" -> "Video support needs an update"
+        "SITE_JS_ENGINE_FAILED" -> "Can't read YouTube on this phone"
         "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available"
         "PLAYLIST_EMPTY" -> "Nothing to download in this playlist"
         "LAN_ADDRESS" -> "This address is on your own network"
@@ -212,6 +224,7 @@ object QuickShareText {
         "READ_TIMEOUT" -> "The site didn't answer in time. Try again."
         "NETWORK" -> "Connect to the internet, then try again."
         "VIDEO_SITES_OUTDATED" -> "Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now."
+        "SITE_JS_ENGINE_FAILED" -> "YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it."
         "VIDEO_SITES_UNAVAILABLE" -> "Video sites aren't available in this build."
         "PLAYLIST_EMPTY" -> "It's empty, or every video in it is private or removed."
         "LAN_ADDRESS" -> "Maglev doesn't read video from addresses on your own network."
@@ -239,7 +252,7 @@ object VideoErrorSteps {
         "SITE_NOT_SUPPORTED", "SITE_NO_FORMAT", "SITE_STREAM_ONLY", "SITE_UNAVAILABLE", "SITE_NO_VIDEO", "PLAYLIST_EMPTY" ->
             ErrorStep.BROWSER to ErrorStep.CLOSE
         "SITE_PROTECTED", "SITE_UPCOMING", "SITE_SNAPCHAT_DOWN", "SITE_SNAPCHAT_STORY", "LAN_ADDRESS", "VIDEO_SITES_UNAVAILABLE" -> ErrorStep.CLOSE to null
-        "STREAM_LIVE" -> ErrorStep.CLOSE to ErrorStep.BROWSER
+        "STREAM_LIVE", "SITE_JS_ENGINE_FAILED" -> ErrorStep.CLOSE to ErrorStep.BROWSER
         "VIDEO_SITES_OUTDATED" -> ErrorStep.UPDATE to ErrorStep.CLOSE
         "NETWORK" -> ErrorStep.RETRY to ErrorStep.CLOSE
         else -> ErrorStep.RETRY to ErrorStep.BROWSER

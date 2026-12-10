@@ -5,7 +5,7 @@ import Constants from 'expo-constants';
 import { maglevEngine } from 'maglev-engine';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { Button, Dialog, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
+import { Button, ButtonPair, Dialog, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { highlightCopy, listsCopy, updateCopy } from '../../constants/copy';
@@ -70,7 +70,10 @@ function sourcesResult(st: SourcesState): string | null {
   }
 }
 
-/** The result line under the "Ad block list" row, or null before any check or when the automatic check skipped it. */
+/**
+ * The result line under the "Filter lists" row, or null before any check or when the automatic check skipped it. A
+ * Check now that found no browser to block for (Downloading, then Skipped with a reason) says why nothing was updated.
+ */
 function adResult(st: AdState): string | null {
   switch (st.kind) {
     case 'downloading':
@@ -81,6 +84,8 @@ function adResult(st: AdState): string | null {
       return listsCopy.values.updated;
     case 'failed':
       return st.why === 'blocked' ? listsCopy.hints.blocked : st.why === 'invalid' ? listsCopy.hints.rejected : listsCopy.values.failed;
+    case 'skipped':
+      return st.reason === 'noBrowser' ? listsCopy.hints.noBrowser : null;
     default:
       return null;
   }
@@ -345,10 +350,10 @@ export default function UpdatesSettings() {
         onClose={() => setUnsignedAsk(false)}
         title={updateCopy.unsigned.dialogTitle}
         actions={
-          <>
+          <ButtonPair>
             <Button label={updateCopy.unsigned.confirm} fullWidth onPress={runUnsignedCheck} />
             <Button label={updateCopy.unsigned.cancel} variant="secondary" fullWidth onPress={() => setUnsignedAsk(false)} />
-          </>
+          </ButtonPair>
         }
       >
         <Text style={s.dialogBody}>{updateCopy.unsigned.dialogBody}</Text>

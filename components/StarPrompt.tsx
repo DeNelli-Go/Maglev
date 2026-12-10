@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppState, Linking, StyleSheet, View } from 'react-native';
 import { FloatingSheet } from './browser/FloatingSheet';
-import { Button } from './ui';
+import { Button, ButtonPair } from './ui';
 import { REPO_URL } from './settings/StarTicket';
 import { useEngineLastCompleted } from '../context/EngineContext';
 import { useSettings } from '../context/SettingsContext';
@@ -67,8 +67,10 @@ export function StarPrompt() {
     <FloatingSheet visible={visible} onClose={notNow} title={starCopy.title} subtitle={starCopy.body} testID="star-prompt">
       <View style={styles.actions}>
         <Button label={starCopy.star} icon="github" onPress={star} />
-        <Button label={starCopy.notNow} variant="secondary" onPress={notNow} />
-        <Button label={starCopy.never} variant="ghost" onPress={never} />
+        <ButtonPair>
+          <Button label={starCopy.notNow} variant="secondary" fullWidth onPress={notNow} />
+          <Button label={starCopy.never} variant="ghost" fullWidth onPress={never} />
+        </ButtonPair>
       </View>
     </FloatingSheet>
   );

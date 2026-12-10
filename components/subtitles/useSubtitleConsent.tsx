@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Button, Sheet } from '../ui';
+import { Button, ButtonPair, Sheet } from '../ui';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { listSubtitleEntries } from '../../utils/lists';
 import { enabledProviders } from '../../utils/subtitles/providers';
@@ -78,8 +78,10 @@ export function useSubtitleConsent(): {
     <Sheet visible={open} onClose={close} title={confirm ? AUTO_CONFIRM_TITLE : SHEET_TITLE} testID="subtitle-consent-sheet">
       <View style={styles.stack}>
         <Text style={styles.body}>{confirm ? autoConfirmBody(needsOk, names) : privacyNotice(names)}</Text>
-        <Button label={confirm ? AUTO_CONFIRM_TURN_ON : NOTICE_CONTINUE} fullWidth onPress={accept} />
-        <Button label={confirm ? AUTO_CONFIRM_NOT_NOW : NOTICE_NOT_NOW} variant="ghost" fullWidth onPress={close} />
+        <ButtonPair>
+          <Button label={confirm ? AUTO_CONFIRM_TURN_ON : NOTICE_CONTINUE} fullWidth onPress={accept} />
+          <Button label={confirm ? AUTO_CONFIRM_NOT_NOW : NOTICE_NOT_NOW} variant="ghost" fullWidth onPress={close} />
+        </ButtonPair>
       </View>
     </Sheet>
   );

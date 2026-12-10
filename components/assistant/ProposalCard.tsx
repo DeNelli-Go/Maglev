@@ -4,7 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../../constants/theme';
 import { CARD_EXPIRED_CAPTION, type CardState } from '../../utils/assistant/cardMachine';
 import type { ProposalCardView } from '../../utils/assistant/runtime';
-import { Button, Sheet } from '../ui';
+import { Button, ButtonPair, Sheet } from '../ui';
 import { PixelIcon } from '../PixelIcon';
 import { Shimmer } from './Shimmer';
 
@@ -129,15 +129,17 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
       {/* Same copy as the risky-source confirmation in the Search tab. */}
       <Sheet visible={riskyOpen} onClose={() => setRiskyOpen(false)} title="Add from a risky source?">
         <View style={styles.sheetActions}>
-          <Button
-            label="Add anyway"
-            fullWidth
-            onPress={() => {
-              setRiskyOpen(false);
-              onConfirm();
-            }}
-          />
-          <Button label="Cancel" variant="secondary" fullWidth onPress={() => setRiskyOpen(false)} />
+          <ButtonPair>
+            <Button
+              label="Add anyway"
+              fullWidth
+              onPress={() => {
+                setRiskyOpen(false);
+                onConfirm();
+              }}
+            />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setRiskyOpen(false)} />
+          </ButtonPair>
         </View>
       </Sheet>
     </View>

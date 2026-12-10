@@ -638,14 +638,12 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
           // One failed video can run again by itself once the list has ended.
           const canRetryOne = !isBatch && settled && queue.state === 'done' && (failed || item.result === 'timeout');
           return (
-            <View style={styles.resultRow}>
+            <View style={[styles.resultRow, canRetryOne && styles.resultRowInline]}>
+              <View style={styles.resultText}>
               <Text style={styles.rowTitle} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
               <Text style={[styles.rowMeta, failed && styles.failed]}>{isBatch && failed ? batchFailureLabel(item.code) ?? entryResultLabel(item, BC.results, BC.failedByKind) : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
-              {canRetryOne ? (
-                <View style={styles.rowAction}>
-                  <Button label={C.tryAgain} variant="secondary" disabled={busy} onPress={() => void retryFailedHere(item.id)} />
-                </View>
-              ) : null}
+              </View>
+              {canRetryOne ? <Button label={C.tryAgain} variant="secondary" disabled={busy} onPress={() => void retryFailedHere(item.id)} /> : null}
             </View>
           );
         }}
@@ -694,7 +692,9 @@ const makeStyles = (c: ThemeColors) =>
       borderColor: c.border,
       borderRadius: radius.md,
     },
-    rowAction: { alignItems: 'flex-start', marginTop: spacing.sm },
+    // A failed video's Try again sits beside its title and result.
+    resultRowInline: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+    resultText: { flex: 1 },
     moreWrap: { padding: spacing.lg, gap: spacing.sm },
     bottom: { padding: spacing.lg, gap: spacing.sm, borderTopWidth: 1, borderTopColor: c.border },
     error: { ...type.body, fontSize: type.size.md, color: c.danger },

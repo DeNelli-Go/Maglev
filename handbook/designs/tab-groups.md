@@ -81,7 +81,7 @@ Sizes copy `TabSwitcher.tsx`: rows 56 dp tall, `radius.md` corners, `surface` fi
 Maglev already switches tabs with a sideways swipe on the address bar, and opens the Tabs list with a swipe down. With groups:
 
 - **Inside a group, sideways swipes stay inside the group,** in group order. At the group's last tab the bar holds back, as it does at the end of the strip today. To leave the group you use the Tabs list or the strip's group button. This is what removes Brave's stuck strip: a swipe can't take you out of the group behind your back.
-- **Outside a group, sideways swipes move among the tabs that are in no group.** A swipe never drops you into a group unasked.
+- **Outside a group, sideways swipes move among the tabs that are in no group,** oldest on the left and newest on the right, the same order as inside a group. A swipe never drops you into a group unasked.
 - **A swipe down opens the Tabs list, as the tab button does,** in and out of groups. One gesture, one result. The strip's group button is the way to the group page.
 
 The model's `StripStays` design is Brave's behaviour and breaks `StripMatchesTab`. The code must compute the strip from the tab on screen after every change, never set it from one handler and clear it from another.

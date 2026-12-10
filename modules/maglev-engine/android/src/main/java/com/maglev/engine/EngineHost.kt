@@ -214,6 +214,8 @@ object EngineHost {
     private val deleteCopyTargets = ConcurrentHashMap.newKeySet<String>()
     /** Torrents whose staged copy was freed at the seed limit in this process. */
     private val seedLimitFreed = ConcurrentHashMap.newKeySet<String>()
+    // Torrents whose staged copy is being freed right now (see freeStagedAtSeedLimit): Resume answers them as freed.
+    private val freeingAtStop = ConcurrentHashMap.newKeySet<String>()
     private var sawDownloading = false
     /** Per torrent: seen DOWNLOADING since it was last unfinished. Guarded by [prevFinished]. */
     private val sawDownloadingById = HashMap<String, Boolean>()
@@ -456,8 +458,9 @@ object EngineHost {
      * What sign-in for video sites needs at every start (specs/video-sites-cookies):
      * - `SignInFiles.sweep` deletes every cookies file of an earlier run and every file in `run/` no live record owns;
      * - `SignInGrants.sweep` drops the grants of queues that aren't running (nothing else drops one a start owes);
-     * - on the main thread, before any WebView exists in this process: the private profiles of earlier sessions are deleted,
-     *   and `CookieManager` is created once, so a headless read on a worker thread never needs the main thread to start WebView;
+     * - on the main thread, before any WebView exists in this process: `CookieManager` is created once, so a headless read on
+     *   a worker thread never needs the main thread to start WebView (`WebViewSupport.probe`, which also records whether this
+     *   phone has a working WebView at all); only when that worked are the private profiles of earlier sessions deleted;
      * - on a phone without profiles, a marker left set by a private session that never cleaned up runs the full cookie cleanup now.
      * Each step is its own try: one failing never keeps the engine from starting.
      */
@@ -478,9 +481,10 @@ object EngineHost {
         }
         val warm = Runnable {
             try {
-                com.maglev.engine.browser.PrivateProfiles.sweep()
-                android.webkit.CookieManager.getInstance()
+                // The probe first: the sweep asks androidx.webkit, which must not run before the WebView is known to load.
+                if (com.maglev.engine.browser.WebViewSupport.probe()) com.maglev.engine.browser.PrivateProfiles.sweep()
             } catch (t: Throwable) {
+                com.maglev.engine.browser.WebViewSupport.noteBroken(t)
                 Log.w(TAG, "webview warm-up skipped: ${t.javaClass.simpleName}")
             }
         }
@@ -956,7 +960,11 @@ object EngineHost {
         runPendingMuxes(downloads)
         copyStagedDownloads(downloads)
         noteFolderErrors(downloads, torrents)
-        placeVideoSubtitles(downloads)
+        placeVideoSubtitles(downloads, restoring = summary.initializing > 0)
+        // An answer without the key, or an empty list (the engine may answer before its saved downloads are loaded), says
+        // nothing about where songs are: the sweep waits for a list with downloads in it.
+        if (!lyricsTempSwept && res.containsKey("downloads") && downloads.isNotEmpty()) ctx?.let { c -> sweepLyricsTemp(c, downloads) }
+        ctx?.let { c -> com.maglev.engine.videosites.LyricsStaging.place(c, downloads) { StorageManager.copiedUri(c, DL_PREFIX + it) } }
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
@@ -1324,6 +1332,15 @@ object EngineHost {
         return null
     }
 
+    /**
+     * True when something runs that a process restart would cut off: a transfer, a download waiting on a rule (Wi-Fi
+     * only, say) or a video job. A download the user paused, and the service kept up for its notification, is not work.
+     */
+    fun hasRealWork(c: Context): Boolean {
+        val s = if (initialized) lastSummary else null
+        return (s != null && (s.busy > 0 || s.pausedByRules > 0)) || com.maglev.engine.videosites.VideoWork.busy(c)
+    }
+
     /** Summary for the Quick Settings tile, or null when the engine is not running. */
     fun tileSummary(): TransferSummary? = if (initialized) lastSummary else null
 
@@ -1576,7 +1593,7 @@ object EngineHost {
         serviceBlocked = true
     }
 
-    private fun stopService() {
+    fun stopService() {
         val c = ctx ?: return
         com.maglev.engine.debug.PrDebugHooks.stopLog(c, "stopService: service up=${MaglevTorrentService.instance != null}")
         try {
@@ -1906,6 +1923,7 @@ object EngineHost {
     }
 
     fun deleteTorrent(id: String, deleteFiles: Boolean): Map<String, Any?> {
+        ctx?.let { StorageManager.clearFreedAtStop(it, id) }
         // Keeping the files of a staged torrent means the copy in the user's folder is the
         // one that stays, so the staged copy goes. The paths must be read before the torrent is gone.
         val staged = if (!deleteFiles) stagedFilesOf(id) else null
@@ -1965,18 +1983,28 @@ object EngineHost {
         val treeStr = StorageManager.customUri(c) ?: return
         for (t in torrents) {
             if (t["paused_by"] != "seed_limit") continue
+            // A seed-limit stop with a file ticked since is about to download again: its staged files are still needed.
+            if (t["state"] != "COMPLETED") continue
             val id = t["id"] as? String ?: continue
             val folder = t["output_folder"] as? String ?: continue
             if (!StorageManager.isStagingPath(c, folder) || !StorageManager.isCopied(c, id, folder, treeStr)) continue
             if (!seedLimitFreed.add(id)) continue
+            // Marked before the free starts, so a Resume tapped while files are being deleted is already answered;
+            // taken back when nothing was freed.
+            freeingAtStop.add(id)
+            StorageManager.markFreedAtStop(c, id)
             ioScope.launch {
+                var freed = 0L
                 try {
                     val detail = call { NativeCore.nativeGetDetail(id) }
                     if (!isOk(detail)) { seedLimitFreed.remove(id); return@launch }
                     val rels = Json.list(detail["files"]).mapNotNull { it["path"] as? String }
-                    StorageManager.freeStagedFiles(c, folder, rels, id)
+                    freed = StorageManager.freeStagedFiles(c, folder, rels, id)
                 } catch (e: Throwable) {
                     Log.w(TAG, "could not free staged files at the seed limit", e)
+                } finally {
+                    if (freed <= 0L) StorageManager.clearFreedAtStop(c, id)
+                    freeingAtStop.remove(id)
                 }
             }
         }
@@ -2405,6 +2433,18 @@ object EngineHost {
         val down = ((limits["downBps"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
         val up = ((limits["upBps"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
         val res = call { NativeCore.nativeSetTorrentLimits(id, Json.toJson(linkedMapOf("down_bps" to down, "up_bps" to up))) }
+        pollNow()
+        return res
+    }
+
+    /** JS setTorrentStopWhenDone. Null follows the setting; Rust saves the choice with the torrent. */
+    fun setTorrentStopWhenDone(id: String, value: Boolean?): Map<String, Any?> {
+        val json = when (value) {
+            null -> "null"
+            true -> "true"
+            false -> "false"
+        }
+        val res = call { NativeCore.nativeSetTorrentStopWhenDone(id, json) }
         pollNow()
         return res
     }
@@ -2889,6 +2929,29 @@ object EngineHost {
     /** Leftover join files are cleared once per process (see [runPendingMuxes]). Read and set under the poll lock. */
     private var joinWorkSwept = false
 
+    /** The lyrics copies an earlier run left are cleared once per process (see [sweepLyricsTemp]). Under the poll lock. */
+    private var lyricsTempSwept = false
+
+    /**
+     * Deletes the `.<id>.lyrics.tmp` copies an app that died mid-way left beside songs: in every listed download's folder,
+     * and in the default save folder and the type folders inside it, where a removed download's song may have been. Runs
+     * on the first poll whose downloads list is not empty, before any lyrics of this process are placed (nothing is
+     * placed without a finished download in the list), so no copy being written is touched.
+     */
+    private fun sweepLyricsTemp(c: Context, downloads: List<Map<String, Any?>>) {
+        lyricsTempSwept = true
+        try {
+            val folders = downloads.mapNotNull { (it["folder"] as? String)?.let { f -> java.io.File(f) } }.toMutableList()
+            val home = StorageManager.resolveDefaultDownloadDir(c).first
+            folders += home
+            home.listFiles()?.filter { it.isDirectory }?.let { folders += it }
+            val n = com.maglev.engine.videosites.LyricsStaging.sweepTemp(folders)
+            if (n > 0) Log.i(TAG, "lyrics: removed $n leftover file(s) from an earlier run")
+        } catch (t: Throwable) {
+            Log.w(TAG, "lyrics: couldn't clear leftovers (${t.javaClass.simpleName})")
+        }
+    }
+
     /** Lets one MP3 conversion run at a time (see [runPendingMuxes]). */
     private val mp3Slot = java.util.concurrent.Semaphore(1)
 
@@ -2942,7 +3005,7 @@ object EngineHost {
                         if (c == null) {
                             StreamMuxer.mux(v, a, o)
                         } else {
-                            val r = StreamMuxer.mux(c, job.id, v, a, o)
+                            val r = StreamMuxer.mux(c, job.id, v, a, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id))
                             Log.i(TAG, "join ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
@@ -2955,7 +3018,7 @@ object EngineHost {
                         if (c == null) {
                             StreamMuxer.remux(src, o)
                         } else {
-                            val r = StreamMuxer.remux(c, job.id, src, o)
+                            val r = StreamMuxer.remux(c, job.id, src, o, com.maglev.engine.videosites.VideoEmbed.finisher(c, job.id))
                             Log.i(TAG, "rewrap ${job.id}: ${r.bytes / 1024} KiB via ${r.route} (${r.reason}), mux ${r.muxMs} ms, copy ${r.copyMs} ms")
                         }
                     },
@@ -2973,6 +3036,9 @@ object EngineHost {
                         val opus = spec.format == "opus"
                         if (c == null) throw StreamMuxer.MuxException(if (opus) OpusRoute.FAILED else Mp3Route.FAILED)
                         val stillWanted = { muxTracker.isWaiting(job.id) }
+                        // Lyrics go in as plain text; a lookup still running is waited for, 10 s at most. Before the
+                        // slot, so a slow lookup never holds up another download's conversion.
+                        val lyrics = com.maglev.engine.videosites.LyricsStaging.forEmbed(c, job.id)
                         // One conversion at a time: each runs a decoder and the encoder flat out, and a phone has few
                         // hardware decoders. The others wait here, and drop out when their download is removed.
                         while (!mp3Slot.tryAcquire(500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
@@ -2986,19 +3052,21 @@ object EngineHost {
                             if (opus) {
                                 val r = OpusRoute.convert(
                                     c, job.id, src, o,
-                                    OpusRoute.Spec(spec.title, spec.artist, cover),
+                                    OpusRoute.Spec(spec.title, spec.artist, cover, lyrics),
                                     isCancelled = { !stillWanted() },
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "opus ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             } else {
                                 val r = Mp3Route.convert(
                                     c, job.id, src, o,
-                                    Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover),
+                                    Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover, lyrics),
                                     isCancelled = { !stillWanted() },
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             }
                         } finally {
                             mp3Slot.release()
@@ -3029,12 +3097,13 @@ object EngineHost {
         )
         val r = M4aRoute.convert(
             c, id, src, o,
-            M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover),
+            M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover, com.maglev.engine.videosites.LyricsStaging.forEmbed(c, id)),
             spec.asIs,
             isCancelled = { !muxTracker.isWaiting(id) },
             onProgress = { p -> NativeCore.nativeMuxProgress(id, p) },
         )
         Log.i(TAG, "m4a $id: ${r.bytes / 1024} KiB via ${r.route}, tagged ${r.tagged}")
+        com.maglev.engine.videosites.LyricsStaging.saved(c, id, o)
         return r.moved
     }
 
@@ -3069,16 +3138,31 @@ object EngineHost {
         }
         // A sound file's cover is copied to a file of this download's own: the caller may hand over the shared
         // thumbnail, which the list still shows after the download is gone and which another download may use too.
+        // What a video carries inside its file is kept by Kotlin, not the engine: it is only read when the video is joined.
+        val videoTags = opts.remove("video_tags") as? Map<*, *>
         var ownCover: String? = null
         if (c != null && (opts["audio_format"] == "mp3" || opts["audio_format"] == "opus" || opts["audio_format"] == "m4a")) {
             ownCover = Mp3Converter.adoptCover(c, opts["audio_cover_path"] as? String)
             if (ownCover != null) opts["audio_cover_path"] = ownCover else opts.remove("audio_cover_path")
         }
+        // The lyrics hints (`lyrics_captions`, `lyrics_track`, `lyrics_artist`, `lyrics_private`) are Kotlin's alone; Rust has no use for them.
+        val lyricsOpts = HashMap(opts)
+        opts.keys.removeAll { it.startsWith("lyrics_") }
         // A link from a video-site read (`fromRead`) gets the cookies yt-dlp's read set for it (TikTok refuses its links
         // without them). Any other add, even of the same link, gets none.
         com.maglev.engine.videosites.ReadCookies.addTo(opts, url)
         val res = call { NativeCore.nativeAddDownload(url, Json.toJson(opts)) }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
+        // A song's words are looked up while it downloads; the conversion waits a short while for them (see LyricsStaging).
+        // Best effort: nothing about lyrics may turn an add that worked into a failed one.
+        if (c != null && isOk(res)) (res["id"] as? String)?.let {
+            try {
+                com.maglev.engine.videosites.LyricsStaging.start(c, it, lyricsOpts)
+            } catch (t: Throwable) {
+                Log.w(TAG, "lyrics lookup not started: ${t.javaClass.simpleName}")
+            }
+        }
+        if (videoTags != null && c != null && isOk(res)) (res["id"] as? String)?.let { com.maglev.engine.videosites.VideoEmbed.stage(c, it, videoTags) }
         pollNow()
         return res
     }
@@ -3090,14 +3174,56 @@ object EngineHost {
         pollNow()
     }
 
+    /**
+     * A finished torrent whose staged copy was freed when it stopped sharing has its files only in the user's folder,
+     * so it can't share again (turning Stop when done off doesn't change that). Resume says why, and leaves the torrent
+     * as it is: done, with its files where the user put them.
+     */
+    private fun freedAtStopRefusal(id: String): Map<String, Any?>? {
+        val c = ctx ?: return null
+        if (!StorageManager.freedAtStop(c, id)) return null
+        if (id !in freeingAtStop && !stillFreedAtStop(c, id)) {
+            // A recheck, a move, a new folder or a file ticked since: the mark no longer says anything.
+            StorageManager.clearFreedAtStop(c, id)
+            return null
+        }
+        return linkedMapOf(
+            "ok" to false,
+            "code" to "FILES_MISSING",
+            "message" to "Its files were moved to your folder when it finished, so it can't share any more.",
+        )
+    }
+
+    /**
+     * The mark still holds while the torrent is the finished stop in the staging folder and a file it downloaded is
+     * gone from there. Anything else (it left the stop, it was moved, the files came back) means the torrent moved on,
+     * and the engine's own file checks answer it.
+     */
+    private fun stillFreedAtStop(c: Context, id: String): Boolean {
+        val detail = call { NativeCore.nativeGetDetail(id) }
+        if (!isOk(detail)) return false
+        val snap = detail["snapshot"] as? Map<*, *> ?: return false
+        if (snap["paused_by"] != "seed_limit") return false
+        val folder = snap["output_folder"] as? String ?: return false
+        if (!StorageManager.isStagingPath(c, folder)) return false
+        return Json.list(detail["files"]).any { f ->
+            val rel = f["path"] as? String
+            f["included"] == true && rel != null && !File(folder, rel).isFile
+        }
+    }
+
     /** Resume one torrent by hand. */
-    fun resumeTorrent(id: String) = call { NativeCore.nativeResume(id) }.also {
-        if (isOk(it)) forgetPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
-        pollNow()
+    fun resumeTorrent(id: String): Map<String, Any?> {
+        freedAtStopRefusal(id)?.let { return it }
+        return call { NativeCore.nativeResume(id) }.also {
+            if (isOk(it)) forgetPausedByAll(DownloadNoticeModel.keyOfTorrent(id))
+            pollNow()
+        }
     }
 
     /** Resume one torrent and exempt it from the rule pauses. */
     fun resumeAnyway(id: String): Map<String, Any?> {
+        freedAtStopRefusal(id)?.let { return it }
         return resumeExempt(DownloadNoticeModel.keyOfTorrent(id)) { NativeCore.nativeResumeAnyway(id) }
     }
 
@@ -3213,8 +3339,13 @@ object EngineHost {
             missingDownloads.remove(id)
             // Its site subtitles, fetched or still being fetched, go with it.
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.discard(it, id) }
+            // So does what was kept to put inside the video.
+            ctx?.let { com.maglev.engine.videosites.VideoEmbed.discard(it, id) }
             // The ones already saved next to the video go too when its files are deleted.
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.removePlaced(it, id, deleteFiles) }
+            // Its lyrics, found or still being looked up, and the .lrc written next to it when its files go.
+            ctx?.let { com.maglev.engine.videosites.LyricsStaging.discard(it, id) }
+            ctx?.let { com.maglev.engine.videosites.LyricsStaging.removePlaced(it, id, deleteFiles) }
             forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
             dropFinishedNotice(DownloadNoticeModel.keyOfDownload(id), id)
         }
@@ -3299,8 +3430,9 @@ object EngineHost {
      * Writes the site subtitles of finished video downloads next to the video. When they could not be fetched or
      * written, the finished notice is posted again saying so: the video itself is fine.
      */
-    private fun placeVideoSubtitles(downloads: List<Map<String, Any?>>) {
+    private fun placeVideoSubtitles(downloads: List<Map<String, Any?>>, restoring: Boolean) {
         val c = ctx ?: return
+        com.maglev.engine.videosites.VideoEmbed.sweep(c, downloads, restoring)
         com.maglev.engine.videosites.SubtitleStaging.place(c, downloads, { StorageManager.copiedUri(c, DL_PREFIX + it) }) { d, note ->
             val id = d["id"] as? String ?: return@place
             val name = d["name"] as? String ?: id

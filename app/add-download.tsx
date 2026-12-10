@@ -18,8 +18,8 @@ import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
 import { actionRoute, probeErrorView } from '../utils/downloadCopy';
-import { empty, mobileDataLine, notices, recognisedCopy } from '../constants/copy';
-import { recognisedLink } from '../utils/linkRecognised';
+import { banners, empty, mobileDataLine, notices, recognisedCopy } from '../constants/copy';
+import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
 import { buildSavePreview, categoryIdForFolder } from '../utils/sortDestination';
 import { useSettings } from '../context/SettingsContext';
@@ -286,8 +286,10 @@ export default function AddDownloadScreen() {
         setPhase('input');
         return;
       }
+      // A Drive, MediaFire or OneDrive share link is a file link: it goes to the probe, never to a video read.
+      const cloudShare = isCloudShareLink(input);
       // A playlist link opens the picker instead of being read as one video.
-      if (isPlaylistUrl(input)) {
+      if (!cloudShare && isPlaylistUrl(input)) {
         router.replace({ pathname: '/choose-videos', params: { url: input } });
         return;
       }
@@ -297,7 +299,7 @@ export default function AddDownloadScreen() {
       linkHeadersRef.current = {};
       allowLanRef.current = allowLan;
       // A video page (YouTube, X, Instagram...) has no file to probe: read the page for its videos.
-      if (isVideoLink(input)) {
+      if (!cloudShare && isVideoLink(input)) {
         await readSite(input, mine, false, fresh, signIn);
         return;
       }
@@ -343,7 +345,7 @@ export default function AddDownloadScreen() {
       // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
       // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
       const code = (res.code ?? '').toUpperCase();
-      const pageGuess = code === 'NOT_A_FILE' || code === 'LINK_REFUSED';
+      const pageGuess = !cloudShare && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED');
       if (pageGuess && (await readSite(input, mine, true))) return;
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
@@ -894,6 +896,7 @@ export default function AddDownloadScreen() {
               body={addError}
               actionLabel={START_ENGINE_LABEL}
               onAction={() => void restartEngine().then((ok) => { if (ok) void startSite(); })}
+              actionBeside
             />
           ) : (
             <Banner tone="danger" title={addError} />
@@ -955,6 +958,7 @@ export default function AddDownloadScreen() {
               body={addError}
               actionLabel={START_ENGINE_LABEL}
               onAction={() => void restartEngine().then((ok) => { if (ok) void start(); })}
+              actionBeside
             />
           ) : (
             <Banner tone="danger" title={addError} />

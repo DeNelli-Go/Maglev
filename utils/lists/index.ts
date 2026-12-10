@@ -76,10 +76,14 @@ function applyVerified(file: SourcesFile): number {
 }
 
 /** The filter lists' Update now, in the shape the lists check reports. */
-async function updateFilterLists(): Promise<AdUpdateOutcome> {
+async function updateFilterLists(manual: boolean): Promise<AdUpdateOutcome> {
   // uBlock Origin's catalog of lists renews alongside the lists (see updateFiltersNow).
-  const res = await updateFiltersNow();
-  if (!res.ok) return { ok: false, code: res.code };
+  // The automatic check is a background run: on a 2 GB phone it must not load the filter engine by itself.
+  const res = await updateFiltersNow({ background: !manual });
+  // No browser to block for, or no reason to load it yet: nothing was tried, so it is not a failed check.
+  if (!res.ok) {
+    return { ok: false, code: res.code, skipped: res.code === 'NO_WEBVIEW' || res.code === 'WAITS_FOR_BROWSER', waits: res.code === 'WAITS_FOR_BROWSER' };
+  }
   switch (res.result.kind) {
     case 'upToDate':
       return { ok: true, changed: false };
@@ -106,7 +110,7 @@ const deps = (): ListDeps => ({
   appliedSerial: () => getListPrefs().appliedSerial,
   apply: applyVerified,
   // The machine already moved to Downloading. Native always sends conditional requests where they are safe.
-  updateAdList: () => updateFilterLists(),
+  updateAdList: (_conditional, manual) => updateFilterLists(manual),
   // The file's own date moves only when a new file is published, so "Updated 23 d ago" stayed after a check that found
   // nothing new. A check that got an answer (new or current) records its time for the row to show.
   dispatch: (e) => {
@@ -117,6 +121,7 @@ const deps = (): ListDeps => ({
   },
   isBusy: () => busy(state),
   markChecked: (at) => updateListPrefs({ lastListCheckAt: at }),
+  lastChecked: () => getListPrefs().lastListCheckAt,
 });
 
 /** "Check now": both lists, ignoring the 24 h gate. A metered link is allowed; the network rules still apply. */

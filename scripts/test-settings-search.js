@@ -516,7 +516,7 @@ async function main() {
     ["sign out", "video-sites-sign-in"],
     ["log out", "video-sites-sign-in"],
     ["background", "notifications-progress"],
-    ["stop seeding", "speed-share-for"],
+    ["stop seeding", "speed-stop-when-done"],
     ["stop uploading", "speed-share-for"],
     ["language app", "subtitles-languages"],
     ["sound quality", "video-sites-audio-quality"],

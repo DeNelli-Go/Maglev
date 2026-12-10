@@ -3,6 +3,7 @@
 import { sizeLabel } from '../constants/format.ts';
 import { videoSitesCopy } from '../constants/copy.ts';
 import type { AudioCodec, AudioSource } from './audioLadder.ts';
+import type { VideoTags } from '../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { VIDEO_HOST_RULES } from '../constants/videoHosts.generated.ts';
 import { snapchatCopy } from '../constants/copy.ts';
 
@@ -199,6 +200,12 @@ export interface VideoSiteInfo {
   album: string | null;
   /** The song's place on its album, written into an M4A. Null when unknown. */
   trackNumber: number | null;
+  /** The day the video came out as `YYYY-MM-DD`, written into a saved video. Null when unknown. */
+  uploadDate: string | null;
+  /** The start of the video's description, written into a saved video. Null when it has none. */
+  description: string | null;
+  /** The video's chapters in order of start, written into a saved video. Empty when the site lists none. */
+  chapters: { startMs: number; title: string }[];
   durationSec: number | null;
   site: string;
   options: VideoSiteOption[];
@@ -212,6 +219,14 @@ export interface VideoSiteInfo {
   audioSources: AudioSource[];
   /** The site's subtitles: its own tracks first, then the automatic ones. */
   subtitles: VideoSiteSubtitle[];
+  /** The site's own subtitle track to try as a song's lyrics (`lyricsCaptionsOf`). Null or absent when there is none. */
+  lyricsCaptions?: string | null;
+  /** The song's name as the site gives it (yt-dlp's `track`): a music signal for lyrics. Null or absent when it gave none. */
+  lyricsTrack?: string | null;
+  /** The lead performer LRCLIB files the song under (`leadArtistOf`). Null or absent when the site named no artist. */
+  lyricsLead?: string | null;
+  /** True when no lyrics service may be asked about it: read with your account, not public (`lyricsPrivateOf`), or a song name or artist that is a placeholder or the uploader (`lyricsUnnamedOf`). */
+  lyricsPrivate?: boolean;
   /** A post with several videos (a carousel, Bilibili parts): how many. Maglev saves the first. Null for one video. */
   postVideos: number | null;
   /** The page address yt-dlp settled on (`webpage_url`), so a site off the list can be named from it. Null when it gave none. */
@@ -247,7 +262,8 @@ export type VideoSiteErrorCode =
   | 'VIDEO_SITES_OUTDATED' | 'SITE_STREAM_ONLY' | 'SITE_PROTECTED' | 'SITE_UNAVAILABLE' | 'SITE_UPCOMING' | 'STREAM_LIVE'
   | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS' | 'SITE_SNAPCHAT_DOWN' | 'SITE_SNAPCHAT_STORY'
   | 'SITE_SIGN_IN_REFUSED' | 'SITE_BLOCKED_WITH_SIGN_IN' | 'SITE_RATE_LIMITED' | 'SIGN_IN_PRIVATE'
-  | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE' | 'NETWORK';
+  | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE' | 'NETWORK'
+  | 'SITE_JS_ENGINE_FAILED';
 
 /** The codes that mean "your account": the error block, the card and the notification take their rules from this list. */
 export const SIGN_IN_ERROR_CODES: readonly VideoSiteErrorCode[] = [
@@ -304,6 +320,8 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   SIGN_IN_FILE_UNREADABLE: "Maglev can't open the cookies file you imported any more.",
   SIGN_IN_UNAVAILABLE: "Maglev couldn't use your account just now. Try again.",
   NETWORK: 'Connect to the internet, then try again.',
+  /** YouTube needs the JavaScript engine the app ships, and it doesn't run on this phone: a newer reader can't help. */
+  SITE_JS_ENGINE_FAILED: "YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it.",
 };
 
 /** The read failed because video support still runs the copy that came with the app: offer Update now. */
@@ -349,6 +367,7 @@ export function videoSiteErrorAction(code: string | undefined): { primary: Video
     case 'VIDEO_SITES_UNAVAILABLE':
       return { primary: 'close', secondary: null };
     case 'STREAM_LIVE':
+    case 'SITE_JS_ENGINE_FAILED':
       return { primary: 'close', secondary: 'browser' };
     case 'VIDEO_SITES_OUTDATED':
       return { primary: 'update', secondary: 'close' };
@@ -833,6 +852,61 @@ function pickSmallestSingle(list: ExtractableSingle[]): ExtractableSingle | null
   return picked;
 }
 
+/**
+ * Where a featured performer starts in one artist text ("A feat. B", "A ft. B", "A (featuring B)"), as `Lyrics.FEATURING`
+ * in Kotlin. Commas and "&" are not cut: they are part of names such as "Tyler, The Creator" or "Simon & Garfunkel".
+ */
+const FEATURING = /\s*[([]?\s*\b(?:feat\.?|ft\.|featuring)\s+/i;
+
+/**
+ * The lead performer: the first name in yt-dlp's `artists` list, else its `artist` text up to "feat." (commas stay, as
+ * in "Tyler, The Creator"). Null when it names no artist. As `VideoSiteInfo.leadArtistOf` in Kotlin.
+ */
+export function leadArtistOf(r: Record<string, unknown>): string | null {
+  if (Array.isArray(r.artists)) {
+    const first = r.artists.find((a): a is string => typeof a === 'string' && a.trim() !== '');
+    if (first) return first.trim();
+  }
+  if (typeof r.artist !== 'string' || !r.artist.trim()) return null;
+  const lead = r.artist.split(FEATURING).find((s) => s.trim() !== '');
+  return (lead ?? r.artist).trim() || null;
+}
+
+/** yt-dlp's `upload_date` (`20240501`) as `2024-05-01`, or null when it isn't eight digits. As `dateOf` in VideoSiteInfo.kt. */
+export function dateOf(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !/^\d{8}$/.test(raw.trim())) return null;
+  const d = raw.trim();
+  return `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
+}
+
+/** yt-dlp's `chapters` (`start_time` in seconds, `title`) in order of start, untitled ones left out. As `chaptersOf` in VideoSiteInfo.kt. */
+export function chaptersOf(raw: unknown): { startMs: number; title: string }[] {
+  if (!Array.isArray(raw)) return [];
+  const out: { startMs: number; title: string }[] = [];
+  for (const c of raw) {
+    if (!c || typeof c !== 'object') continue;
+    const { start_time: start, title } = c as { start_time?: unknown; title?: unknown };
+    if (typeof start !== 'number' || !Number.isFinite(start) || start < 0 || typeof title !== 'string' || !title.trim()) continue;
+    out.push({ startMs: Math.floor(start * 1000), title: title.trim() });
+  }
+  return out.sort((a, b) => a.startMs - b.startMs);
+}
+
+/**
+ * What a saved video carries inside its file (`videoTags` of the add): the title, the uploader, the date, the
+ * description, the chapters and the thumbnail's link. Empty values are left out. As `videoTagOptions` in VideoSiteInfo.kt.
+ */
+export function videoTagsOf(info: VideoSiteInfo): VideoTags {
+  return {
+    ...(info.title ? { title: info.title } : {}),
+    ...(info.uploader ? { artist: info.uploader } : {}),
+    ...(info.uploadDate ? { date: info.uploadDate } : {}),
+    ...(info.description ? { description: info.description } : {}),
+    ...(info.chapters.length > 0 ? { chapters: info.chapters } : {}),
+    ...(info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? { thumbnail: info.thumbnail } : {}),
+  };
+}
+
 /** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in VideoSiteInfo.kt. */
 export function artistOf(r: Record<string, unknown>): string | null {
   if (Array.isArray(r.artists)) {
@@ -1128,6 +1202,9 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     artist: artistOf(r),
     album: typeof r.album === 'string' && r.album.trim() ? r.album.trim() : null,
     trackNumber: typeof r.track_number === 'number' && Number.isInteger(r.track_number) && r.track_number >= 1 && r.track_number <= 65535 ? r.track_number : null,
+    uploadDate: dateOf(r.upload_date),
+    description: typeof r.description === 'string' && r.description.trim() ? r.description.trim() : null,
+    chapters: chaptersOf(r.chapters),
     durationSec: duration,
     site: typeof r.extractor_key === 'string' ? r.extractor_key : '',
     options,
@@ -1136,6 +1213,10 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}): VideoSit
     trackKey: chosen?.key ?? null,
     audioSources: audioSourcesOf(all, streams, chosen?.key ?? null, duration),
     subtitles: subtitlesOf(r),
+    lyricsCaptions: lyricsCaptionsOf(r),
+    lyricsTrack: typeof r.track === 'string' && r.track.trim() ? r.track.trim() : null,
+    lyricsLead: leadArtistOf(r),
+    lyricsPrivate: lyricsPrivateOf(r) || lyricsUnnamedOf(r),
     postVideos: count,
     webpageUrl: typeof r.webpage_url === 'string' && r.webpage_url ? r.webpage_url : null,
     photos: photosOf(r),
@@ -1414,6 +1495,86 @@ export function soundLanguageTag(t: VideoSiteAudioTrack): 'Original' | 'Dubbed' 
   if (t.isDescription) return 'Audio description';
   if (t.isOriginal) return 'Original';
   return t.rank !== null && t.rank < 5 ? 'Dubbed' : null;
+}
+
+/**
+ * The site's own subtitle track in the video's own language (yt-dlp's `language`): the words as they are sung, so worth
+ * trying as lyrics. Never an automatic track, and never one in another language, which would be a translation. As
+ * `VideoSiteInfo.lyricsCaptionsOf` in Kotlin.
+ */
+export function lyricsCaptionsOf(r: Record<string, unknown>): string | null {
+  const lang = typeof r.language === 'string' ? r.language.trim().toLowerCase() : '';
+  const subs = r.subtitles;
+  if (!lang || !subs || typeof subs !== 'object' || Array.isArray(subs)) return null;
+  const keys = Object.keys(subs as object);
+  const base = (s: string) => s.toLowerCase().split('-')[0];
+  return keys.find((k) => k.toLowerCase() === lang) ?? keys.find((k) => base(k) === base(lang)) ?? null;
+}
+
+/** The key Kotlin adds to an answer read with your account (`VideoSites.READ_WITH_ACCOUNT`). yt-dlp has no such key. */
+export const READ_WITH_ACCOUNT = 'maglev_read_with_account';
+
+/** yt-dlp's `availability` values that say a video is not open to everyone, as `VideoSiteInfo.NOT_PUBLIC` in Kotlin. */
+const NOT_PUBLIC = ['private', 'unlisted', 'needs_auth', 'subscriber_only', 'premium_only'];
+
+/**
+ * True when the answer came from a read with your account, or yt-dlp says the video is not open to everyone
+ * (`private`, `unlisted`, `needs_auth`, `subscriber_only`, `premium_only`): the lyrics lookup then asks no outside
+ * service. Only a positive sign counts: most sites, music sites included, give no `availability` for a public page, and
+ * treating that as private would keep LRCLIB from every JioSaavn, SoundCloud or Bandcamp song. As
+ * `VideoSiteInfo.lyricsPrivateOf` in Kotlin.
+ */
+export function lyricsPrivateOf(r: Record<string, unknown>): boolean {
+  if (r[READ_WITH_ACCOUNT] === true) return true;
+  if (isSoundCloudSecret(r.webpage_url) || isSoundCloudSecret(r.original_url)) return true;
+  const availability = typeof r.availability === 'string' ? r.availability.trim().toLowerCase() : '';
+  return NOT_PUBLIC.includes(availability);
+}
+
+/**
+ * A SoundCloud secret link: a track or set shared privately, whose address carries its key as a path segment starting
+ * "s-" after the track (`soundcloud.com/user/track/s-AbC`) or as `?secret_token=`. yt-dlp gives such a page no
+ * `availability`, so the address is the only sign it is not public. As `VideoSiteInfo.isSoundCloudSecret` in Kotlin.
+ */
+export function isSoundCloudSecret(url: unknown): boolean {
+  if (typeof url !== 'string') return false;
+  const m = /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)(?::\d+)?([^?#]*)(?:\?([^#]*))?/i.exec(url.trim());
+  if (!m) return false;
+  const host = m[1].toLowerCase().replace(/\.+$/, '');
+  if (host !== 'soundcloud.com' && !host.endsWith('.soundcloud.com')) return false;
+  if (m[2].split('/').filter(Boolean).slice(2).some((s) => s.startsWith('s-'))) return true;
+  return (m[3] ?? '').split('&').some((p) => p.split('=')[0].toLowerCase() === 'secret_token');
+}
+
+/**
+ * A short-video site's name for a clip's own sound: the whole name is the placeholder, optionally followed by " - " and
+ * the poster's handle ("original sound - name"). As `Lyrics.PLACEHOLDER` in Kotlin.
+ */
+const LYRICS_PLACEHOLDER = /^\s*(?:original\s+(?:sound|audio)|sonido\s+original|som\s+original|son\s+original|suono\s+originale|audio\s+original|originalton)(?:\s*[-–—]\s*\S.*)?\s*$/i;
+
+/** Sites whose clips file their sound under whoever posted it (yt-dlp's `extractor_key` starts with one of these). */
+const POSTER_SOUND_SITES = ['tiktok', 'instagram', 'facebook'];
+
+/**
+ * True when the read's song name or artist is not a real song's: a short-video site's placeholder for a clip's own sound
+ * ("original sound - name"), or, on TikTok, Instagram or Facebook, an artist that is just the uploader's name or handle
+ * (`uploader`, `uploader_id`, `channel`): those sites file a clip's own sound under whoever posted it. Elsewhere an
+ * artist named like the uploader is usually the artist's own channel or page, so those still ask LRCLIB. As
+ * `VideoSiteInfo.lyricsUnnamedOf` in Kotlin (which also logs a line when the uploader rule skips LRCLIB).
+ */
+export function lyricsUnnamedOf(r: Record<string, unknown>): boolean {
+  const artist = artistOf(r);
+  if ((typeof r.track === 'string' && LYRICS_PLACEHOLDER.test(r.track)) || (artist !== null && LYRICS_PLACEHOLDER.test(artist))) return true;
+  if (artist === null) return false;
+  const site = typeof r.extractor_key === 'string' ? r.extractor_key.toLowerCase() : '';
+  if (!POSTER_SOUND_SITES.some((s) => site.startsWith(s))) return false;
+  const norm = (s: unknown): string | null => {
+    if (typeof s !== 'string') return null;
+    const n = s.trim().replace(/^@/, '').replace(/\s+/g, '').toLowerCase();
+    return n || null;
+  };
+  const who = norm(artist);
+  return [r.uploader, r.uploader_id, r.channel].some((v) => norm(v) === who);
 }
 
 function subtitlesOf(r: Record<string, unknown>): VideoSiteSubtitle[] {

@@ -26,6 +26,7 @@ export type DownloadActionKind =
   | 'restart'
   | 'downloadAgain'
   | 'newLink'
+  | 'pasteAnother'
   | 'freshLink'
   | 'allowDevice'
   | 'remove'
@@ -65,7 +66,7 @@ const AUTH_REQUIRED_TEXT = 'This link needs you to sign in again. Paste the link
 const NO_APP_TEXT = 'No app on this phone can open this file.';
 /** Open on a file in a folder Maglev can't read any more (the grant was withdrawn or the folder moved). */
 export const FOLDER_UNREADABLE_TEXT = "Maglev can't open that folder any more.";
-export const NO_APP_HELP_TEXT = 'No app on this phone can open this file.';
+export const NO_APP_HELP_TEXT = 'No app can open this file.';
 /** Open on a file whose folder lost its grant, when picking the download folder again would not bring it back. */
 export const FOLDER_ACCESS_LOST_TEXT = "Maglev lost access to the folder this file is in.";
 /** A finished download whose file a check found gone. Same words as the torrent banner ("1 file was deleted outside Maglev."). */
@@ -116,6 +117,8 @@ type ErrorKind =
   | 'linkRefused'
   | 'stalled'
   | 'network'
+  /** A Drive, MediaFire or OneDrive link with no file behind it (a Docs file, a folder, a deleted file): a second try won't change it. */
+  | 'shareNoFile'
   | 'other';
 
 /** True for a 4xx that a second try will not change (not "request timeout" or "too many requests"). */
@@ -141,6 +144,9 @@ function errorKind(c: NonNullable<DownloadSnapshot['error']>['code'] | undefined
   if (c === 'AUTH_REQUIRED') return 'authRequired';
   if (c === 'LINK_REFUSED') return 'linkRefused';
   if (c === 'STALLED') return 'stalled';
+  // SHARE_PRIVATE, SHARE_QUOTA and SHARE_CHANGED can pass (the owner shares it, the quota resets, the page answers):
+  // they stay 'other', which shows the engine's words with Retry.
+  if (c === 'SHARE_NOT_A_FILE' || c === 'SHARE_FOLDER' || c === 'SHARE_GONE') return 'shareNoFile';
   return 'other';
 }
 
@@ -461,6 +467,8 @@ const A = {
   open: { kind: 'open', icon: 'external', label: 'Open' },
   install: { kind: 'open', icon: 'file-app', label: 'Install' },
   newLink: { kind: 'newLink', icon: 'link', label: 'Paste new link' },
+  // A share link with no file behind it can't take a new link (that keeps the bytes of the same file): Add a link opens.
+  pasteAnother: { kind: 'pasteAnother', icon: 'link', label: 'Paste another link' },
   freshLink: { kind: 'freshLink', icon: 'retry', label: 'Update' },
   debridFresh: { kind: 'freshLink', icon: 'retry', label: 'Get a fresh link' },
   remove: { kind: 'remove', icon: 'trash', label: 'Remove' },
@@ -516,6 +524,9 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
         case 'checksum':
         case 'localBlocked':
           return [A.remove];
+        // A folder, a Docs file, a deleted file or a wrong link: the file is behind another link.
+        case 'shareNoFile':
+          return [A.pasteAnother, A.remove];
         case 'authRequired':
         case 'linkRefused':
           return [A.newLink];
@@ -574,6 +585,7 @@ export function actionRoute(kind: DownloadActionKind, route?: string | null): st
   if (kind === 'pickFolder') return '/settings/storage';
   if (kind === 'openNetworkSettings') return route || '/settings/network';
   if (kind === 'freeSpace') return '/free-space';
+  if (kind === 'pasteAnother') return '/add-download';
   return null;
 }
 
@@ -598,6 +610,8 @@ export function probeErrorView(
   if (k === 'AUTH_REQUIRED') return { body: AUTH_BODY, primary: 'pasteAnother' };
   if (k === 'LINK_REFUSED') return { body: LINK_REFUSED_PROBE_BODY, primary: 'pasteAnother' };
   const body = message || 'Something went wrong.';
+  // A share link the engine read and found no file behind: its own words, and Retry only where waiting can help.
+  if (k === 'SHARE_PRIVATE' || k === 'SHARE_NOT_A_FILE' || k === 'SHARE_FOLDER' || k === 'SHARE_GONE') return { body, primary: 'pasteAnother' };
   // A missing file will not appear on a second try; a network drop or a busy server might.
   if (k === 'HTTP_STATUS' && isFinal4xx(httpStatus)) return { body, primary: 'pasteAnother' };
   return { body, primary: 'retry' };

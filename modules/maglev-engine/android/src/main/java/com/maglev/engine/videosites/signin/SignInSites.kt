@@ -69,7 +69,7 @@ object SignInSites {
      */
     private val LOGIN_COOKIES: Map<String, String> = mapOf(INSTAGRAM to "sessionid")
 
-    /** Domains Stop and sign out expires as well, because the site signs itself back in from them. */
+    /** Domains Sign out too expires as well, because the site signs itself back in from them. */
     private val AUTH_DOMAINS: Map<String, List<String>> = mapOf(
         YOUTUBE to listOf("google.com", "accounts.google.com", "accounts.youtube.com"),
     )
@@ -136,6 +136,6 @@ object SignInSites {
     /** The one cookie that means signed in for [site] (see `LOGIN_COOKIES`), or null when the site has none known. */
     fun loginCookieName(site: String): String? = LOGIN_COOKIES[site]
 
-    /** Domains (beside the site) that Stop and sign out expires too. */
+    /** Domains (beside the site) that Sign out too expires too. */
     fun authDomains(site: String): List<String> = AUTH_DOMAINS[site] ?: emptyList()
 }

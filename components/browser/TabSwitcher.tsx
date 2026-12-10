@@ -121,7 +121,7 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
     const host = isBlank(item) ? '' : hostOf(item.url);
     const active = item.id === activeId;
     return (
-      <View style={[styles.row, active && styles.rowActive]}>
+      <View style={[styles.row, styles.tabRow, active && styles.rowActive]}>
         <PressableScale
           onPress={() => {
             haptic('select');
@@ -138,16 +138,19 @@ export function TabSwitcher({ state, entries, activeId, onSelect, onClose, onNew
           onAccessibilityAction={(e) => {
             if (e.nativeEvent.actionName === 'longpress') setTabMenu(item.id);
           }}
-          style={styles.rowMain}
+          style={[styles.rowMain, styles.tabMain]}
         >
-          <Text style={styles.title} numberOfLines={1}>
-            {title}
-          </Text>
-          {host ? (
-            <Text style={styles.host} numberOfLines={1}>
-              {host}
+          {/* One line: the title takes the room and ends in "…", the host sits after it at up to 40% of the row. */}
+          <View style={styles.tabLine}>
+            <Text style={styles.title} numberOfLines={1}>
+              {title}
             </Text>
-          ) : null}
+            {host ? (
+              <Text style={styles.host} numberOfLines={1}>
+                {host}
+              </Text>
+            ) : null}
+          </View>
         </PressableScale>
         <IconButton
           icon="close"
@@ -325,8 +328,11 @@ const makeStyles = (c: ThemeColors) =>
     },
     rowActive: { borderColor: c.accent },
     rowMain: { flex: 1, minHeight: 56, justifyContent: 'center', paddingVertical: spacing.sm },
-    title: { ...type.mono, fontSize: type.size.md, color: c.text },
-    host: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
+    tabRow: { minHeight: touch.min },
+    tabMain: { minHeight: touch.min, paddingVertical: spacing.xs },
+    tabLine: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+    title: { ...type.mono, flex: 1, fontSize: type.size.md, color: c.text },
+    host: { ...type.body, flexShrink: 0, maxWidth: '40%', fontSize: type.size.sm, color: c.textMuted },
     groupLine: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min / 2 },
     groupName: { ...type.bodyStrong, fontSize: type.size.md, color: c.text, flexShrink: 1 },
     count: { ...type.body, fontSize: type.size.sm, color: c.textMuted },

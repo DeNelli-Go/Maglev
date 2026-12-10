@@ -6,7 +6,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { signInCopy } from '../../constants/copy';
-import { Button, Dialog } from '../ui';
+import { Button, ButtonPair, Dialog } from '../ui';
 import { PixelIcon } from '../PixelIcon';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { openSignInTab, signInBlock, type SignInButtonId } from '../../utils/signIn';
@@ -151,18 +151,19 @@ export function SignInErrorBlock({ code, details, pageUrl, onTryWithAccount, onR
         onClose={() => setPrivateAsk(false)}
         title={signInCopy.privateSignInTitle}
         actions={
-          <>
-            <Button label={signInCopy.close} variant="primary" fullWidth onPress={() => setPrivateAsk(false)} />
+          // The same pair as the sign-in site sheet: Open settings is the main action, Close sits beside it.
+          <ButtonPair>
             <Button
               label={signInCopy.openSettings}
-              variant="secondary"
+              variant="primary"
               fullWidth
               onPress={() => {
                 setPrivateAsk(false);
                 router.push(PRIVACY_ROUTE as any);
               }}
             />
-          </>
+            <Button label={signInCopy.close} variant="secondary" fullWidth onPress={() => setPrivateAsk(false)} />
+          </ButtonPair>
         }
       >
         <Text style={styles.body}>{signInCopy.privateSignInBody}</Text>

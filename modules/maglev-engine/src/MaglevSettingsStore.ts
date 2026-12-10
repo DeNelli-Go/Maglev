@@ -188,6 +188,7 @@ export function migrateSettings(raw: unknown, listenPort: number = DEFAULT_LISTE
   if (merged.bandwidth.autoRetry !== 'off' && merged.bandwidth.autoRetry !== 'after') merged.bandwidth.autoRetry = 'after';
   if (!AUTO_RETRY_DELAYS.includes(merged.bandwidth.autoRetryDelayMin)) merged.bandwidth.autoRetryDelayMin = 5;
   if (!PEER_TIMEOUT_OPTIONS.includes(merged.bandwidth.peerTimeoutMins)) merged.bandwidth.peerTimeoutMins = DEFAULT_PEER_TIMEOUT_MINS;
+  if (merged.bandwidth.stopWhenDone !== true) merged.bandwidth.stopWhenDone = false;
   merged.network.boost = sanitizeBoost(isPlainObject(body) && isPlainObject(body.network) ? body.network.boost : null);
   merged.debrid = sanitizeDebrid(isPlainObject(body) ? body.debrid : null);
   merged.subtitles = sanitizeSubtitles(isPlainObject(body) ? body.subtitles : null);

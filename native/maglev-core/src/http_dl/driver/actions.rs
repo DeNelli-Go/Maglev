@@ -409,8 +409,8 @@ impl Downloads {
         let (client, _) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
         let h = opts.headers.unwrap_or_default();
         let hdrs = LinkHeaders::from_options(&h);
-        match probe_request(&client, clean.as_str(), auth.as_ref(), &hdrs).await {
-            Ok(r) => Ok(ProbeResult {
+        match probe_any(&client, clean.as_str(), auth.as_ref(), &hdrs).await {
+            Ok((r, _)) => Ok(ProbeResult {
                 content_type: r.content_type.clone(),
                 name: {
                     let n = opts.name.as_deref().map(sanitize_filename).unwrap_or(r.name);
@@ -480,9 +480,14 @@ impl Downloads {
             self.scoped_client(clean.as_str(), allow_lan).await?
         };
         let h = opts.headers.clone().unwrap_or_default();
-        let reply = probe_request(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h))
+        let (reply, found) = probe_any(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h))
             .await
             .map_err(probe_error)?;
+        // The overlap slices of a share link go to the file's address it was just read to, never to its page.
+        let (slice_url, slice_hdrs) = match &found {
+            Some(d) => (d.url.clone(), LinkHeaders::from_options(&h).for_direct(d)),
+            None => (clean.to_string(), LinkHeaders::from_options(&h)),
+        };
         let bind = NewLinkBind { clean: &clean, final_url: &reply.final_url, auth, opts: &opts, allow_lan, pinned };
 
         if state == State::NeedsLink {
@@ -506,7 +511,7 @@ impl Downloads {
         // download has stopped writing, so slices of the new link are compared with the bytes on disk, off the lock.
         let plan = self.update(id, |rec, live| OverlapPlan::take(rec, live, &reply.info)).flatten();
         let overlap = match &plan {
-            Some(p) => Some(overlap_matches(&client, clean.as_str(), bind.auth.as_ref(), &LinkHeaders::from_options(&h), p).await),
+            Some(p) => Some(overlap_matches(&client, &slice_url, if found.is_some() { None } else { bind.auth.as_ref() }, &slice_hdrs, p).await),
             None => None,
         };
         // The checks took a while. Under one lock: still paused (it may have been resumed), still the same file and

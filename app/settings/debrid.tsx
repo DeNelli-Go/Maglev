@@ -82,6 +82,7 @@ export default function DebridSettings() {
           body={copy.bannerBody}
           actionLabel={copy.bannerAction}
           onAction={() => setOpen(signedOut)}
+          actionBeside
         />
       ) : null}
 

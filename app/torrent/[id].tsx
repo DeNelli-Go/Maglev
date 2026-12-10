@@ -70,7 +70,7 @@ import { MoveSheet } from '../../components/detail/MoveSheet';
 import { useTorrentDetail } from '../../components/detail/useTorrentDetail';
 import { buildMagnet, clockTime, isStreamable, limitText, moveFailure } from '../../components/detail/torrentLabels';
 import { actionsFor, type ErrorAction } from '../../components/detail/errorActions';
-import { addTorrentFilterCopy, banners, empty, existingFilesCopy, notices, playCopy, sortByTypeCopy } from '../../constants/copy';
+import { addTorrentFilterCopy, banners, empty, existingFilesCopy, notices, playCopy, sortByTypeCopy, trackerListCopy } from '../../constants/copy';
 import { deselectVisibleFiles, filterTorrentFiles, selectVisibleFiles, visibleSelectionFlags } from '../../components/add/fileFilter';
 import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { pickPlayFile, playVisible } from '../../components/detail/play';
@@ -433,6 +433,18 @@ export default function TorrentDetailScreen() {
   const limits: TorrentLimits = limitPending ?? { downBps: snap?.downLimitBps ?? 0, upBps: snap?.upLimitBps ?? 0 };
   const limitSummary = limitText(limits);
 
+  // "Stop when done": the torrent's own choice, or Settings. The tap shows at once; the engine's answer replaces it.
+  const stopGlobal = settings.bandwidth.stopWhenDone;
+  // Read at tap time: the sheet can stay open while Settings change, and its callback must not compare with an old value.
+  const stopGlobalRef = useRef(stopGlobal);
+  stopGlobalRef.current = stopGlobal;
+  const [stopPending, setStopPending] = useState<boolean | null | undefined>(undefined);
+  const stopOwn = stopPending !== undefined ? stopPending : (snap?.stopWhenDone ?? null);
+  const stopOn = stopOwn ?? stopGlobal;
+  useEffect(() => {
+    if (stopPending !== undefined && snap && (snap.stopWhenDone ?? null) === stopPending) setStopPending(undefined);
+  }, [stopPending, snap]);
+
   // "resumes HH:MM" on a scheduled pause, when the schedule knows its next boundary.
   const scheduled = snap?.state === 'PAUSED' && snap.pausedBy === 'schedule';
   useEffect(() => {
@@ -605,6 +617,21 @@ export default function TorrentDetailScreen() {
       showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.torrentSaveFailed });
     }
   }, [id, showNotice]);
+
+  const handleStopWhenDone = useCallback(
+    async (on: boolean) => {
+      if (!id) return;
+      // Matching Settings goes back to following them, so a later change in Settings reaches this torrent too.
+      const own = on === stopGlobalRef.current ? null : on;
+      setStopPending(own);
+      const res = await maglevEngine.setTorrentStopWhenDone(id, own);
+      if (!res.ok) {
+        setStopPending(undefined);
+        showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.stopWhenDoneFailed });
+      }
+    },
+    [id, showNotice],
+  );
 
   const handleLimits = useCallback(
     async (next: TorrentLimits) => {
@@ -839,9 +866,11 @@ export default function TorrentDetailScreen() {
   const ruleResume = !btnRunning && btn?.state === 'PAUSED' && canResumeAnyway(btn.pausedBy, blockCtx);
   // A file health tag holds the torrent; the Recheck banner is the way out, not Resume.
   const heldByFiles = snap?.state === 'PAUSED' && isHeldByFiles(snap);
+  // Finished and stopped by "Stop when done": Resume would leave it as it is, so there is no button to press.
+  const doneForGood = snap?.state === 'COMPLETED' && snap.pausedBy === 'seed_limit' && !!snap.finished && stopOn;
   const headerActions = snap ? (
     <>
-      {snap.state === 'CHECKING' || snap.state === 'INITIALIZING' || snap.state === 'MOVING' || heldByFiles || snap.allSkipped ? null : (
+      {snap.state === 'CHECKING' || snap.state === 'INITIALIZING' || snap.state === 'MOVING' || heldByFiles || snap.allSkipped || doneForGood ? null : (
         <IconButton
           icon={btnRunning ? 'pause' : btn?.state === 'ERROR' ? 'retry' : 'play'}
           accessibilityLabel={btnRunning ? 'Pause' : btn?.state === 'ERROR' ? 'Retry' : 'Resume'}
@@ -1045,7 +1074,7 @@ export default function TorrentDetailScreen() {
       ) : null}
       {error ? (
         <View style={styles.block}>
-          <Banner tone="warning" title={banners.detail.updatesPaused.title} body={error} actionLabel="Retry" onAction={retry} />
+          <Banner tone="warning" title={banners.detail.updatesPaused.title} body={error} actionLabel="Retry" onAction={retry} actionBeside />
         </View>
       ) : null}
       {healthBanner ? (
@@ -1080,7 +1109,7 @@ export default function TorrentDetailScreen() {
 
       {/* In Compact the one speed and time line sits inside the card under the bar. */}
       <ProgressCard
-        badge={<StateBadge state={snap.state} label={snap.allSkipped ? ALL_SKIPPED_TEXT : undefined} pausedBy={snap.pausedBy} moveProgress={snap.moveProgress} resumesAt={resumesAt} resolving={resolving} blocks={blockCtx} />}
+        badge={<StateBadge state={snap.state} label={snap.allSkipped ? ALL_SKIPPED_TEXT : undefined} pausedBy={snap.pausedBy} moveProgress={snap.moveProgress} resumesAt={resumesAt} resolving={resolving} blocks={blockCtx} finished={snap.finished} />}
         percent={formatProgressPercent(frac)}
         percentLabel={`${(frac * 100).toFixed(1)} percent`}
         progress={frac}
@@ -1264,12 +1293,12 @@ export default function TorrentDetailScreen() {
         </View>
       ) : null}
       {tab === 'trackers' ? (
-        <View style={styles.block}>
+        <View style={[styles.block, styles.filterRow]}>
+          {trackers.length > 0 ? <Text style={styles.muted}>{trackerListCopy.count(trackers.length)}</Text> : <View />}
           <Button
             label="Add tracker"
             icon="plus"
             variant="secondary"
-            fullWidth
             disabled={moving}
             onPress={() => sendTrk({ type: 'OPEN_ADD', existing: trackers.map((t) => t.url) })}
           />
@@ -1478,6 +1507,7 @@ export default function TorrentDetailScreen() {
         onClose={() => setMoreOpen(false)}
         state={snap.state}
         follow={canFollow ? { on: followed, onChange: setFollowed } : undefined}
+        stopWhenDone={{ on: stopOn, own: stopOwn !== null, onChange: (on) => void handleStopWhenDone(on) }}
         onCopyMagnet={handleCopyMagnet}
         onShareMagnet={handleShareMagnet}
         onSaveTorrent={handleSaveTorrent}

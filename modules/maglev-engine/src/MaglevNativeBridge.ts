@@ -192,7 +192,7 @@ const USER_ACTION_METHODS: readonly string[] = [
   'setIncludedFiles', 'setFilePriorities', 'removeFiles', 'resolveFiles', 'takeOverFiles', 'takeOverDownload', 'cancelTakeOver', 'setHealth', 'scanFileHealth',
   'reannounce', 'addTrackers', 'removeTracker', 'moveStorage',
   // Limits
-  'setGlobalLimits', 'setTorrentLimits', 'setDownloadLimits',
+  'setGlobalLimits', 'setTorrentLimits', 'setTorrentStopWhenDone', 'setDownloadLimits',
   // Link downloads
   'pauseDownload', 'resumeDownload', 'resumeDownloadAnyway', 'resolveExistingDownload', 'retryDownload', 'removeDownload',
   'allowLanHost', 'refreshDownloadUrl',
@@ -214,7 +214,7 @@ export const READ_METHODS: readonly string[] = [
 ];
 const RESTART_ON_NOT_INITIALIZED: ReadonlySet<string> = new Set(USER_ACTION_METHODS);
 
-type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage' | 'audioQuality' | 'audioFormat' | 'mp3Bitrate' | 'shareAction'>>;
+type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage' | 'audioQuality' | 'audioFormat' | 'mp3Bitrate' | 'lyrics' | 'shareAction' | 'embedInVideo'>>;
 
 export class MaglevEngineBridge implements MaglevEngineApi {
   private impl: MaglevEngineApi | null = null;
@@ -1086,6 +1086,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public setTorrentLimits(id: string, limits: TorrentLimits): Promise<EngineResult> {
     return this.route('setTorrentLimits', id, limits);
   }
+  public setTorrentStopWhenDone(id: string, value: boolean | null): Promise<EngineResult> {
+    return this.route('setTorrentStopWhenDone', id, value);
+  }
   public moveStorage(id: string, target: MoveTarget): Promise<EngineResult> {
     return this.route('moveStorage', id, target);
   }
@@ -1272,7 +1275,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     q: string,
     type: 'video' | 'audio',
     soundLanguage: 'original' | 'phone',
-    audio: Pick<VideoSitePrefs, 'audioQuality' | 'audioFormat' | 'mp3Bitrate'> & Partial<Pick<VideoSitePrefs, 'shareAction'>>,
+    audio: Pick<VideoSitePrefs, 'audioQuality' | 'audioFormat' | 'mp3Bitrate'> & Partial<Pick<VideoSitePrefs, 'lyrics' | 'shareAction' | 'embedInVideo'>>,
   ): Promise<void> {
     const quality = q === 'ask' ? 'ask' : `${q}p`;
     const next: VideoSitePrefs = {
@@ -1282,7 +1285,10 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       audioQuality: audio.audioQuality,
       audioFormat: audio.audioFormat,
       mp3Bitrate: audio.mp3Bitrate,
+      // Lyrics are on unless turned off.
+      lyrics: audio.lyrics !== false,
       shareAction: audio.shareAction === 'download' ? 'download' : 'card',
+      embedInVideo: audio.embedInVideo !== false,
     };
     const prev = this.videoPrefs;
     if (
@@ -1293,7 +1299,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       prev.audioQuality === next.audioQuality &&
       prev.audioFormat === next.audioFormat &&
       prev.mp3Bitrate === next.mp3Bitrate &&
-      prev.shareAction === next.shareAction
+      prev.lyrics === next.lyrics &&
+      prev.shareAction === next.shareAction &&
+      prev.embedInVideo === next.embedInVideo
     ) {
       return;
     }

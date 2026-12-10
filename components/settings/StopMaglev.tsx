@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Button, Dialog, ListRow } from '../ui';
+import { Button, ButtonPair, Dialog, ListRow } from '../ui';
 import { Text } from 'react-native';
 import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -47,10 +47,10 @@ export function StopMaglevDialog({ visible, onClose }: { visible: boolean; onClo
       onClose={close}
       title={notificationsCopy.stopConfirmTitle}
       actions={
-        <>
+        <ButtonPair>
           <Button label={failed ? notificationsCopy.stopRetry : notificationsCopy.stopConfirmAction} variant="dangerFilled" fullWidth loading={busy} onPress={() => void stop()} />
           <Button label="Cancel" variant="secondary" fullWidth onPress={close} />
-        </>
+        </ButtonPair>
       }
     >
       <Text style={{ ...type.body, color: failed ? colors.danger : colors.textMuted }}>

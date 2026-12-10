@@ -1,7 +1,6 @@
 package com.maglev.engine.videosites.signin
 
 import android.content.Context
-import android.webkit.CookieManager
 import androidx.webkit.CookieManagerCompat
 import androidx.webkit.WebViewFeature
 import java.text.SimpleDateFormat
@@ -32,10 +31,16 @@ object SignInCookies {
     const val MAX_COOKIES = 500
     private const val HEADER_HTTPONLY = "#HttpOnly_"
 
-    /** True when this WebView can hand out cookies with their attributes. Without it there is no browser source. */
+    /**
+     * True when this WebView can hand out cookies with their attributes. Without it there is no browser source. A phone
+     * with no working WebView has none either (`WebViewSupport`), and then the cookies file is the only source.
+     */
     fun browserSupported(): Boolean = try {
-        WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)
-    } catch (_: Throwable) {
+        // loaded(), not usable(): WebViewFeature loads the WebView in a static setup, and a failure there lasts the process.
+        com.maglev.engine.browser.WebViewSupport.loaded() &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)
+    } catch (t: Throwable) {
+        com.maglev.engine.browser.WebViewSupport.noteBroken(t)
         false
     }
 
@@ -176,7 +181,8 @@ object SignInCookies {
     fun jar(site: String, pageUrl: String? = null): List<Cookie> {
         if (!browserSupported()) throw SignInException(SignInCodes.BROWSER_UNSUPPORTED, site, SignInSource.BROWSER)
         try {
-            val cm = CookieManager.getInstance()
+            val cm = com.maglev.engine.browser.WebViewSupport.cookieManager()
+                ?: throw SignInException(SignInCodes.BROWSER_UNSUPPORTED, site, SignInSource.BROWSER)
             cm.flush()
             val all = ArrayList<Cookie>()
             for (u in urlsFor(site, pageUrl)) {
@@ -267,7 +273,7 @@ object SignInCookies {
         val names = HashSet<String>()
         val touched = LinkedHashSet<String>()
         try {
-            val cm = CookieManager.getInstance()
+            val cm = com.maglev.engine.browser.WebViewSupport.cookieManager() ?: throw IllegalStateException("no WebView")
             val supported = browserSupported()
             for (d in domains.map { it.trim().trimStart('.').lowercase() }.filter { it.isNotEmpty() }) {
                 touched.add(SignInSites.siteOf(d) ?: d)

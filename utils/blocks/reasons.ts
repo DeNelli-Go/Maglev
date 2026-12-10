@@ -117,7 +117,11 @@ export function reasonFor(key: string | null | undefined, ctx: BlockContext = {}
     case 'user':
       return fixed(key, 'Paused', 'Paused', 'You paused this.', null, false);
     case 'seed_limit':
-      return fixed(key, 'Done', 'Done', 'It reached your seeding limit.', null, false);
+      return fixed(key, 'Done', 'Done', 'It finished sharing, as you set it to.', null, false);
+    // The same stop on a torrent that has files to download again (ticked after it finished): not done, and Resume
+    // starts it.
+    case 'seed_limit_more':
+      return fixed(key, 'Paused', 'Paused', 'You added files after it finished. Downloads the new files when there is room.', null, false);
     case 'files_missing':
       return fixed(key, 'Needs your choice', 'Needs your choice', 'Some files were deleted outside Maglev.', null, false);
     case 'files_foreign':

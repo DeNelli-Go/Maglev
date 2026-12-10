@@ -34,7 +34,7 @@ import { friendlyPath, formatLimit } from '../../components/settings/SettingsPar
 import { useFollowToggle } from '../../utils/useFollowToggle';
 import { DownloadMoreSheet } from '../../components/detail/DownloadMoreSheet';
 import { SpeedLimitSheet } from '../../components/detail/SpeedLimitSheet';
-import { Banner, Button, EmptyBlock, IconButton, ListRow, LongName, Screen, Sheet, type ProgressTone } from '../../components/ui';
+import { Banner, Button, ButtonPair, EmptyBlock, IconButton, ListRow, LongName, type ProgressTone, Screen, Sheet } from '../../components/ui';
 import { toneColor } from '../../components/transfers/StatusLine';
 import { ProgressBadge, ProgressCard } from '../../components/detail/ProgressCard';
 import { CompactLine } from '../../components/detail/CompactLine';
@@ -722,8 +722,10 @@ export default function DownloadScreen() {
         subtitle={d.downloaded > 0 ? `This permanently deletes ${formatBytes(d.downloaded)} from your device.` : 'This removes the download.'}
       >
         <View style={styles.stack}>
-          <Button label="Delete" variant="danger" icon="trash" fullWidth onPress={() => removeNow(true)} />
-          <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoveStep('closed')} />
+          <ButtonPair>
+            <Button label="Delete" variant="danger" icon="trash" fullWidth onPress={() => removeNow(true)} />
+            <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoveStep('closed')} />
+          </ButtonPair>
         </View>
       </Sheet>
       <SpeedLimitSheet visible={limitOpen} mode="download" onClose={() => setLimitOpen(false)} limits={{ downBps: limit, upBps: 0 }} onChange={(l) => actions.setLimit(d.id, l.downBps)} />

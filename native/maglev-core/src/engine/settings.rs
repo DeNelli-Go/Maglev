@@ -36,7 +36,17 @@ impl MaglevEngine {
         for h in self.handles() {
             let id = h.info_hash().as_string();
             self.apply_saved_limits(&id, &h);
+            self.apply_no_seed(&id, &h);
         }
+    }
+
+    /// Tells librqbit whether this torrent may upload once it is finished ("Stop when done"). librqbit then
+    /// refuses every piece request from the finishing piece on, so nothing is uploaded while the planner has not
+    /// stopped it yet. Config and metadata are read one after the other, never one inside the other.
+    pub(super) fn apply_no_seed(&self, id: &str, h: &Handle20) {
+        let global = self.config.lock().stop_when_done;
+        let own = self.meta.lock().get(id).and_then(|m| m.stop_when_done);
+        h.set_maglev_no_seed(stops_when_done(own, global));
     }
 
     /// `nativeSetTorrentLimits`: `{"down_bps":u64,"up_bps":u64}`, 0 = no limit. The session-wide limits still apply.
@@ -60,6 +70,38 @@ impl MaglevEngine {
         if let Some(h) = handle {
             h.set_ratelimits(limits_config(limits));
         }
+        Ok(())
+    }
+
+    /// `nativeSetTorrentStopWhenDone`: `true`, `false` or `null` (follow Settings). Saved with the torrent's
+    /// metadata, so it outlives a restart. The pass that follows stops the torrent at once when it is finished and
+    /// the switch now applies; turning it off never starts a stopped torrent (Resume does).
+    pub fn set_torrent_stop_when_done(&self, id: &str, json: &str) -> Result<(), EngineError> {
+        let (id, hash) = Self::parse_id(id)?;
+        let value: Option<bool> = serde_json::from_str(json.trim())
+            .map_err(|_| EngineError::new(ErrorCode::InvalidSource, "The choice couldn't be read"))?;
+        let handle = self.find(hash);
+        {
+            let mut meta = self.meta.lock();
+            if let Some(h) = &handle {
+                if !meta.contains(&id) {
+                    meta.insert(&id, default_meta(h, now_secs()));
+                }
+            }
+            // A new user_gen drops whatever the pass running now planned for this torrent from the old choice.
+            let found = meta.update(&id, |m| {
+                m.stop_when_done = value;
+                m.user_gen = m.user_gen.wrapping_add(1);
+            });
+            if found.is_none() {
+                return Err(EngineError::not_found());
+            }
+        }
+        self.save_meta();
+        if let Some(h) = &handle {
+            self.apply_no_seed(&id, h);
+        }
+        let _ = self.run(OP_TIMEOUT, self.tick_soon());
         Ok(())
     }
 }
@@ -97,12 +139,24 @@ impl MaglevEngine {
         self.downloads.set_max_active(new.max_active_downloads);
         self.debrid.set_settings(debrid_settings(&new));
         self.downloads.set_sort_config(new.sort_by_type.clone());
-        *self.config.lock() = new.clone();
         {
-            let mut m = self.meta.lock();
-            m.data.config = Some(new);
-            m.mark_dirty();
+            // A pass copies the config once and then tells every torrent whether it may upload. Without the tick
+            // lock, a pass that copied the old config could undo the upload refusal set below, and finished
+            // torrents would share until the next pass. Lock order: tick lock, then config, then metadata, as in
+            // a pass. Should a pass hold it past the timeout, the settings still apply and the pass that follows
+            // sets every torrent right.
+            let _tick = self.run(OP_TIMEOUT, self.tick_lock.lock()).ok();
+            *self.config.lock() = new.clone();
+            {
+                let mut m = self.meta.lock();
+                m.data.config = Some(new);
+                m.mark_dirty();
+            }
+            for h in self.handles() {
+                self.apply_no_seed(&h.info_hash().as_string(), &h);
+            }
         }
+        // Saved, and the tags and pass below run, once the tick lock is let go: `set_health` and `tick_soon` take it.
         self.save_meta();
         // Never: a torrent that gave up waiting for peers is released at once. Clearing
         // the tag the same way Keep trying does lets the planner resume it (or restarts a magnet's lookup).

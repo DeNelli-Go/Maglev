@@ -192,8 +192,12 @@ export function useVideoWork(onAllAdded: (q: VideoQueue, sawItAdding: boolean, e
         onAllAddedRef.current(q, wasLive.has(q.id), watched && !wasLive.has(q.id) && !(prev?.ids.has(q.id) ?? false), othersAdding);
       }
     }
+    // A "failed" job whose code is DUPLICATE is left from a build that treated "already in Transfers" as a failure.
+    // It is no failure: forget it (which also takes its notice down), so its red line never stays across restarts.
+    const stale = res.jobs.filter((j) => j.state === 'failed' && j.code === 'DUPLICATE');
+    for (const j of stale) void maglevEngine.videoWorkDismiss(j.id);
     setQueues(res.queues);
-    setJobs(res.jobs);
+    setJobs(stale.length ? res.jobs.filter((j) => !stale.includes(j)) : res.jobs);
   }, [showNotice]);
 
   useFocusEffect(

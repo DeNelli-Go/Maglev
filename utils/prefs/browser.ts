@@ -101,10 +101,20 @@ export interface BrowserPrefs {
   /** The files of a playlist or album start with their place in the list ("01 - Title"). On by default. */
   playlistNumbering: boolean;
   /**
+   * Find a song's words for an MP3, Opus or M4A save, write them into the file and as a `.lrc` next to it. On by
+   * default; a missing or non-boolean value reads as on. Kotlin reads it when the download is added.
+   */
+  lyrics: boolean;
+  /**
    * What sharing one video link does: open the Quick card, or start the download at once with the defaults above.
    * Kotlin reads it in the share activity with no JS running. A missing or unknown value reads as the card.
    */
   shareAction: ShareAction;
+  /**
+   * Put the title, channel, date, description, cover, chapters and chosen subtitles inside a video saved from a video
+   * site. On by default; a missing or non-boolean value reads as on. Kotlin reads it (see setVideoSitePrefs).
+   */
+  embedInVideo: boolean;
   /** Refuse cookies set by other sites than the one in the address bar. Read by the browser view. */
   blockThirdPartyCookies: boolean;
   /** Try the https:// address of an http:// page first. Read by the browser view. */
@@ -189,9 +199,11 @@ export function defaultBrowserPrefs(): BrowserPrefs {
     audioQuality: 'best',
     audioFormat: 'best',
     mp3Bitrate: 'variable',
+    lyrics: true,
     playlistFolders: true,
     playlistNumbering: true,
     shareAction: 'card',
+    embedInVideo: true,
     blockThirdPartyCookies: true,
     httpsFirst: true,
     globalPrivacyControl: true,
@@ -282,9 +294,11 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     audioQuality: (AUDIO_QUALITIES as readonly unknown[]).includes(o.audioQuality) ? (o.audioQuality as AudioQualityPref) : d.audioQuality,
     audioFormat: (AUDIO_FORMATS as readonly unknown[]).includes(o.audioFormat) ? (o.audioFormat as AudioFormatPref) : d.audioFormat,
     mp3Bitrate: (MP3_BITRATES as readonly unknown[]).includes(o.mp3Bitrate) ? (o.mp3Bitrate as Mp3BitratePref) : d.mp3Bitrate,
+    lyrics: o.lyrics !== false,
     playlistFolders: o.playlistFolders !== false,
     playlistNumbering: o.playlistNumbering !== false,
     shareAction: (SHARE_ACTIONS as readonly unknown[]).includes(o.shareAction) ? (o.shareAction as ShareAction) : d.shareAction,
+    embedInVideo: o.embedInVideo !== false,
     blockThirdPartyCookies: o.blockThirdPartyCookies !== false,
     httpsFirst: o.httpsFirst !== false,
     globalPrivacyControl: o.globalPrivacyControl !== false,

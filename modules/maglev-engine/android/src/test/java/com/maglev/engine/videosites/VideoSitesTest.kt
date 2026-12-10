@@ -13,6 +13,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoSitesTest {
+    @Test fun anAnonymousYoutubeReadWithTheEngineLeavesOutTheSlowTvClient() {
+        val opt = "youtube:player_client=default,-tv_samsung"
+        for (url in listOf(
+            "https://www.youtube.com/watch?v=abc",
+            "https://youtu.be/abc",
+            "https://music.youtube.com/watch?v=abc",
+            "https://www.youtube.com/shorts/abc",
+            "https://www.youtube-nocookie.com/embed/abc",
+        )) {
+            assertEquals(url, opt, VideoSites.playerClientOption(url, signedIn = false, engine = true))
+            // Signed in, or no working engine: yt-dlp's own default list.
+            assertNull(url, VideoSites.playerClientOption(url, signedIn = true, engine = true))
+            assertNull(url, VideoSites.playerClientOption(url, signedIn = false, engine = false))
+        }
+        assertNull(VideoSites.playerClientOption("https://vimeo.com/123", signedIn = false, engine = true))
+    }
+
     @Test fun aBrowserCookiesFileIndexesItsDottedDomains() {
         val tab = "\t"
         val text = "# Netscape HTTP Cookie File\n" +
@@ -85,7 +102,8 @@ class VideoSitesTest {
         assertEquals("T", out.getString("title"))
         assertFalse(out.has("thumbnail"))
         assertEquals("x", out.getString("uploader"))
-        assertFalse(out.has("description"))
+        // Kept, cut short, for the saved video's description tag.
+        assertEquals("long text", out.getString("description"))
         val f = out.getJSONArray("formats").getJSONObject(0)
         assertEquals(720, f.getInt("height"))
         assertFalse(f.has("fragments"))

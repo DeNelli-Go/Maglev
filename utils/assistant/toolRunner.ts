@@ -128,6 +128,12 @@ function plainEngineError(code: string): string {
     case 'CHANGED_WHILE_DOWNLOADING': return 'The file on the server changed while it was downloading. Download it again.';
     case 'HTTP_STATUS': return 'The server refused the download.';
     case 'NOT_A_FILE': return 'That link is a web page, not a file.';
+    case 'SHARE_PRIVATE': return 'That file is private. Its owner has to share it with anyone who has the link.';
+    case 'SHARE_QUOTA': return 'Google says too many people downloaded this today. Try later.';
+    case 'SHARE_NOT_A_FILE': return 'That is a Google Docs, Sheets, Slides or Forms file, not a download.';
+    case 'SHARE_FOLDER': return 'That link is a folder. Share a link to each file instead.';
+    case 'SHARE_GONE': return 'That file was deleted, or the link is wrong.';
+    case 'SHARE_CHANGED': return "Maglev couldn't find the file on that page. Try again later.";
     case 'CHECKSUM_MISMATCH': return "The file didn't match its checksum.";
     default: return 'Something went wrong.';
   }
@@ -1475,7 +1481,8 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       case 'battery': return { plain: 'Battery is low.', fixes: ['Charge the phone', 'Change the battery cutoff'] };
       case 'charging_only': return { plain: 'Waiting for the charger.', fixes: ['Plug in the charger'] };
       case 'schedule': return { plain: 'Paused by your schedule.', fixes: ['Change the schedule'] };
-      case 'seed_limit': return { plain: 'Finished sharing to your limit.', fixes: [] };
+      case 'seed_limit': return { plain: 'Finished sharing, as you set it to.', fixes: [] };
+      case 'seed_limit_more': return { plain: 'Files were added after it finished.', fixes: ['Resume'] };
       case 'fgs_timeout': return { plain: 'Android stopped the background service.', fixes: ['Resume'] };
       case 'network_unvalidated': return { plain: 'Connected, but the network has no internet. A sign-in page may be blocking it.', fixes: ['Sign in to the network'] };
       case 'vpn_required': return { plain: 'VPN-only is on and no VPN is connected.', fixes: ['Connect the VPN', 'Turn off VPN-only'] };
@@ -1524,7 +1531,11 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       return succeed({ id: handle, cause: code, plain: plainEngineError(code), fixes, facts });
     }
     if (snap.health && snap.health !== 'no_peers') return succeed({ id: handle, cause: snap.health, ...pauseCopy(snap.health), facts });
-    if (snap.pausedBy) return succeed({ id: handle, cause: snap.pausedBy, ...pauseCopy(snap.pausedBy), facts });
+    if (snap.pausedBy) {
+      // A seed-limit stop with files ticked since it finished is not done: Resume downloads them.
+      const key = snap.pausedBy === 'seed_limit' && snap.finished === false ? 'seed_limit_more' : snap.pausedBy;
+      return succeed({ id: handle, cause: snap.pausedBy, ...pauseCopy(key), facts });
+    }
     if (snap.health === 'no_peers' || (snap.state === 'DOWNLOADING' && snap.peersLive === 0 && snap.downBps === 0 && !snap.finished)) {
       return succeed({ id: handle, cause: 'no_peers', ...pauseCopy('no_peers'), facts });
     }

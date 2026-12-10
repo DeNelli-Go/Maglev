@@ -588,6 +588,11 @@ impl Downloads {
                         self.dispatch(&id, Event::NotAFile);
                         return;
                     }
+                    // A stream is never a share link; kept so every way a probe ends is handled.
+                    Err(ProbeFail::Share(p, _)) => {
+                        self.dispatch(&id, Event::ShareRefused(p.dl_error()));
+                        return;
+                    }
                 }
             }
         }
@@ -639,6 +644,10 @@ impl Downloads {
                     }
                     ProbeFail::Enospc => {
                         self.dispatch(&id, Event::Enospc);
+                        return;
+                    }
+                    ProbeFail::Share(p, _) => {
+                        self.dispatch(&id, Event::ShareRefused(p.dl_error()));
                         return;
                     }
                     ProbeFail::Stream(e) => {

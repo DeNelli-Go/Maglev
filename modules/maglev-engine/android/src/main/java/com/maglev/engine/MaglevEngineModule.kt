@@ -14,6 +14,7 @@ import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
 import com.maglev.engine.browser.StreamLinkRefresh
 import com.maglev.engine.browser.TabStates
+import com.maglev.engine.browser.WebViewSupport
 import com.maglev.engine.debrid.debridFunctions
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.network.NetworkWatcher
@@ -236,8 +237,19 @@ class MaglevEngineModule : Module() {
                 com.maglev.engine.storage.ViewPng.clean(it)
             }
             EngineHost.emitter = { name, body -> sendEvent(name, body) }
+            // Learn early whether this phone has a working WebView, on the main thread (the only place a first WebView
+            // load is safe), so the browser screen usually knows before it mounts a view that would need one.
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                try {
+                    WebViewSupport.probe()
+                } catch (t: Throwable) {
+                    android.util.Log.w("MaglevWebView", "early WebView check skipped: ${t.javaClass.simpleName}")
+                }
+            }
             FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
-            context?.let { FilterStore.warm(it) }
+            // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
+            // browser first opens.
+            context?.let { FilterStore.warmAtStart(it) }
         }
 
         OnDestroy {
@@ -523,6 +535,9 @@ class MaglevEngineModule : Module() {
         AsyncFunction("setTorrentLimits") { id: String, limits: Map<String, Any?>, promise: Promise ->
             engine(promise) { EngineHost.setTorrentLimits(id, limits) }
         }
+        AsyncFunction("setTorrentStopWhenDone") { id: String, value: Boolean?, promise: Promise ->
+            engine(promise) { EngineHost.setTorrentStopWhenDone(id, value) }
+        }
         AsyncFunction("moveStorage") { id: String, target: Map<String, Any?>, promise: Promise ->
             // Probes the disk and may read free space, so keep it off the serialized engine thread.
             io(promise) { EngineHost.moveStorage(id, target) }
@@ -726,7 +741,57 @@ class MaglevEngineModule : Module() {
         // Cookies the shared WebView jar holds for a URL ("a=1; b=2"), or "" when none.
         // CookieManager.getCookie includes HttpOnly cookies such as cf_clearance.
         AsyncFunction("getCookies") { url: String, promise: Promise ->
-            promise.resolve(runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull() ?: "")
+            promise.resolve(WebViewSupport.cookies(url))
+        }
+
+        // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
+        // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
+        Function("webViewAvailable") { WebViewSupport.available(context) }
+
+        // Asks the WebView again on the main thread, even after a kept load failure, so turning the WebView's app back
+        // on and returning to Maglev brings the browser back without closing the app. Resolves the fresh answer.
+        AsyncFunction("recheckWebView") { promise: Promise ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                val ok = try {
+                    val was = WebViewSupport.loadedNow()
+                    WebViewSupport.recheck().also { now ->
+                        // The start skipped the private-profile sweep while the WebView didn't load. No browser view could
+                        // exist until now, so the profiles of earlier sessions can go before the first one is made.
+                        if (now && !was) PrivateProfiles.sweep()
+                    }
+                } catch (_: Throwable) {
+                    false
+                }
+                promise.resolve(ok)
+            }
+        }
+
+        // "none", "ready" or "busy": whether only a new process can bring the browser back, and whether one can start now.
+        Function("webViewRestartState") { context?.let { WebViewSupport.restartState(it) } ?: "none" }
+
+        // Ends this process and opens Maglev again, only while nothing runs (WebViewSupport.restartApp). Resolves
+        // {ok: false, code: "BUSY"} when downloads run, {ok: false, code: "FAILED"} when the restart couldn't start.
+        AsyncFunction("restartMaglev") { promise: Promise ->
+            val c = context
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (c != null && WebViewSupport.restartState(c) == "busy") {
+                    promise.resolve(mapOf("ok" to false, "code" to "BUSY"))
+                } else {
+                    val started = c != null && try {
+                        WebViewSupport.restartApp(c, appContext.currentActivity)
+                    } catch (t: Throwable) {
+                        android.util.Log.w("MaglevWebView", "restart failed: ${t.javaClass.simpleName}")
+                        false
+                    }
+                    if (!started) promise.resolve(mapOf("ok" to false, "code" to "FAILED"))
+                }
+            }
+        }
+
+        // Opens the system page of Chrome or Android System WebView (whichever is installed), else the list of apps.
+        AsyncFunction("openWebViewSettings") { promise: Promise ->
+            val c = context
+            promise.resolve(c != null && WebViewSupport.openSettings(c))
         }
 
         // The browser's sign-in for a pasted link: {Cookie, User-Agent}, or {} when the jar holds no cookie for that exact
@@ -754,7 +819,7 @@ class MaglevEngineModule : Module() {
             }
             // Then the page-path pass below, which also reaches cookies on the directories of each link's own path.
             runCatching {
-                val cm = android.webkit.CookieManager.getInstance()
+                val cm = WebViewSupport.cookieManager() ?: return@runCatching
                 for (url in urls) {
                     val parsed = Uri.parse(url)
                     val host = parsed.host ?: continue
@@ -862,7 +927,7 @@ class MaglevEngineModule : Module() {
         View(MaglevBrowserView::class) {
             Events("onPage", "onFound", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
-                "onReloadState", "onBlockedPage", "onLoadError")
+                "onReloadState", "onBlockedPage", "onLoadError", "onNoWebView")
 
             Prop("url") { view: MaglevBrowserView, url: String -> view.setUrl(url) }
             Prop("urlSource") { view: MaglevBrowserView, source: String -> view.setUrlSource(source) }

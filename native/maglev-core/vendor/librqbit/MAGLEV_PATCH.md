@@ -467,3 +467,22 @@ after, on a torrent the old build had paused without saving).
   with at least one new piece. The save is the same async snapshot to the flusher task.
 - `src/maglev_diag.rs` re-exports `bitv_flush_due` and both limits. Test (in maglev-core, which can run librqbit's code but
   not its tests): `peer_diag::tests::bitfield_is_saved_by_size_or_every_few_seconds`.
+
+## No upload after finishing, for "Stop when done" (hunk 33)
+
+Why: Maglev's planner stops a finished torrent with "Stop when done" on, but it runs about once a second and can wait
+longer on its own lock (a move, a recheck). Peers that already had the torrent unchoked would keep pulling pieces in that
+gap. The user asked for nothing to be uploaded once the download is complete, so librqbit itself refuses from the
+finishing piece on.
+
+- `src/torrent_state/mod.rs` (struct `ManagedTorrentShared`): new field `maglev_no_seed: AtomicBool`; `impl ManagedTorrent`:
+  `set_maglev_no_seed(bool)` and `maglev_no_seed()`. Kept in the shared state, so it holds across pause and live.
+- `src/session.rs` (the only constructor of `ManagedTorrentShared`): `maglev_no_seed: Default::default()` (off).
+- `src/torrent_state/live/mod.rs`: `TorrentStateLive::maglev_no_seed_now()` = flag && `is_finished()` (the flag is read
+  first, so a seeding torrent never takes the piece lock for this). `PeerHandler::maglev_upload_allowed` is false while it
+  holds: no unchoke for a peer that connects after, and the writer's guard (`peer_connection.rs`, the
+  `ReadChunkRequest` arm added for mobile peers) drops any chunk queued before. `on_download_request` drops the request.
+
+Behaviour notes: downloading is untouched, and so is upload while the torrent is still downloading (`is_finished` is
+false). A chunk the writer is already sending when the last piece is verified can still go out. Maglev sets the flag when a
+torrent is added, re-added or restored at start, when the setting or the torrent's own choice changes, and on every pass.

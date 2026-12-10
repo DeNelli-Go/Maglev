@@ -18,6 +18,7 @@ import {
   type FoundItem,
   maglevEngine,
   type MaglevBrowserRef,
+  useWebViewAvailable,
 } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
@@ -26,10 +27,11 @@ import { haptic } from '../constants/haptics';
 import { bookmarkCopy } from '../constants/bookmarkCopy';
 import { addressCopy, banners, browserTabs, empty, findCopy, foundTray, historyCopy, notices, pageMenuCopy, RELINK, siteSheetCopy, torrentLinkCopy } from '../constants/copy';
 import { PixelIcon } from '../components/PixelIcon';
-import { Banner, Button, Dialog, EmptyBlock, IconActionRow, IconButton, ListRow, PressableScale, ProgressBar, Sheet, TextField, type TextFieldRef, Toggle } from '../components/ui';
+import { Banner, Button, ButtonPair, Dialog, EmptyBlock, IconActionRow, IconButton, ListRow, PressableScale, ProgressBar, Sheet, TextField, type TextFieldRef, Toggle } from '../components/ui';
 import { FoundTray } from '../components/browser/FoundTray';
 import { PageSlot, TabWebView, type PageSlotName, type TabHandlers } from '../components/browser/TabWebView';
 import { TabPlaceholder } from '../components/browser/TabPlaceholder';
+import { NoWebView } from '../components/browser/NoWebView';
 import { TabSwitcher } from '../components/browser/TabSwitcher';
 import { GroupStrip } from '../components/browser/GroupStrip';
 import { GroupSheet } from '../components/browser/GroupSheet';
@@ -150,8 +152,18 @@ function normalSite(raw: string): string | null {
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(site) ? site : null;
 }
 
+/**
+ * The browser route. A phone with no working WebView gets a plain screen instead: the native view can't be made there,
+ * and mounting it would close Maglev.
+ */
+export default function BrowserRoute({ inTab = false }: { inTab?: boolean }) {
+  const hasWebView = useWebViewAvailable();
+  if (!hasWebView) return <NoWebView inTab={inTab} />;
+  return <BrowserScreen inTab={inTab} />;
+}
+
 /** inTab: shown inside the tab bar, which already pads for the system navigation area, so the bottom inset is skipped. */
-export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
+function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const { colors, dark } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
@@ -1573,7 +1585,15 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           page in the column, not over it: a page's own heading would draw on top of an overlay. */}
       {relink.target ? (
         <View style={styles.relinkBanner}>
-          <Banner tone="info" title={RELINK.waitingBanner(relink.target.download.name)} actionLabel="Cancel" onAction={() => relink.end(false)} testID="relink-banner" />
+          <Banner
+            tone="info"
+            title={RELINK.waitingTitle}
+            body={RELINK.waitingBody(relink.target.download.name)}
+            actionLabel="Cancel"
+            onAction={() => relink.end(false)}
+            actionBeside
+            testID="relink-banner"
+          />
         </View>
       ) : null}
       <View style={styles.body} onLayout={(e: LayoutChangeEvent) => (pageWidth.value = e.nativeEvent.layout.width)}>
@@ -1963,10 +1983,10 @@ export default function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         onClose={() => setClearSiteOpen(false)}
         title={browserTabs.thisPage.clearSiteTitle}
         actions={
-          <>
+          <ButtonPair>
             <Button label={browserTabs.thisPage.clearSiteAction} variant="danger" fullWidth onPress={() => void clearSiteData()} />
             <Button label="Cancel" variant="secondary" fullWidth onPress={() => setClearSiteOpen(false)} />
-          </>
+          </ButtonPair>
         }
       >
         <Text style={styles.dialogBody}>{browserTabs.thisPage.clearSiteBody(pageHost)}</Text>

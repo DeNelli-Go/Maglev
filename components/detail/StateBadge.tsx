@@ -18,15 +18,17 @@ interface Props {
   resolving?: { peersSeen: number | null; secs: number } | null;
   /** Replaces the state's own words, for example "All files skipped". */
   label?: string;
+  /** The engine's finished flag: a paused seed-limit stop that is not finished reads as paused. */
+  finished?: boolean;
 }
 
-export function StateBadge({ state, pausedBy, moveProgress, resumesAt, resolving, blocks, label }: Props) {
+export function StateBadge({ state, pausedBy, moveProgress, resumesAt, resolving, blocks, label, finished }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const tint = stateColor(state, colors);
   return (
     <View style={[styles.badge, { borderColor: tint, backgroundColor: alpha(tint, 0.12) }]}>
-      <Text style={[styles.text, { color: tint }]}>{label ?? stateLabel(state, pausedBy, { moveProgress, resumesAt, resolving, blocks })}</Text>
+      <Text style={[styles.text, { color: tint }]}>{label ?? stateLabel(state, pausedBy, { moveProgress, resumesAt, resolving, blocks, finished })}</Text>
     </View>
   );
 }

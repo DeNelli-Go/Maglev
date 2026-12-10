@@ -90,6 +90,8 @@ export interface TorrentTelemetry {
   /** Per-torrent limits in bytes per second. 0 or undefined = no limit. */
   downLimitBps?: number;
   upLimitBps?: number;
+  /** This torrent's own "Stop when done" choice. Null or undefined follows Settings. */
+  stopWhenDone?: boolean | null;
   /** 0 to 1 while MOVING, otherwise null or undefined. */
   moveProgress?: number | null;
   /** Null or undefined when the torrent is healthy. */
@@ -286,6 +288,13 @@ export type EngineErrorCode =
   | 'STREAM_LIVE'
   | 'STREAM_UNSUPPORTED'
   | 'MUX_FAILED'
+  /** Google Drive, MediaFire and OneDrive share links: private, Drive's quota, a Docs file, a folder, deleted, a page Maglev can't read. */
+  | 'SHARE_PRIVATE'
+  | 'SHARE_QUOTA'
+  | 'SHARE_NOT_A_FILE'
+  | 'SHARE_FOLDER'
+  | 'SHARE_GONE'
+  | 'SHARE_CHANGED'
   /** Video sites (prototype). */
   | 'SITE_NOT_SUPPORTED'
   | 'SITE_NEEDS_LOGIN'
@@ -312,6 +321,8 @@ export type EngineErrorCode =
   | 'SITE_NO_FORMAT'
   /** The read failed while the yt-dlp that came with the app still runs: Update now. */
   | 'VIDEO_SITES_OUTDATED'
+  /** A YouTube read failed because the JavaScript engine the app ships doesn't run on this phone. */
+  | 'SITE_JS_ENGINE_FAILED'
   /** Video-site reads (1.3). Messages and actions: `utils/videoSites.ts` (`VIDEO_SITE_MESSAGES`, `videoSiteErrorAction`). */
   | 'SITE_STREAM_ONLY'
   | 'SITE_PROTECTED'
@@ -422,6 +433,8 @@ export interface NativeConfig {
   upload_limit_bps: number;
   seed_ratio_limit: number;
   seed_time_limit_mins: number;
+  /** "Stop when done": a finished torrent stops instead of seeding. Live, no restart. */
+  stop_when_done: boolean;
   /** Seconds to wait for peers before `no_peers`; 0 = never. */
   peer_timeout_secs: number;
   proxy_url: string | null;
@@ -500,6 +513,8 @@ export interface Snapshot {
   /** 0 = no per-torrent limit. */
   downLimitBps: number;
   upLimitBps: number;
+  /** This torrent's own "Stop when done" choice; null (or absent from older engines) follows Settings. */
+  stopWhenDone?: boolean | null;
   /** 0 to 1, non-null only while MOVING. */
   moveProgress: number | null;
   /** Why the torrent is stopped by its own condition. Null when healthy. `files_missing`, `files_foreign` and `files_mismatch` mean it needs your choice. */
@@ -761,8 +776,16 @@ export interface GovernanceConfig {
   audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
   /** The MP3 rate when the format is MP3. Saved for Kotlin. */
   mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
+  /** Lyrics: find a song's words for an MP3, Opus or M4A save. Saved by `QuickSharePrefs` as `lyrics`; nothing saved reads as on. */
+  lyrics?: boolean;
   /** What sharing one video link does: `card` (the Quick card) or `download` (start at once with the defaults). Saved by `QuickSharePrefs` as `share_action`. */
   shareAction?: 'card' | 'download';
+  /**
+   * "Put subtitles, cover and chapters in the video" (Settings → Video sites, on by default): a video saved from a video
+   * site carries its title, channel, date, description, cover, chapters and chosen subtitles inside the MP4. Kotlin reads
+   * it when a download with `videoTags` is added and when its video is joined.
+   */
+  embedInVideo?: boolean;
   /** Parts setting (1 to 32): the connection count for a download added with no `segments`. Saved for Kotlin. */
   downloadParts?: number;
   /** Video stream chunks setting (1 to 12): chunks fetched at once for a stream added with no `streamChunks`. Saved for Kotlin. */
@@ -798,7 +821,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED' | 'SHARE_PRIVATE' | 'SHARE_QUOTA' | 'SHARE_NOT_A_FILE' | 'SHARE_FOLDER' | 'SHARE_GONE' | 'SHARE_CHANGED'
   >;
   message: string;
   httpStatus?: number | null;
@@ -1074,6 +1097,20 @@ export interface StreamProbe {
   audioTracks: StreamAudioTrack[];
 }
 
+/**
+ * What a saved video carries inside its MP4 (`DownloadOptions.videoTags`). Every field is optional; empty ones are left
+ * out. `date` is `YYYY-MM-DD`; the description is cut to 255 bytes in the file; at most 255 chapters, each title at most
+ * 255 bytes; `thumbnail` is an https link Kotlin fetches for the cover.
+ */
+export interface VideoTags {
+  title?: string;
+  artist?: string;
+  date?: string;
+  description?: string;
+  chapters?: { startMs: number; title: string }[];
+  thumbnail?: string;
+}
+
 export interface DownloadOptions {
   name?: string | null;
   folder?: string | null;
@@ -1154,8 +1191,27 @@ export interface DownloadOptions {
   /** Written into an M4A as its album and track number (1 to 65535), when given. */
   audioAlbum?: string;
   audioTrack?: number;
+  /**
+   * The site's own subtitle track (its language code) to try first as the song's lyrics, when the Lyrics setting is
+   * on: one in the video's own language (`lyricsCaptionsOf`). Kotlin only; never sent to Rust.
+   */
+  lyricsCaptions?: string;
+  /** The song's name as the read gives it (yt-dlp's `track`): with `lyricsArtist`, LRCLIB's first question. Kotlin only. */
+  lyricsTrack?: string;
+  /** The song's performers as the read names them (never the uploader): a music signal for lyrics. Kotlin only. */
+  lyricsArtist?: string;
+  /** The lead performer (the first of yt-dlp's `artists`, else `artist` up to "feat."): LRCLIB's second and third question. Kotlin only. */
+  lyricsLead?: string;
+  /** True for a read with your account, a video that is not public, or a placeholder song name or artist (`lyricsUnnamedOf`): no lyrics service is asked. Kotlin only. */
+  lyricsPrivate?: boolean;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
+  /**
+   * What a video from a video site carries inside its MP4 once its video and sound are joined (or its stream rewrapped):
+   * Kotlin keeps it and fetches the thumbnail when the download is added; the engine never sees it. Ignored while
+   * "Put subtitles, cover and chapters in the video" is off. The subtitles asked for with `videoSitesSubtitles` go in too.
+   */
+  videoTags?: VideoTags;
   /** Override sort-by-type for this add. Absent follows settings unless folder is set. */
   sort?: boolean;
   /** Custom folder name override for the sorted subfolder when already previewed. */
@@ -1416,6 +1472,8 @@ export interface MaglevEngineApi {
   // Scheduler and feeds
   /** 0 means no limit. Only error: NOT_FOUND. */
   setTorrentLimits(id: string, limits: TorrentLimits): Promise<EngineResult>;
+  /** "Stop when done" for one torrent: true, false, or null to follow Settings. A finished torrent it now applies to stops at once. Only error: NOT_FOUND. */
+  setTorrentStopWhenDone(id: string, value: boolean | null): Promise<EngineResult>;
   /** Returns at once; the move runs in the engine and shows as state MOVING. */
   moveStorage(id: string, target: MoveTarget): Promise<EngineResult>;
   /** Opens the stream in a player chooser. UNSUPPORTED when no player is installed. */

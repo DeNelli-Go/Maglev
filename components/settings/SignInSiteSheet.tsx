@@ -7,7 +7,7 @@ import { useMaglevEngine } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { signInCopy } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
-import { Button, Dialog, Sheet } from '../ui';
+import { Button, ButtonPair, Dialog, Sheet } from '../ui';
 import { SiteStatusLine } from './SiteStatusLine';
 import { openSignInTab, signInStatusLabel } from '../../utils/signIn';
 import { SIGN_IN_SETTINGS_FAILED, isSignInWarning } from '../../utils/signInSettings';
@@ -107,8 +107,25 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
         title={signInCopy.removeTitle(shown)}
         actions={
           <>
-            <Button label={signInCopy.removeKeep} variant="secondary" fullWidth disabled={busy} onPress={() => stop(false)} />
-            <Button label={signInCopy.removeSignOut} variant="danger" fullWidth disabled={busy} onPress={() => stop(true)} />
+            {/* Sign out too is the main action (right); its caption under the pair says what it also does. */}
+            <ButtonPair>
+              <Button
+                label={signInCopy.removeSignOut}
+                accessibilityLabel={signInCopy.removeSignOutLabel}
+                variant="danger"
+                fullWidth
+                disabled={busy}
+                onPress={() => stop(true)}
+              />
+              <Button
+                label={signInCopy.removeKeep}
+                accessibilityLabel={signInCopy.removeKeepLabel}
+                variant="secondary"
+                fullWidth
+                disabled={busy}
+                onPress={() => stop(false)}
+              />
+            </ButtonPair>
             <Text style={s.caption}>{shown === 'youtube.com' ? signInCopy.removeSignOutCaptionGoogle : signInCopy.removeSignOutCaption(shown)}</Text>
             <Button label={signInCopy.cancel} variant="ghost" fullWidth onPress={close} />
           </>

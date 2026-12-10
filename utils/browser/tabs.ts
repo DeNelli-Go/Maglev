@@ -450,12 +450,14 @@ export function moveInGroup(s: TabsState, tabId: string, to: number): TabsState 
 
 /**
  * The tabs a sideways swipe on the address bar moves among, in strip order. Inside a group: that group's tabs, so a
- * swipe never leaves it. Outside: the tabs in no group, newest first, so a swipe never drops you into a group.
+ * swipe never leaves it. Outside: the tabs in no group, in creation order, so a swipe never drops you into a group.
+ * Both cases put newer tabs to the right, like Chrome: swiping left (finger moving left) reaches the newer tab.
+ * The Tabs list is the only place that shows newest first.
  */
 export function swipeStrip(s: TabsState): Tab[] {
   const g = getGroup(s, getTab(s, s.activeId)?.group);
   if (g) return groupTabs(s, g.id);
-  return switcherOrder(s).filter((t) => !getGroup(s, t.group));
+  return s.tabs.filter((t) => !getGroup(s, t.group));
 }
 
 /** The group of the tab on screen, or null. The bottom strip shows exactly while this is not null. */
