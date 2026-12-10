@@ -2349,6 +2349,7 @@ export const refreshCopy = {
   /** Spoken by the screen reader when a refresh starts and when it has finished. */
   refreshing: 'Refreshing',
   refreshed: 'Refreshed',
+  failed: "Couldn't refresh. Try again.",
 };
 
 /** A torrent whose downloaded files were deleted outside Maglev: the card says how many are gone, never "Done". */

@@ -105,8 +105,31 @@ type ScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
  */
 function RefreshScroll(props: React.ComponentProps<typeof GestureScrollView>) {
   const pull = useContext(PullContext);
-  const { onScroll, onScrollEndDrag, onMomentumScrollEnd } = props;
+  const { onScroll, onScrollEndDrag, onMomentumScrollEnd, onLayout, onContentSizeChange } = props;
   const atTop = pull?.atTop;
+  // A list that fits its viewport is at its top whatever offset was read last: when rows are removed the list can clamp
+  // back to 0 without a scroll event, and the pull would stay off until the next drag.
+  const viewH = useRef(0);
+  const contentH = useRef(0);
+  const markFits = useCallback(() => {
+    if (atTop && viewH.current > 0 && contentH.current <= viewH.current + 0.5) atTop.value = true;
+  }, [atTop]);
+  const handleLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      viewH.current = e.nativeEvent.layout.height;
+      markFits();
+      onLayout?.(e);
+    },
+    [markFits, onLayout],
+  );
+  const handleContentSize = useCallback(
+    (cw: number, ch: number) => {
+      contentH.current = ch;
+      markFits();
+      onContentSizeChange?.(cw, ch);
+    },
+    [markFits, onContentSizeChange],
+  );
   const handleScroll = useCallback(
     (e: ScrollEvent) => {
       if (atTop) atTop.value = e.nativeEvent.contentOffset.y <= 0.5;
@@ -135,6 +158,10 @@ function RefreshScroll(props: React.ComponentProps<typeof GestureScrollView>) {
       onScroll={handleScroll}
       onScrollEndDrag={handleDragEnd}
       onMomentumScrollEnd={handleFlingEnd}
+      onLayout={handleLayout}
+      onContentSizeChange={handleContentSize}
+      // The list's own throttle can skip the offset that reaches the top; read every frame here.
+      scrollEventThrottle={16}
       requireToFail={pull?.pan}
       overScrollMode="never"
     />
@@ -154,7 +181,8 @@ export const renderRefreshScroll = (props: ScrollViewProps) => <RefreshScroll {.
  * and one word. The pull math runs on the UI thread; React only hears about the arm, the hold and the end.
  *
  * A screen reader cannot pull, so while one is on a Refresh button sits above the list. It opens the same band, and
- * the start and the end of every refresh are spoken.
+ * the start and the end of every refresh are spoken. The list's frame also carries a Refresh action for any other
+ * assistive service. `onRefresh` rejects or resolves `false` when the refresh failed, and that is spoken too.
  */
 export function RefreshTrain({ onRefresh, children }: { onRefresh: () => Promise<unknown> | void; children: ReactNode }) {
   const { colors } = useTheme();
@@ -209,9 +237,12 @@ export function RefreshTrain({ onRefresh, children }: { onRefresh: () => Promise
     if (still.value) {
       off.value = 0;
       done();
+      scheduleOnRN(endBusy);
     } else {
+      // The inset stays until the list is back up, so its last row is not clipped while the band closes.
       off.value = withTiming(0, { duration: REFRESH_COLLAPSE_MS, easing: easeOut }, (fin) => {
         if (fin) done();
+        scheduleOnRN(endBusy);
       });
     }
     scheduleOnRN(clearHold);
@@ -222,8 +253,20 @@ export function RefreshTrain({ onRefresh, children }: { onRefresh: () => Promise
     settledRef.current = false;
     setSettled(false);
     setArmed(false);
+  }
+  function endBusy() {
     setBusy(false);
   }
+  // A refresh that ended without the band ever holding (the button pressed while the strip was still moving, so it
+  // never opened). The sprint, the crossing and a hold still on its way close the band themselves, and a collapse
+  // drops the inset when it ends; in any other phase nothing will, so the inset goes now.
+  const endUnheld = useCallback(() => {
+    'worklet';
+    const ph = phase.value;
+    if (ph === SPRINT || ph === CROSS || ph === HOLD || ph === COLLAPSE) return;
+    scheduleOnRN(endBusy);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Shown from the start of a refresh with motion off, or when the crossing ends first.
   function hold() {
     if (!liveRef.current) {
@@ -261,12 +304,16 @@ export function RefreshTrain({ onRefresh, children }: { onRefresh: () => Promise
       pending = Promise.reject(e);
     }
     pending
-      .then(() => AccessibilityInfo.announceForAccessibility(refreshCopy.refreshed))
-      .catch(() => {})
+      .then(
+        (res) => res !== false,
+        () => false,
+      )
+      .then((ok) => AccessibilityInfo.announceForAccessibility(ok ? refreshCopy.refreshed : refreshCopy.failed))
       .finally(() => {
         liveRef.current = false;
         live.value = false;
         if (settledRef.current) scheduleOnUI(collapse);
+        else scheduleOnUI(endUnheld);
       });
   }
   // The band opens straight to the still train and one word: there was no pull, so there is no sprint or crossing.
@@ -285,6 +332,9 @@ export function RefreshTrain({ onRefresh, children }: { onRefresh: () => Promise
     start();
     scheduleOnUI(openBand);
   }
+  const onAccessibilityAction = (e: { nativeEvent: { actionName: string } }) => {
+    if (e.nativeEvent.actionName === 'activate') startFromButton();
+  };
 
   const pan = usePanGesture(
     useMemo(
@@ -452,7 +502,12 @@ export function RefreshTrain({ onRefresh, children }: { onRefresh: () => Promise
         </View>
       ) : null}
       <GestureDetector gesture={pan}>
-        <Animated.View style={styles.frame} onLayout={onLayout}>
+        <Animated.View
+          style={styles.frame}
+          onLayout={onLayout}
+          accessibilityActions={[{ name: 'activate', label: refreshCopy.accessibilityAction }]}
+          onAccessibilityAction={onAccessibilityAction}
+        >
           <Animated.View style={[styles.list, busy && styles.inset, listStyle]}>{children}</Animated.View>
           <Animated.View
             style={[styles.box, boxStyle]}

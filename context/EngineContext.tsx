@@ -213,7 +213,8 @@ interface EngineContextType {
   /** Non-null when the engine fell back to a saved or default config because the supplied one was invalid. */
   configWarning: string | null;
   /** Re-reads the whole list from the engine (pull to refresh on Transfers). Resolves when the list is in. */
-  refreshTransfers: () => Promise<void>;
+  /** Re-reads the list; resolves false when the engine could not be read. */
+  refreshTransfers: () => Promise<boolean>;
   /** Re-attempts engine start after a failure. */
   retryEngine: () => Promise<void>;
   /** The "Start engine" button: restarts the native engine. Resolves true when it runs. */
@@ -701,13 +702,14 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const refreshTransfers = useCallback(async () => {
     try {
       const list = await maglevEngine.listTorrents();
-      if (list.ok) {
-        ingest(list.torrents);
-        if (list.downloads) ingestDownloads(list.downloads);
-        ingestDebrid(list.debridJobs);
-      }
+      if (!list.ok) return false;
+      ingest(list.torrents);
+      if (list.downloads) ingestDownloads(list.downloads);
+      ingestDebrid(list.debridJobs);
+      return true;
     } catch {
-      // The next engine tick brings the list in; a failed pull has nothing to show.
+      // The next engine tick brings the list in; the pull only says it failed.
+      return false;
     }
   }, [ingest, ingestDownloads, ingestDebrid]);
 
