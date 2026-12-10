@@ -63,7 +63,9 @@ export function seedStopDone(t: { pausedBy?: string | null; finished?: boolean }
 }
 
 /** The reason key for a pause: a `seed_limit` stop with files to download again has its own. */
-export function pauseKey(t: { pausedBy?: string | null; finished?: boolean }): string | null | undefined {
+export function pauseKey(t: { pausedBy?: string | null; finished?: boolean; health?: string | null }): string | null | undefined {
+  // A storage fault is the reason the user can act on, so it wins over the files-to-download note.
+  if (t.pausedBy === 'seed_limit' && t.health === 'storage_unavailable') return t.health;
   return t.pausedBy === 'seed_limit' && !seedStopDone(t) ? 'seed_limit_more' : t.pausedBy;
 }
 
@@ -527,7 +529,7 @@ export function torrentCardAction(
       if (seedStopDone(t)) return { icon: 'external', label: 'Open', kind: 'open' };
       // Storage full: the card's button opens the list of finished downloads to remove.
       if (by === 'storage_full') return { icon: 'trash', label: 'Free up space', kind: 'freeSpace' };
-      if (by === 'files_changed' || by === 'storage_unavailable') return null;
+      if (by === 'files_changed' || by === 'storage_unavailable' || t.health === 'storage_unavailable') return null;
       if (canResumeAnyway(by, ctx)) return { icon: 'play', label: resumeAnywayLabel(by), kind: 'resumeAnyway' };
       // Android stopped the app in the background: a plain Resume starts it again.
       if (by === 'fgs_timeout') return { icon: 'play', label: 'Resume', kind: 'resume' };

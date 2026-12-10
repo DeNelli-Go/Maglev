@@ -113,6 +113,8 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 
 ## What the model leaves out
 
+- **The waiver is stricter in the model than in the code.** The model waives limits only for a torrent that reached a limit, and it keeps that as a fact once set. The code does not store it: `resume_with` checks the current ratio and the current seeding time against the limits in Settings at the moment of Resume, and it cannot tell a "Stop when done" stop from a limit stop. A torrent that finished below its limits, and whose limits were lowered in Settings before Resume, is waived by the code and not by the model.
+
 - **The pass after a ticked file.** The engine releases a `seed_limit` stop in the pass that `set_included_files` runs right after the change, before that pass plans, so the release and the planner's decision come together. The model folds that pass into `YouAddFiles`. Between the tap and that pass the torrent shows as paused.
 - **Freeing a staged copy at the stop (Kotlin).** In a custom folder, Kotlin deletes the staged files of a finished stop once the copy in the user's folder is verified, and marks the torrent so Resume explains why it can't share again. The mark is set before the delete starts and taken back when nothing was freed, and Resume drops it once the torrent left the stop or its staged files are back. The model has no files on disk; the freed copy is the `gone` choice of `YouAddFiles`, and the engine's own file check (`files_missing`) covers every other path.
 

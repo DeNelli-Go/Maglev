@@ -162,9 +162,9 @@ impl MaglevEngine {
                     }
                     // The waiver is for sharing past a limit; a torrent with something left to download has not
                     // reached one, so its limits stay in force for when it finishes. The same `seed_limit` tag is
-                    // also "Stop when done", which stops a torrent at its finish whatever it has shared: one the
-                    // switch stopped and the user then let share has reached no limit, so it is waived only when
-                    // the ratio or the time limit is reached now.
+                    // also "Stop when done", which stops a torrent at its finish whatever it has shared, and the code
+                    // cannot tell the two stops apart: the waiver applies only if the ratio or time limit in
+                    // Settings is reached at the moment of Resume.
                     if m.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) && finished_now {
                         let (progress, up_now) = stats.as_ref().map(|s| (s.progress_bytes, s.uploaded_bytes)).unwrap_or((0, 0));
                         let (uploaded, _, _) = uploaded_total(m.uploaded_base, m.last_uploaded_seen, up_now);
