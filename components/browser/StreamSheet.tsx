@@ -60,6 +60,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   // null = the default folder. Else the subfolder name typed for this download only.
   const [copiedNow, flashCopied] = useCopied();
   const [sub, setSub] = useState<string | null>(null);
+  // Set before the first await, so a second tap in the same frame is ignored; a failed start clears it so Retry works.
+  const startedRef = useRef(false);
   const [phase, setPhase] = useState<Phase>('probing');
   const [probe, setProbe] = useState<StreamProbe | null>(null);
   const [variantId, setVariantId] = useState<string | null>(null);
@@ -85,6 +87,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     }
     const mine = ++token.current;
     editedRef.current = false;
+    startedRef.current = false;
     setPhase('probing');
     setProbe(null);
     setMessage(null);
@@ -173,6 +176,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
 
   const start = async () => {
     if (phase !== 'ready' || !probe || !variant) return;
+    if (startedRef.current) return;
+    startedRef.current = true;
     setPhase('adding');
     setMessage(null);
     const clean = sanitizeFileName(name.trim());
@@ -204,6 +209,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     }
     haptic('fail');
     setMessage(res.debugMessage || notices.inline.startDownloadFailed);
+    startedRef.current = false;
     setPhase('ready');
   };
 

@@ -94,6 +94,8 @@ export function FoundDownloadSheet({
   if (target) last.current = target;
   const t = target ?? last.current;
 
+  // Set before the first await, so a second tap in the same frame is ignored; a failed start clears it so Retry works.
+  const startedRef = useRef(false);
   const [phase, setPhase] = useState<Phase>('probing');
   const [name, setName] = useState('');
   const [probe, setProbe] = useState<UrlProbe | null>(null);
@@ -118,6 +120,7 @@ export function FoundDownloadSheet({
       return;
     }
     editedRef.current = false;
+    startedRef.current = false;
     setPhase('probing');
     setProbe(null);
     setMessage(null);
@@ -227,6 +230,8 @@ export function FoundDownloadSheet({
   const folderMissing = sub != null && folder == null;
 
   const start = async () => {
+    if (startedRef.current) return;
+    startedRef.current = true;
     setPhase('adding');
     setMessage(null);
     const clean = sanitizeFileName(name.trim());
@@ -258,6 +263,7 @@ export function FoundDownloadSheet({
     }
     haptic('fail');
     setMessage(res.debugMessage || notices.inline.startDownloadFailed);
+    startedRef.current = false;
     setPhase('ready');
   };
 
