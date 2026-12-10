@@ -97,6 +97,53 @@ impl MaglevEngine {
         .unwrap_or_default()
     }
 
+    /// A seed-limit stop with a file ticked since has something to download again (`releases_seed_stop`). Decided
+    /// before the plan, so the pass right after the tick (`set_included_files` runs one) also queues it. Only a torrent
+    /// with no health tag is released, and only with its folder there and its downloaded files in place: a missing SD
+    /// card leaves it stopped, and files gone (a staged copy freed at the stop, say) send it to Needs your choice, never
+    /// to a silent download of everything again. `missing_files_now` takes the metadata lock itself, so this runs outside it.
+    fn release_seed_stops(&self, handles: &[Handle20], gated: &HashSet<String>) {
+        let moving: HashSet<String> = self.moves.lock().keys().cloned().collect();
+        for h in handles {
+            let id = h.info_hash().as_string();
+            if moving.contains(&id) || gated.contains(&id) || nothing_selected(h) {
+                continue;
+            }
+            let held = self
+                .meta
+                .lock()
+                .get(&id)
+                .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) && m.health.is_none())
+                .unwrap_or(false);
+            if !held {
+                continue;
+            }
+            let mut stats = h.stats();
+            stats.finished = real_finished(h, &stats);
+            if !releases_seed_stop(Some(PAUSED_BY_SEED_LIMIT), stats.finished, rq_state(&stats)) {
+                continue;
+            }
+            if !folder_scannable(h.output_folder()) {
+                continue;
+            }
+            let gone = self.missing_files_now(&id, h);
+            self.meta.lock().update(&id, |m| {
+                if m.paused_by.as_deref() != Some(PAUSED_BY_SEED_LIMIT) || m.health.is_some() {
+                    return;
+                }
+                if !gone.is_empty() {
+                    m.health = Some(HEALTH_FILES_MISSING.to_string());
+                    grow_missing(m, &gone);
+                    m.paused_by = Some(HEALTH_FILES_MISSING.to_string());
+                    m.queued = false;
+                } else {
+                    m.paused_by = None;
+                    m.queued = true;
+                }
+            });
+        }
+    }
+
     pub(super) async fn ensure_paused(&self, h: &Handle20) {
         let rq = rq_state(&h.stats());
         if is_running(rq) {
@@ -110,14 +157,16 @@ impl MaglevEngine {
     /// nothing to a torrent that isn't running, so a pause tapped while the torrent was briefly
     /// paused (or in error) by the engine left librqbit alone; the unpause has started it since.
     /// Stop it again. A pause tapped after this read sees it running and pauses it itself.
-    pub(super) async fn repause_if_user_paused(&self, id: &str, h: &Handle20) {
-        let user_paused = self
+    /// A seed-limit stop (also "Stop when done") is held the same way: a finished torrent the user wants
+    /// stopped must not upload while the engine had it running for a moment.
+    pub(super) async fn repause_if_held(&self, id: &str, h: &Handle20) {
+        let held = self
             .meta
             .lock()
             .get(id)
-            .map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER))
+            .map(|m| matches!(m.paused_by.as_deref(), Some(PAUSED_BY_USER) | Some(PAUSED_BY_SEED_LIMIT)))
             .unwrap_or(false);
-        if user_paused {
+        if held {
             self.ensure_paused(h).await;
         }
     }
@@ -204,7 +253,7 @@ impl MaglevEngine {
                         return;
                     }
                     self.ensure_running(&id, h).await;
-                    self.repause_if_user_paused(&id, h).await;
+                    self.repause_if_held(&id, h).await;
                 }
             }
         }
@@ -224,6 +273,7 @@ impl MaglevEngine {
         // Torrents whose check hasn't ended yet and that hold files of Maglev's own: judged first, and left out of
         // the plan until they are.
         let gated = self.run_gates(&handles).await;
+        self.release_seed_stops(&handles, &gated);
         let now = now_secs();
         let cfg = self.config.lock().clone();
         let blocked = self.blocked.lock().clone();
@@ -309,6 +359,8 @@ impl MaglevEngine {
                 }
                 let errored = m.last_error.is_some()
                     || (rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL));
+                // Kept in step with the settings every pass, so librqbit refuses upload the moment it finishes.
+                h.set_maglev_no_seed(stops_when_done(m.stop_when_done, cfg.stop_when_done));
                 if matches!(rq, RqState::Live | RqState::Paused) {
                     let has_snapshot = self.filehealth.lock().has(&id);
                     match snapshot_step(has_snapshot, stats.finished, m.health.is_none()) {
@@ -411,6 +463,7 @@ impl MaglevEngine {
                     limits_waived: m.limits_waived,
                     health: m.health.clone(),
                     exempt: m.allowed_anyway,
+                    stop_when_done: m.stop_when_done,
                 });
                 snap_gen.insert(id.clone(), m.user_gen);
                 if *m != before {

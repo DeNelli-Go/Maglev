@@ -129,6 +129,9 @@ impl MaglevEngine {
                 ));
             }
         }
+        // Read before the metadata lock: the two locks are never held one inside the other.
+        let sched = self.config.lock().scheduler();
+        let stop_globally = sched.stop_when_done;
         {
             let mut meta = self.meta.lock();
             if let Some(hh) = &h {
@@ -136,21 +139,43 @@ impl MaglevEngine {
                     meta.insert(&id, default_meta(hh, now_secs()));
                 }
             }
-            let finished_now = h.as_ref().map(|hh| real_finished(hh, &hh.stats())).unwrap_or(false);
+            let stats = h.as_ref().map(|hh| hh.stats());
+            let finished_now = match (&h, &stats) {
+                (Some(hh), Some(s)) => real_finished(hh, s),
+                _ => false,
+            };
             let found = meta
                 .update(&id, |m| {
+                    m.last_error = None;
+                    m.user_gen = m.user_gen.wrapping_add(1);
+                    // "Stop when done" on a finished torrent: Resume has nothing left to download, and sharing is
+                    // what the user turned off. It stays the finished stop (COMPLETED), and nothing is waived, so
+                    // turning the switch off later still lets a Resume share.
+                    if finished_now && stops_when_done(m.stop_when_done, stop_globally) {
+                        m.paused_by = Some(PAUSED_BY_SEED_LIMIT.to_string());
+                        m.queued = false;
+                        return;
+                    }
                     if allow {
                         m.allowed_anyway = true;
                         m.allowed_anyway_seeding = finished_now;
                     }
-                    if m.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) {
-                        m.limits_waived = true;
+                    // The waiver is for sharing past a limit; a torrent with something left to download has not
+                    // reached one, so its limits stay in force for when it finishes. The same `seed_limit` tag is
+                    // also "Stop when done", which stops a torrent at its finish whatever it has shared, and the code
+                    // cannot tell the two stops apart: the waiver applies only if the ratio or time limit in
+                    // Settings is reached at the moment of Resume.
+                    if m.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) && finished_now {
+                        let (progress, up_now) = stats.as_ref().map(|s| (s.progress_bytes, s.uploaded_bytes)).unwrap_or((0, 0));
+                        let (uploaded, _, _) = uploaded_total(m.uploaded_base, m.last_uploaded_seen, up_now);
+                        let ratio = if progress == 0 { 0.0 } else { uploaded as f64 / progress as f64 };
+                        if ratio_or_time_limit_reached(ratio, (m.seeding_ms / 1000) as i64, &sched) {
+                            m.limits_waived = true;
+                        }
                     }
                     m.paused_by = None;
-                    m.last_error = None;
                     // Released into the queue; the planner decides whether it starts now.
                     m.queued = true;
-                    m.user_gen = m.user_gen.wrapping_add(1);
                 })
                 .is_some();
             if !found {
@@ -167,7 +192,7 @@ impl MaglevEngine {
                         let (code, message) = classify_runtime_error(&format!("{e:#}"));
                         return Err(EngineError::new(code, message));
                     }
-                    self.repause_if_user_paused(&id, &h).await;
+                    self.repause_if_held(&id, &h).await;
                 }
                 Ok(())
             })??;
@@ -206,6 +231,7 @@ impl MaglevEngine {
                 // The re-added torrent is a new handle; give it its saved settings back.
                 self.apply_saved_order(id, &new_handle);
                 self.apply_saved_limits(id, &new_handle);
+                self.apply_no_seed(id, &new_handle);
                 self.apply_saved_trackers(id, &new_handle);
                 Ok(())
             }
@@ -592,7 +618,7 @@ impl MaglevEngine {
                         }
                     });
                 } else {
-                    self.repause_if_user_paused(&id, &h).await;
+                    self.repause_if_held(&id, &h).await;
                 }
             }
             removed.map_err(|e| {

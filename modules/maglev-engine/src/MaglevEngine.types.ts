@@ -90,6 +90,8 @@ export interface TorrentTelemetry {
   /** Per-torrent limits in bytes per second. 0 or undefined = no limit. */
   downLimitBps?: number;
   upLimitBps?: number;
+  /** This torrent's own "Stop when done" choice. Null or undefined follows Settings. */
+  stopWhenDone?: boolean | null;
   /** 0 to 1 while MOVING, otherwise null or undefined. */
   moveProgress?: number | null;
   /** Null or undefined when the torrent is healthy. */
@@ -418,6 +420,8 @@ export interface NativeConfig {
   upload_limit_bps: number;
   seed_ratio_limit: number;
   seed_time_limit_mins: number;
+  /** "Stop when done": a finished torrent stops instead of seeding. Live, no restart. */
+  stop_when_done: boolean;
   /** Seconds to wait for peers before `no_peers`; 0 = never. */
   peer_timeout_secs: number;
   proxy_url: string | null;
@@ -496,6 +500,8 @@ export interface Snapshot {
   /** 0 = no per-torrent limit. */
   downLimitBps: number;
   upLimitBps: number;
+  /** This torrent's own "Stop when done" choice; null (or absent from older engines) follows Settings. */
+  stopWhenDone?: boolean | null;
   /** 0 to 1, non-null only while MOVING. */
   moveProgress: number | null;
   /** Why the torrent is stopped by its own condition. Null when healthy. `files_missing`, `files_foreign` and `files_mismatch` mean it needs your choice. */
@@ -1453,6 +1459,8 @@ export interface MaglevEngineApi {
   // Scheduler and feeds
   /** 0 means no limit. Only error: NOT_FOUND. */
   setTorrentLimits(id: string, limits: TorrentLimits): Promise<EngineResult>;
+  /** "Stop when done" for one torrent: true, false, or null to follow Settings. A finished torrent it now applies to stops at once. Only error: NOT_FOUND. */
+  setTorrentStopWhenDone(id: string, value: boolean | null): Promise<EngineResult>;
   /** Returns at once; the move runs in the engine and shows as state MOVING. */
   moveStorage(id: string, target: MoveTarget): Promise<EngineResult>;
   /** Opens the stream in a player chooser. UNSUPPORTED when no player is installed. */

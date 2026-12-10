@@ -54,6 +54,21 @@ function missingAfterFinish(
   return t.finished === true || (target > 0 && (t.downloadedBytes ?? 0) >= target);
 }
 
+/**
+ * A `seed_limit` stop the engine still counts as finished. One with files ticked since it finished is PAUSED with
+ * `finished: false` until the engine lets it download them: it is paused, not done.
+ */
+export function seedStopDone(t: { pausedBy?: string | null; finished?: boolean }): boolean {
+  return t.pausedBy === 'seed_limit' && t.finished !== false;
+}
+
+/** The reason key for a pause: a `seed_limit` stop with files to download again has its own. */
+export function pauseKey(t: { pausedBy?: string | null; finished?: boolean; health?: string | null }): string | null | undefined {
+  // A storage fault is the reason the user can act on, so it wins over the files-to-download note.
+  if (t.pausedBy === 'seed_limit' && t.health === 'storage_unavailable') return t.health;
+  return t.pausedBy === 'seed_limit' && !seedStopDone(t) ? 'seed_limit_more' : t.pausedBy;
+}
+
 /** Done means the files are all here: completed, seeding, finished seeding (`seed_limit`) or seeding that waits for Wi-Fi (`seed_metered`). */
 export function matchesFilter(t: TorrentTelemetry, f: TransferFilter): boolean {
   // Files deleted outside Maglev: never Done, whatever state or pause reason the engine kept (a seed-limit stop
@@ -69,9 +84,9 @@ export function matchesFilter(t: TorrentTelemetry, f: TransferFilter): boolean {
     case 'seeding':
       return t.state === 'SEEDING';
     case 'paused':
-      return t.state === 'PAUSED' && t.pausedBy !== 'seed_limit' && t.pausedBy !== 'seed_metered';
+      return t.state === 'PAUSED' && !seedStopDone(t) && t.pausedBy !== 'seed_metered';
     case 'done':
-      return t.state === 'COMPLETED' || t.state === 'SEEDING' || (t.state === 'PAUSED' && (t.pausedBy === 'seed_limit' || t.pausedBy === 'seed_metered'));
+      return t.state === 'COMPLETED' || t.state === 'SEEDING' || (t.state === 'PAUSED' && (seedStopDone(t) || t.pausedBy === 'seed_metered'));
     case 'errors':
       return t.state === 'ERROR';
   }
@@ -384,7 +399,8 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
       // Every file skipped (for example all were removed): nothing is wanted, so no percent, size or Resume.
       if (t.allSkipped) return line(ALL_SKIPPED_TEXT, 'muted', null);
       if (t.pausedBy === 'seed_metered') return line(`Done · ${pausedReason(t.pausedBy, ctx)}`, 'accent', null, total, 'size');
-      if (t.pausedBy === 'seed_limit') return line(doneLead(t.activeSecs, t.finishedAt), 'accent', null, total, 'size');
+      if (seedStopDone(t)) return line(doneLead(t.activeSecs, t.finishedAt), 'accent', null, total, 'size');
+      if (t.pausedBy === 'seed_limit') return held(pausedReason(pauseKey(t), ctx), 'muted');
       // A finished torrent never reads 99%. "Done · {reason}", no percent, the size on the right.
       if (t.pausedBy !== 'storage_full' && isFinished(t)) {
         const fileTag = t.health === 'files_changed' || t.health === 'files_foreign' || t.health === 'files_mismatch' ? t.health : null;
@@ -510,10 +526,10 @@ export function torrentCardAction(
       if (isHeldByFiles(t)) return null;
       if (by === 'no_peers') return { icon: 'retry', label: 'Keep trying', kind: 'keepTrying' };
       // Finished by the seed limit: the button opens the file. Seed again lives in the detail screen.
-      if (by === 'seed_limit') return { icon: 'external', label: 'Open', kind: 'open' };
+      if (seedStopDone(t)) return { icon: 'external', label: 'Open', kind: 'open' };
       // Storage full: the card's button opens the list of finished downloads to remove.
       if (by === 'storage_full') return { icon: 'trash', label: 'Free up space', kind: 'freeSpace' };
-      if (by === 'files_changed' || by === 'storage_unavailable') return null;
+      if (by === 'files_changed' || by === 'storage_unavailable' || t.health === 'storage_unavailable') return null;
       if (canResumeAnyway(by, ctx)) return { icon: 'play', label: resumeAnywayLabel(by), kind: 'resumeAnyway' };
       // Android stopped the app in the background: a plain Resume starts it again.
       if (by === 'fgs_timeout') return { icon: 'play', label: 'Resume', kind: 'resume' };

@@ -2177,6 +2177,28 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Queue",
   ),
   e(
+    "speed-stop-when-done",
+    "Stop when done",
+    "speed",
+    "Speed and sharing",
+    [
+      "seeding",
+      "seed",
+      "share",
+      "sharing",
+      "upload",
+      "ratio",
+      "stop seeding",
+      "no seeding",
+      "don't seed",
+      "stop sharing",
+      "stop uploading when done",
+      "stop after download",
+      "finished",
+    ],
+    "Queue", { lead: ["stop when done", "stop seeding", "no seeding"] },
+  ),
+  e(
     "speed-upload-until-shared",
     "Share until I have uploaded N× the size",
     "speed",
@@ -2210,7 +2232,7 @@ const ALL_SETTINGS: SettingEntry[] = [
       "stop seeding",
       "stop uploading",
     ],
-    "Queue", { lead: ["stop seeding","stop sharing","stop uploading"] },
+    "Queue", { lead: ["stop sharing","stop uploading"] },
   ),
 
   // Storage

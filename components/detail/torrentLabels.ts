@@ -12,7 +12,7 @@ export { buildMagnet };
 export function stateLabel(
   state: TorrentState,
   pausedBy: PausedBy | null | undefined,
-  extra?: { moveProgress?: number | null; resumesAt?: string | null; resolving?: { peersSeen: number | null; secs: number } | null; blocks?: BlockContext },
+  extra?: { moveProgress?: number | null; resumesAt?: string | null; resolving?: { peersSeen: number | null; secs: number } | null; blocks?: BlockContext; finished?: boolean },
 ): string {
   switch (state) {
     case 'MOVING':
@@ -33,7 +33,9 @@ export function stateLabel(
     case 'COMPLETED':
       return 'Done';
     case 'PAUSED': {
-      const short = reasonFor(pausedBy, extra?.blocks)?.short ?? 'Paused';
+      // A seed-limit stop with files ticked since it finished is paused, not done.
+      const key = pausedBy === 'seed_limit' && extra?.finished === false ? 'seed_limit_more' : pausedBy;
+      const short = reasonFor(key, extra?.blocks)?.short ?? 'Paused';
       if (pausedBy === 'seed_metered') return `Done · ${short}`;
       if (pausedBy === 'schedule' && extra?.resumesAt) return `${short} · resumes ${extra.resumesAt}`;
       return short;

@@ -190,7 +190,7 @@ const USER_ACTION_METHODS: readonly string[] = [
   'setIncludedFiles', 'setFilePriorities', 'removeFiles', 'resolveFiles', 'takeOverFiles', 'takeOverDownload', 'cancelTakeOver', 'setHealth', 'scanFileHealth',
   'reannounce', 'addTrackers', 'removeTracker', 'moveStorage',
   // Limits
-  'setGlobalLimits', 'setTorrentLimits', 'setDownloadLimits',
+  'setGlobalLimits', 'setTorrentLimits', 'setTorrentStopWhenDone', 'setDownloadLimits',
   // Link downloads
   'pauseDownload', 'resumeDownload', 'resumeDownloadAnyway', 'resolveExistingDownload', 'retryDownload', 'removeDownload',
   'allowLanHost', 'refreshDownloadUrl',
@@ -1083,6 +1083,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   public setTorrentLimits(id: string, limits: TorrentLimits): Promise<EngineResult> {
     return this.route('setTorrentLimits', id, limits);
+  }
+  public setTorrentStopWhenDone(id: string, value: boolean | null): Promise<EngineResult> {
+    return this.route('setTorrentStopWhenDone', id, value);
   }
   public moveStorage(id: string, target: MoveTarget): Promise<EngineResult> {
     return this.route('moveStorage', id, target);

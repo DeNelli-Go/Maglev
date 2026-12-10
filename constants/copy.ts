@@ -165,6 +165,7 @@ export const notices = {
     magnetShareFailed: "Couldn't share the magnet link.",
     torrentSaveFailed: "Couldn't save the .torrent file.",
     limitFailed: "Couldn't change the speed limit.",
+    stopWhenDoneFailed: "Couldn't change sharing for this torrent.",
     moving: 'Moving files.',
     checking: 'Checking files.',
     openFolderFailed: "Couldn't open the folder.",

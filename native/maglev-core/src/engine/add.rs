@@ -488,6 +488,7 @@ impl MaglevEngine {
                 }
                 // Covers limits given with the add and limits stored while a magnet was still resolving.
                 self.apply_saved_limits(&r.info_hash, &handle);
+                self.apply_no_seed(&r.info_hash, &handle);
                 Ok(AddOutcome::Added { sorted_into, sort_fallback })
             }
             Ok(AddTorrentResponse::AlreadyManaged(_, _)) => {
@@ -960,7 +961,7 @@ impl MaglevEngine {
                     }
                 });
             } else {
-                self.repause_if_user_paused(id, h).await;
+                self.repause_if_held(id, h).await;
             }
         }
         result.map_err(|e| {

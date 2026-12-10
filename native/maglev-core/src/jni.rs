@@ -386,6 +386,22 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRemoveFiles(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetTorrentStopWhenDone(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    value_json: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &value_json)) {
+        (Some(id), Some(json)) => guarded(|| {
+            with_engine(|e| result_envelope(e.set_torrent_stop_when_done(&id, &json)))
+        }),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetTorrentLimits(
     mut env: JNIEnv,
     _class: JClass,

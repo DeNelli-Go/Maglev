@@ -30,6 +30,7 @@ object StorageManager {
     private const val KEY_MODE = "tree_mode"
     private const val KEY_NAME = "tree_name"
     private const val KEY_COPIED = "copied_ids"
+    private const val KEY_FREED_AT_STOP = "freed_at_stop_ids"
     private const val KEY_SORT_FALLBACK = "saf_sort_fallback_ids"
     private const val PROBE_PREFIX = ".maglev_probe_"
 
@@ -167,6 +168,37 @@ object StorageManager {
         return StagingCleanup.free(stagingDir(context), File(folder), listOf(name) + leftovers) { rel, f ->
             // The copy may have a different name than the staged file (a free name in the user's folder).
             rel in leftovers || SafStorageManager.copyMatches(context, tree, if (rel == name) targetName else rel, f)
+        }
+    }
+
+    /**
+     * A finished torrent whose staged copy was freed when it stopped sharing (a seed limit or Stop when done). Its
+     * files are only in the user's folder now, which librqbit can't read, so it can never share again: Resume says so
+     * instead of finding the files missing. Set before the free starts and taken back when nothing was freed; cleared
+     * when the torrent is removed, and by Resume once the torrent has left that stop or its staged files are back.
+     */
+    // Each write reads the set, changes it and writes it back. Two torrents freed at once (the poll, a copy finishing
+    // on the IO scope, a delete on the module thread) would otherwise lose one mark.
+    private val freedAtStopLock = Any()
+
+    fun markFreedAtStop(context: Context, id: String) {
+        synchronized(freedAtStopLock) {
+            val p = prefs(context)
+            val next = HashSet(p.getStringSet(KEY_FREED_AT_STOP, emptySet()) ?: emptySet())
+            next.add(id)
+            p.edit().putStringSet(KEY_FREED_AT_STOP, next).apply()
+        }
+    }
+
+    fun freedAtStop(context: Context, id: String): Boolean =
+        prefs(context).getStringSet(KEY_FREED_AT_STOP, emptySet())?.contains(id) == true
+
+    fun clearFreedAtStop(context: Context, id: String) {
+        synchronized(freedAtStopLock) {
+            val p = prefs(context)
+            val now = p.getStringSet(KEY_FREED_AT_STOP, emptySet()) ?: return
+            if (id !in now) return
+            p.edit().putStringSet(KEY_FREED_AT_STOP, HashSet(now).apply { remove(id) }).apply()
         }
     }
 
