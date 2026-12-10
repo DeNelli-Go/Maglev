@@ -102,8 +102,10 @@ impl Downloads {
     /// oldest first, as the governance pass starts them. A queued one past the slot limit, and one a rule other than
     /// storage holds (Wi-Fi only, a schedule, battery), write nothing until a slot frees or the rule clears, which may
     /// be never: counting them would hold every resume on the volume back that long. When one starts later the
-    /// storage guard catches it. One paused by you or for storage goes through the resume admission itself. An
-    /// unknown size counts as nothing.
+    /// storage guard catches it. One paused by you or for storage goes through the resume admission itself. One the
+    /// engine's startup hold pauses counts like a queued one: it was running when the app closed, and the hold's
+    /// lift, moments after the engine starts, puts it back with no check of the room. An unknown size counts as
+    /// nothing.
     pub(crate) fn writer_rows(&self, exclude: Option<&str>) -> Vec<(PathBuf, u64)> {
         let blocked = self.blocked.lock().clone();
         let retrying = self.retrying.lock().clone();
@@ -116,6 +118,8 @@ impl Downloads {
                 rows.push(need(r));
             } else if r.state == State::Queued && effective_blocked(r.allowed_anyway, &blocked).is_empty() {
                 // A queued one a rule still blocks is paused for it by the governance pass, not started.
+                queued.push(r);
+            } else if matches!(r.state, State::Paused(_)) && r.paused_tag.as_deref() == Some(crate::engine::STARTUP_HOLD) {
                 queued.push(r);
             }
         }

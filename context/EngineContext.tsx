@@ -160,9 +160,10 @@ interface EngineContextType {
   resumeAll: () => Promise<void>;
   /**
    * Says a resume was held as Storage full for room, with Free up space. `forOthers` (the result's `forOthers`): it
-   * alone would fit, the other downloads writing take the room. For screens that call resumeAnyway directly.
+   * alone would fit, the other downloads writing take the room. `retry`: the held call was a Retry. For screens that
+   * call resumeAnyway directly.
    */
-  resumeHeldNotice: (forOthers?: boolean) => void;
+  resumeHeldNotice: (forOthers?: boolean, retry?: boolean) => void;
   deleteTorrent: (id: string, deleteFiles: boolean) => Promise<boolean>;
   /**
    * Remove from the list and keep the files. The rows vanish at once; the engine delete runs after
@@ -909,10 +910,14 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [updatePending, showNotice]
   );
 
-  /** One notice for a resume the engine held as Storage full: it says why and opens Free up space. */
-  const showHeldNotice = useCallback((forOthers?: boolean) => {
+  /** One notice for a resume (or a Retry, `retry`) the engine held as Storage full: it says why and opens Free up space. */
+  const showHeldNotice = useCallback((forOthers?: boolean, retry?: boolean) => {
     showNotice({
-      message: forOthers ? notices.engine.resumeNoSpaceOthers : notices.engine.resumeNoSpace,
+      message: forOthers
+        ? notices.engine.resumeNoSpaceOthers
+        : retry
+          ? notices.engine.retryNoSpace
+          : notices.engine.resumeNoSpace,
       actionLabel: spaceCheckCopy.freeUp,
       onAction: () => router.push('/free-space'),
     });
@@ -1331,7 +1336,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (label: string, call: () => Promise<ResumeResult>) => {
       const res = await call();
       if (!res.ok) showNotice({ message: res.debugMessage || notices.engine.downloadActionFailed(label), error: true });
-      else if (res.held) showHeldNotice(res.forOthers);
+      else if (res.held) showHeldNotice(res.forOthers, label === 'retry');
       return res.ok;
     },
     [showNotice, showHeldNotice]

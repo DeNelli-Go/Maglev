@@ -1633,6 +1633,9 @@ fn torrents_the_tick_leaves_out_take_no_writer_slot() {
     assert_eq!(writer_line_key(Some(&wifi), true), None);
     assert_eq!(writer_line_key(Some(&guard), true), Some(1), "the guard lets it go at the room a resume checks");
     assert_eq!(writer_line_key(Some(&held), true), None);
+    // The startup hold's lift puts it back with no check, so a link download's rule lift checked first counts it.
+    let boot = TorrentMeta { paused_by: Some(STARTUP_HOLD.into()), ..meta(1) };
+    assert_eq!(writer_line_key(Some(&boot), true), Some(1));
 }
 
 #[test]

@@ -1003,10 +1003,11 @@ fn a_rule_lift_is_admitted_like_a_resume() {
         r.size = Some(GIB / 2);
         r.added_at = 3;
     });
-    // A download paused by the engine's startup hold was running before: its lift is not an admission.
+    // A download paused by the engine's startup hold was running before: its lift is not an admission, but the checks
+    // count it. 0.125 GiB of the room is its.
     put(&d, "dl_boot", State::Paused(PauseReason::Network), |r| {
         r.paused_tag = Some(crate::engine::STARTUP_HOLD.into());
-        r.size = Some(50 * GIB);
+        r.size = Some(GIB / 8);
         r.added_at = 4;
     });
     // Keep the one worker busy so the downloads let go cannot run (and fail) before the checks.
@@ -1045,6 +1046,79 @@ fn a_rule_held_download_keeps_its_tag_through_the_startup_hold() {
     d.set_blocked(&[]);
     assert_eq!(d.state_of("dl_big"), Some(State::Paused(PauseReason::Storage)));
     assert_eq!(tag_of(&d, "dl_big").as_deref(), Some("storage_full"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_startup_holds_lift_is_counted_before_an_older_checked_lift() {
+    let (rt, dir) = (rt(), tmp("rule_lift_boot_first"));
+    let d = manager(&rt, &dir, &[crate::engine::STARTUP_HOLD, "wifi_only"]);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free: 2 GiB of room.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    // Wi-Fi only held it when the app closed; it is older than the one the hold paused.
+    put(&d, "dl_big", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB);
+        r.added_at = 1;
+    });
+    // Running when the app closed: the hold's lift puts it back with no check.
+    put(&d, "dl_boot", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some(crate::engine::STARTUP_HOLD.into());
+        r.size = Some(3 * GIB / 2);
+        r.added_at = 2;
+    });
+    // Keep the one worker busy so the downloads let go cannot run (and fail) before the checks.
+    rt.spawn(async { std::thread::sleep(Duration::from_millis(400)) });
+    // Kotlin's first pass finds Wi-Fi and lifts the hold: both lift in one pass. 1 GiB fits alone, not next to 1.5.
+    d.set_blocked(&[]);
+    assert!(!matches!(d.state_of("dl_boot"), Some(State::Paused(_))));
+    assert_eq!(d.state_of("dl_big"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_big").as_deref(), Some("storage_full"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_storage_held_download_keeps_its_hold_through_the_startup_hold() {
+    let (rt, dir) = (rt(), tmp("storage_startup"));
+    // A new engine: every restored download waits under the startup hold until Kotlin's first pass.
+    let d = manager(&rt, &dir, &[crate::engine::STARTUP_HOLD]);
+    // Room for it while the hold is on: 10 GiB free on a 64 GiB volume.
+    *d.space_test.lock() = Some(Space { free: 10 * GIB, total: 64 * GIB });
+    // The one that was writing when the app closed: the hold pauses it too, and its lift puts it back first.
+    put(&d, "dl_w", State::Resolving, |r| r.size = Some(3 * GIB / 2));
+    put(&d, "dl_s", State::Paused(PauseReason::Storage), |r| {
+        r.paused_tag = Some("storage_full".into());
+        r.size = Some(GIB);
+        r.added_at = 1;
+    });
+    // Keep the one worker busy so the downloads let go cannot run (and fail) before the checks.
+    rt.spawn(async { std::thread::sleep(Duration::from_millis(400)) });
+    // Kotlin's first pass sends no rule: only the startup hold is left. The hold stays Storage full, not `startup`.
+    d.set_blocked(&tags(&[crate::engine::STARTUP_HOLD]));
+    assert_eq!(d.state_of("dl_s"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_s").as_deref(), Some("storage_full"));
+    // Space went meanwhile: 3 GiB free, 0.5 GiB of room next to the writer. The hold lifts and the clear is checked.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_s"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_s").as_deref(), Some("storage_full"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_download_under_the_startup_hold_counts_as_a_writer() {
+    let (rt, dir) = (rt(), tmp("startup_writer"));
+    let d = manager(&rt, &dir, &[crate::engine::STARTUP_HOLD]);
+    put(&d, "dl_boot", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some(crate::engine::STARTUP_HOLD.into());
+        r.size = Some(GIB);
+    });
+    put(&d, "dl_wifi", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB);
+    });
+    let need: u64 = d.writer_rows(None).iter().map(|(_, n)| n).sum();
+    assert_eq!(need, GIB, "the hold's lift starts it with no check; a rule's lift is checked itself");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

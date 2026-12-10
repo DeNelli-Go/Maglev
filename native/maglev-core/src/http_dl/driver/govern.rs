@@ -109,8 +109,11 @@ impl Downloads {
                 w
             };
             let mut writers = rows(self);
-            // Oldest first, as the queue starts them.
-            lifted.sort_by(|a, b| (a.0.added_at, &a.0.id).cmp(&(b.0.added_at, &b.0.id)));
+            // The startup hold's lifts first, then oldest first, as the queue starts them. Those put back what was
+            // running before the engine started, with no check, so each lift checked below must count them: let go
+            // after a newer checked lift, one would start next to it with no room counted for it.
+            let startup_last = |f: &Fact| f.tag.as_deref() != Some(crate::engine::STARTUP_HOLD);
+            lifted.sort_by(|a, b| (startup_last(a.0), a.0.added_at, &a.0.id).cmp(&(startup_last(b.0), b.0.added_at, &b.0.id)));
             for (f, r) in lifted {
                 let folder = Path::new(&f.folder);
                 // Checked only when the lift lets it write: not the startup hold, and no other rule still holding it
@@ -129,6 +132,12 @@ impl Downloads {
                 }
             }
             for f in storage_held.into_iter().filter(|_| clears) {
+                // Not while the startup hold is on: cleared here, the second pass below pauses it again as `startup`,
+                // and the hold's lift then starts it with no check of the room. Held as Storage full, it is checked
+                // by this clear after the hold lifts.
+                if self.blocked_for(&f.id).iter().any(|t| t == crate::engine::STARTUP_HOLD) {
+                    continue;
+                }
                 let folder = Path::new(&f.folder);
                 let others = need_on_volume(&writers, folder);
                 if self.state_of(&f.id) == Some(State::Paused(PauseReason::Storage))

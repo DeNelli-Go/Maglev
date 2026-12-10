@@ -192,8 +192,9 @@ Rearms(t) ==
 
 \* The app restarts while a rule holds t, and the new engine holds every restored transfer under its startup hold
 \* until Kotlin's first pass. Shipped, a rule-held transfer keeps its rule's tag through the hold (scheduler::plan,
-\* http_dl/driver/govern.rs), so nothing changes here and its later lift is RuleLifts. startupRelabels: the hold took
-\* over the tag...
+\* http_dl/driver/govern.rs), so nothing changes here and its later lift is RuleLifts. A writing transfer goes under
+\* the hold too and its lift is checked by no one, but every check counts it as a writer meanwhile, so it stays
+\* "writing" here. startupRelabels: the hold took over the tag...
 Relabels(t) ==
   /\ DESIGN = "startupRelabels"
   /\ st[t] = "rule"

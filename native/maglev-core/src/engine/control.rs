@@ -233,8 +233,10 @@ impl MaglevEngine {
     /// The torrents that will write soon, as `(folder, bytes still to write)`, leaving out `exclude`: the unfinished
     /// ones in a download slot or next in line for one, in the planner's order (`added_at`, then id) and up to
     /// `max_active_downloads` (`scheduler::download_slots`). A torrent is in that line when nobody stopped it (running
-    /// or queued) or the storage guard paused it (`paused_by` storage_full with no health tag): the guard lets it go
-    /// at the same free space a resume is checked against, and the planner then starts it without a check. Left out:
+    /// or queued), the storage guard paused it (`paused_by` storage_full with no health tag): the guard lets it go
+    /// at the same free space a resume is checked against, and the planner then starts it without a check, or the
+    /// engine's startup hold paused it: it was running when the app closed, and the hold's lift puts it back with no
+    /// check (a link download's rule lift in the same pass is checked before the tick plans that). Left out:
     /// one you paused, one a health tag holds (Storage full from a resume or a full disk, missing or changed files,
     /// no peers after the stall clock gave up), one in an error, and one held by another rule (Wi-Fi only, a schedule,
     /// battery): those write nothing until a resume, a check or a rule that may never clear lets them, and counting
@@ -757,7 +759,8 @@ pub(super) fn torrent_remaining(h: &Handle20, stats: &TorrentStats) -> u64 {
 /// A torrent's place in the planner's download line for `torrent_writer_rows`: its `added_at`, or `None` when it is not
 /// in the line. `planned` is false for a torrent the tick leaves out of the plan for something outside its meta (its
 /// files are moving, or no file is ticked). Out of the line too: one whose check of files already on disk hasn't ended
-/// (`gate`), one a health tag holds, one in an error, and one paused by you or by a rule other than the storage guard.
+/// (`gate`), one a health tag holds, one in an error, and one paused by you or by a rule other than the storage guard
+/// and the engine's startup hold.
 /// A torrent not in the meta yet was paused by nobody, so the planner treats it as the newest.
 pub(crate) fn writer_line_key(m: Option<&TorrentMeta>, planned: bool) -> Option<i64> {
     if !planned {
@@ -767,7 +770,7 @@ pub(crate) fn writer_line_key(m: Option<&TorrentMeta>, planned: bool) -> Option<
     let in_line = m.gate.is_empty()
         && m.health.is_none()
         && m.last_error.is_none()
-        && matches!(m.paused_by.as_deref(), None | Some(crate::scheduler::TAG_STORAGE_FULL));
+        && matches!(m.paused_by.as_deref(), None | Some(crate::scheduler::TAG_STORAGE_FULL | super::STARTUP_HOLD));
     in_line.then_some(m.added_at)
 }
 

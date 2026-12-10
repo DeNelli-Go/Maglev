@@ -95,6 +95,8 @@ export const notices = {
     resumeAllFailed: "Couldn't resume all. Try again.",
     /** A resume the engine held as Storage full because the room for what is left isn't there. */
     resumeNoSpace: 'Not enough space to resume. Free up space.',
+    /** A Retry the engine held as Storage full the same way. */
+    retryNoSpace: 'Not enough space to retry. Free up space.',
     /** Held the same way, but it alone would fit: the downloads already writing on that storage take the room. */
     resumeNoSpaceOthers: 'Other downloads need this space. Pause one or free up space.',
     downloadActionFailed: (verb: string | number) => `Couldn't ${toName(verb)}. Try again.`,
