@@ -35,9 +35,12 @@ export const REFRESH_STRIP_PX = 28;
 /** Let go early: the train rolls back out in 8 steps and the list eases back. */
 export const REFRESH_BACK_MS = 240;
 export const REFRESH_BACK_STEPS = 8;
-/** While the refresh runs, the train crosses the band once in 30 steps. */
+/**
+ * While the refresh runs, the train crosses the band once in 20 steps. A step shorter than one frame at 60 Hz
+ * (16.7 ms) is dropped and the train reads as a jump, so steps stay at least a frame long: 450 ms in 20 is 22.5 ms.
+ */
 export const REFRESH_TRAIN_MS = 450;
-export const REFRESH_TRAIN_STEPS = 30;
+export const REFRESH_TRAIN_STEPS = 20;
 /** The band closes this fast once the refresh is over. */
 export const REFRESH_COLLAPSE_MS = 200;
 
