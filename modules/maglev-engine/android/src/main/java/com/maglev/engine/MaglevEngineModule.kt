@@ -670,12 +670,40 @@ class MaglevEngineModule : Module() {
             val err = if (c == null) "Module is not attached" else PermissionHelper.openLiveUpdateSettings(c)
             promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
         }
+        // From Transfers: while it is on screen, notifications don't repeat what it shows (service/NoticeGate.kt).
+        AsyncFunction("setTransfersOnScreen") { onScreen: Boolean, promise: Promise ->
+            context?.let { com.maglev.engine.service.NoticeGate.setTransfersOnScreen(it, onScreen) }
+            promise.resolve(mapOf("ok" to true))
+        }
+
+        // Once, for someone who had blocked the old Problems channel: Transfers says where those notices went.
+        AsyncFunction("takeNeedsYouNote") { promise: Promise ->
+            val c = context
+            promise.resolve(
+                c != null && runCatching {
+                    Notifications.ensureChannels(c)
+                    com.maglev.engine.service.NoticeGate.takeMovedNote(c)
+                }.getOrDefault(false),
+            )
+        }
+
+        // For the app's reduce-motion flag: React Native reads only the transition scale, and some ways of turning
+        // animations off set only this one.
+        AsyncFunction("animationsOff") { promise: Promise ->
+            val c = context
+            val off = c != null && runCatching {
+                android.provider.Settings.Global.getFloat(c.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+            }.getOrDefault(false)
+            promise.resolve(off)
+        }
+
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
             val err = if (c == null) "Module is not attached" else if (channel == "problems") {
-                // The channel is made on first use; the settings page for one that doesn't exist yet would be empty.
-                com.maglev.engine.videosites.VideoNotices.ensureChannel(c)
-                Notifications.openChannelSettings(c, com.maglev.engine.videosites.VideoNotices.CH_PROBLEMS)
+                // "problems" names what the screen asks about; those notices now live on Needs you. With Maglev's
+                // notifications off as a whole, a channel page can't turn them on, so the app's own page opens.
+                if (!androidx.core.app.NotificationManagerCompat.from(c).areNotificationsEnabled()) Notifications.openAppSettings(c)
+                else Notifications.openChannelSettings(c, Notifications.CH_NEEDS_YOU)
             } else {
                 Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
             }

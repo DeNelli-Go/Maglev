@@ -72,6 +72,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         audioFormat: p.audioFormat,
         mp3Bitrate: p.mp3Bitrate,
         shareAction: p.shareAction,
+        embedInVideo: p.embedInVideo,
       });
     };
     push();

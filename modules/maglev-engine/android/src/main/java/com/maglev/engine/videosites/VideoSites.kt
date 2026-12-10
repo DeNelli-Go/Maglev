@@ -93,6 +93,12 @@ object VideoSites {
     const val OUTDATED = "VIDEO_SITES_OUTDATED"
     private const val OUTDATED_MESSAGE =
         "Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now."
+    /**
+     * A YouTube read failed while the JavaScript engine (`libqjs.so`, [JsEngine]) doesn't run on this phone. A newer yt-dlp
+     * can't fix that, so it is never reported as [OUTDATED].
+     */
+    const val JS_ENGINE_FAILED = "SITE_JS_ENGINE_FAILED"
+    private const val JS_ENGINE_FAILED_MESSAGE = "YouTube needs a part of Maglev that doesn't run on this phone. Reinstalling Maglev may fix it."
 
     @Volatile
     private var ready = false
@@ -296,7 +302,7 @@ object VideoSites {
     /** One line for the debug log: version in use, last check, result and error. */
     fun statusLine(context: Context): String {
         val s = YtDlpInstall.readStatus(context)
-        return "running=${versionLabel(context) ?: "built-in"} checked=${YtDlpInstall.runsCheckedDownload(context)} " +
+        return "running=${versionLabel(context) ?: "built-in"} checked=${YtDlpInstall.runsCheckedDownload(context)} jsEngine=${JsEngine.file(context) != null} " +
             "lastCheckAt=${s.optLong("checkedAt", 0L)} result=${s.optString("result", "none")} error=${s.optString("error", "")}"
     }
 
@@ -782,25 +788,58 @@ object VideoSites {
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         val request = YoutubeDLRequest(read.target ?: read.url)
         build(request)
-        if (acct == null) request.addOption("--no-warnings") else request.addOption("--cookies", acct.path)
+        if (acct != null) request.addOption("--cookies", acct.path)
         request.addOption("--socket-timeout", 20)
+        val youtube = SignInSites.siteOf(read.url) == SignInSites.YOUTUBE
+        var logRun = false
         val resp = try {
-            // The read lock keeps a swap of the yt-dlp file away while this runs.
-            YtDlpInstall.reading { YoutubeDL.execute(request, read.processId, null) }
+            // The read lock keeps a swap of the yt-dlp file away while this runs, so the version checked for the JavaScript
+            // engine is the copy that runs. The library passes the engine itself (`--js-runtimes`, see JsEngine).
+            YtDlpInstall.reading {
+                val engine = youtube && JsEngine.used(context, installedVersion(context))
+                playerClientOption(read.url, acct != null, engine)?.let { request.addOption("--extractor-args", it) }
+                // The first YouTube read with the engine keeps yt-dlp's warnings, so a failed challenge reaches the log.
+                logRun = engine && JsEngine.claimFirstRunLog()
+                if (acct == null && !logRun) request.addOption("--no-warnings")
+                YoutubeDL.execute(request, read.processId, null)
+            }
         } catch (e: YoutubeDL.CanceledException) {
             throw VideoSitesException(CANCELLED, "Stopped.")
         } catch (t: Throwable) {
+            if (logRun) logFirstEngineRun(t.message, acct)
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
             val e = classify(t.message, acct?.use, SignInSites.siteOf(read.url))
             // No network is the phone's problem, not the site's, and not the age of the built-in copy.
             if (e.code == FAILED && isOffline(context)) throw VideoSitesException(NETWORK, "Connect to the internet, then try again.")
+            // YouTube without a working JavaScript engine fails whatever the yt-dlp version, so don't send people to update it.
+            if (e.code == FAILED && youtube && !JsEngine.works(context)) throw VideoSitesException(JS_ENGINE_FAILED, JS_ENGINE_FAILED_MESSAGE)
             // A plain failure on the built-in copy is almost always that copy's age, so say so instead of "Try again".
             if (e.code == FAILED && !YtDlpInstall.runsCheckedDownload(context)) throw VideoSitesException(OUTDATED, OUTDATED_MESSAGE)
             throw e
         }
+        if (logRun) logFirstEngineRun(resp.err, acct)
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
         return finish(resp, acct)
     }
+
+    /** Writes the last lines of the first engine read's yt-dlp stderr to the log (Copy debug log), cookies and links redacted. */
+    private fun logFirstEngineRun(err: String?, acct: Account?) {
+        val text = if (acct != null) SignInRedact.scrub(err, acct.use.cookies) else (err ?: "")
+        val tail = com.maglev.engine.DebugLogRedactor.redact(text).lineSequence().filter { it.isNotBlank() }.toList().takeLast(20)
+        Log.i(TAG, "first YouTube read with the JavaScript engine; yt-dlp said: " + if (tail.isEmpty()) "nothing" else "\n" + tail.joinToString("\n"))
+    }
+
+    /**
+     * The `--extractor-args` value for a read of [url], or null. With a working JavaScript engine ([engine]) yt-dlp's
+     * default YouTube clients include `tv_samsung`, which makes a read about three times slower and adds nothing Maglev
+     * uses: only the muxed 360p format 18 (the same 360p comes as separate picture and sound), 5.1 sound (the sound list
+     * prefers stereo) and dubbed kids audio. A read without your account leaves that client out. A signed-in read keeps
+     * yt-dlp's full default, because the account's own formats come through those clients, and so does any read without
+     * a working engine, whose client list is a different one. Every YouTube host (music, Shorts, youtu.be, nocookie) is
+     * youtube.com here.
+     */
+    internal fun playerClientOption(url: String, signedIn: Boolean, engine: Boolean): String? =
+        if (engine && !signedIn && SignInSites.siteOf(url) == SignInSites.YOUTUBE) "youtube:player_client=default,-tv_samsung" else null
 
     /** True when no network reaches the internet (airplane mode, no signal), so a failed read isn't blamed on the site. */
     private fun isOffline(context: Context): Boolean {
@@ -1242,7 +1281,15 @@ object VideoSites {
         "playlist_count",
         // A song's own tags for an M4A, MP3 or Opus save (JioSaavn and music sites list them).
         "album", "artist", "artists", "track_number",
+        // Written into a saved video: the day it came out. The description and chapters are trimmed in [trim].
+        "upload_date",
     )
+
+    /** The description kept for a saved video's tag: the file keeps 255 bytes, so a page of text is never carried. */
+    private const val DESCRIPTION_CHARS = 1000
+
+    /** `chpl`, the chapter list a saved video carries, holds at most 255. */
+    private const val MAX_CHAPTERS = 255
     private val FORMAT_KEYS = listOf(
         "format_id", "url", "ext", "vcodec", "acodec", "height", "width", "filesize", "filesize_approx",
         "tbr", "abr", "audio_channels", "protocol", "http_headers", "language", "language_preference", "format_note",
@@ -1293,6 +1340,18 @@ object VideoSites {
         val out = JSONObject()
         for (k in TOP_KEYS) {
             if (src.has(k) && !src.isNull(k)) out.put(k, src.get(k))
+        }
+        src.optString("description", "").takeIf { it.isNotBlank() && !src.isNull("description") }?.let { out.put("description", takeCodePoints(it, DESCRIPTION_CHARS)) }
+        src.optJSONArray("chapters")?.let { list ->
+            val kept = JSONArray()
+            for (i in 0 until minOf(list.length(), MAX_CHAPTERS)) {
+                val c = list.optJSONObject(i) ?: continue
+                // A JSON number only: put() throws on NaN, and a read must never fail over a chapter.
+                val start = c.optDouble("start_time", Double.NaN)
+                if (start.isNaN() || start.isInfinite() || start < 0) continue
+                kept.put(JSONObject().put("start_time", start).put("title", if (c.isNull("title")) "" else c.optString("title", "")))
+            }
+            if (kept.length() > 0) out.put("chapters", kept)
         }
         val images = imagesOf(raw, if (picked != null) entries else null)
         if (picked != null && entries != null) {

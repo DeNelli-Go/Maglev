@@ -157,12 +157,11 @@ async function main() {
 
   // 10. Banner, hook and screens.
   check('hook exists and unsubscribes', exists('utils/blocks/useActiveBlocks.ts') && /addBlocksListener/.test(read('utils/blocks/useActiveBlocks.ts')) && /getActiveBlocks/.test(read('utils/blocks/useActiveBlocks.ts')) && /return \(\) =>/.test(read('utils/blocks/useActiveBlocks.ts')));
-  const banner = exists('components/transfers/BlockBanner.tsx') ? read('components/transfers/BlockBanner.tsx') : '';
-  check('BlockBanner uses Banner, Sheet and the table', /Banner/.test(banner) && /Sheet/.test(banner) && /visibleBlocks/.test(banner) && /router\.push/.test(banner));
-  check('BlockBanner names each setting and offers "+N more" inside the banner', /setting\.label|s\.label/.test(banner) && /moreCount/.test(banner) && /extraAction/.test(banner) && !/styles\.more/.test(banner));
-  check('BlockBanner closes its sheet when there is nothing to show', /useEffect/.test(banner) && /setOpen\(false\)/.test(banner));
+  const banner = read('components/transfers/useMessageBar.ts');
+  check('the message bar lists each hold from the table', /visibleBlocks/.test(banner) && /reasonForBlock/.test(banner) && /router\.push/.test(banner));
+  check('each hold names its setting as the item\'s button', /s\.label/.test(banner) && /actions: s \?/.test(banner));
   const idx = read('app/(tabs)/index.tsx');
-  check('Transfers tab shows the block banner', /<BlockBanner/.test(idx));
+  check('Transfers tab shows the holds in the message bar', /<MessageBar/.test(idx) && /blocks: activeBlocks/.test(idx));
   check('Transfers tab has one banner for holds (low space merged in)', !/<Banner[^>]*lowSpace/.test(idx) && !/title=\{lowSpace\.title\}/.test(idx));
   const why = read('components/transfers/WhyHeld.tsx');
   check('"Why it\'s paused" lists reasons, each with its setting button', /Why it's paused/.test(why) && /reasonsForItem/.test(why) && /router\.push/.test(why));

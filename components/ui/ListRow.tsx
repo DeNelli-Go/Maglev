@@ -74,7 +74,8 @@ function ListRowBody({
     const { natural, shown } = widths.current;
     if (natural > 0 && shown > 0 && natural > shown + 1) setOverflowKey(measureKey);
   };
-  const valueBelow = hasValue && (fontScale >= 1.3 || overflowKey === measureKey);
+  // Android stores 1.3 as a float32 (1.2999999), so the comparison leaves a little room below 1.3.
+  const valueBelow = hasValue && (fontScale >= 1.29 || overflowKey === measureKey);
   const tint = destructive ? colors.danger : colors.text;
   useDebugButton(title, disabled ? undefined : onPress);
 
@@ -130,19 +131,19 @@ function ListRowBody({
               >
                 {value}
               </Text>
-              <Text
-                style={styles.valueMeasure}
-                numberOfLines={1}
-                pointerEvents="none"
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-                onLayout={(e) => {
-                  widths.current.natural = e.nativeEvent.layout.width;
-                  checkOverflow();
-                }}
-              >
-                {value}
-              </Text>
+              {/* Hidden copy in a very wide box, so its width is the value's own width and never the row's. */}
+              <View style={styles.valueMeasureBox} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                <Text
+                  style={styles.valueMeasure}
+                  numberOfLines={1}
+                  onLayout={(e) => {
+                    widths.current.natural = e.nativeEvent.layout.width;
+                    checkOverflow();
+                  }}
+                >
+                  {value}
+                </Text>
+              </View>
             </>
           ) : null}
           {onPress ? (
@@ -213,5 +214,6 @@ const makeStyles = (c: ThemeColors) =>
     subtitle: { ...type.body, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
     valueBelow: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginTop: 2 },
     value: { ...type.body, fontSize: type.size.md, color: c.textMuted, maxWidth: '45%' },
-    valueMeasure: { ...type.body, fontSize: type.size.md, position: 'absolute', left: 0, top: 0, opacity: 0 },
+    valueMeasureBox: { position: 'absolute', left: 0, top: 0, width: 2000, opacity: 0, flexDirection: 'row' },
+    valueMeasure: { ...type.body, fontSize: type.size.md },
   });

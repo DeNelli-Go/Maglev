@@ -96,7 +96,7 @@ export default function AddLinksScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { telemetry, downloads, showNotice, onMeteredNetwork, restartEngine, defaultStoragePath, storageStatus } = useMaglevEngine();
+  const { telemetry, downloads, onMeteredNetwork, restartEngine, defaultStoragePath, storageStatus } = useMaglevEngine();
   const [prefs] = useBrowserPrefs();
   const { settings } = useSettings();
   // A download service is a privacy choice made for magnets: this list never sends one to peers behind it. The
@@ -286,10 +286,9 @@ export default function AddLinksScreen() {
     // The button has become the bar: let it finish before the screen goes.
     await settleMorph();
     if (leftRef.current) return;
+    // No toast: the batch's row in Transfers says it is adding, with Stop adding and the one Undo.
     router.dismissTo('/');
-    // No Undo here: the batch's line in Transfers has the one Undo, and it stays for the whole window.
-    showNotice({ message: C.notices.adding(entries.length) }, 4000);
-  }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, folder, paused, router, showNotice, settleMorph]);
+  }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, folder, paused, router, settleMorph]);
 
   const renderItem = useCallback(
     ({ item, index }: { item: Row; index: number }) => {

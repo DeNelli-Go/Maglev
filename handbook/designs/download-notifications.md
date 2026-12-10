@@ -1,5 +1,7 @@
 # Download notifications
 
+> Channels, ids and when a notice is skipped while Transfers is on screen were changed later by [message-bar.md](message-bar.md).
+
 Not built yet. This page is the build spec. Where it says "must", a pull request that breaks it will not be merged.
 
 The owner approved the look in the mockup, [download-notifications.html](download-notifications.html). Open it next to this page. The mockup is the source of truth for wording, action order and the bar. This page adds what the mockup can't show: where every number comes from, how often Android may be told, which notification ids exist, how they are cleaned up, the setting, and the order to build it in.
@@ -52,7 +54,7 @@ Read before building. Line numbers are from `dev` at the time of writing.
 | Its throttle | `KT/service/MaglevTorrentService.kt` `onSummary()` (161) | One post per 2 s at most, only when a content key changed. |
 | Finished | `Notifications.notifyCompleted()` (251), from `EngineHost.announceCompletion()` and `detectDownloadCompletions()` | One notification per file on `completed` (IMPORTANCE_DEFAULT, sound), plus a group summary "3 downloads finished". `placeVideoSubtitles()` re-posts it with a note when subtitles couldn't be placed. |
 | Torrent stops | `Notifications.notifyTorrentError()` (421), from `StorageHealthDriver` | `completed` channel, group `maglev_errors`. |
-| Video problems | `KT/videosites/VideoNotices.kt` | `maglev_problems` channel ("Problems"). Queue progress on `transfers`. |
+| Video problems | `KT/videosites/VideoNotices.kt` | `maglev_reminders` channel ("Needs you", which took over the old Problems channel, `maglev_problems`). Queue progress on `transfers`. |
 | Shut down | `EngineHost.shutdownFromNotification()` → `shutdownAndExit()` (694) | Stops the engine, cancels the notification, sets `user_shutdown`, tells JS, closes the app's tasks. |
 | Settings → Kotlin | `toGovernance()` in `modules/maglev-engine/src/toNativeConfig.ts` → `setGovernance` → `GalleryHide.save`, `AutoRetry.save` | The pattern for a setting only Kotlin reads: it rides in the governance payload and is saved in SharedPreferences, so it is read with no JS running. |
 | Settings page | `app/settings/notifications.tsx` | Two rows: Finished-download alerts (opens the `completed` channel) and, on Android 16, Live progress in status bar. |

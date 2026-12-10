@@ -333,11 +333,12 @@ export function riskyNotice(
   return { names: flagged.map((p) => p.name), reason: flagged[0].unsafeReason };
 }
 
-/** Same as Kotlin: 7000 + (String.hashCode() and 0xFFFF). */
+/** Same as Kotlin WatchNotifier.notificationId: the watch band plus (String.hashCode() and 0xFFFF). */
 export function notificationId(watchId: string): number {
   let h = 0;
   for (let i = 0; i < watchId.length; i++) h = (Math.imul(31, h) + watchId.charCodeAt(i)) | 0;
-  return 7000 + (h & 0xffff);
+  // The watch band (Kotlin Notifications.WATCH_BAND), so a watch never shares an id with another kind of notice.
+  return 0x07000000 + (h & 0xffff);
 }
 
 // ---------------------------------------------------------------- copy for the list

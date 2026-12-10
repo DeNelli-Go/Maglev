@@ -134,7 +134,7 @@ Undo must be one function, `VideoJobs.cancel(c, id)`, with the job-file step und
 
 ## Every state and its outcome
 
-"Card" means the 1.3 Quick card exactly as today. "Job" means a `VideoJobs` job written before the bar shows. "Notification" means the Problems channel, described in the next section.
+"Card" means the 1.3 Quick card exactly as today. "Job" means a `VideoJobs` job written before the bar shows. "Notification" means the Needs you channel, described in the next section.
 
 ### Decided at share time (no read yet)
 
@@ -146,7 +146,7 @@ Undo must be one function, `VideoJobs.cancel(c, id)`, with the job-file step und
 | S4 | Video quality is Ask each time and Save as is Video | Card. |
 | S5 | A link from a web page (`ACTION_VIEW` with `CATEGORY_BROWSABLE`) | Card, in its "Read this video" state, as today. |
 | S6 | Any link that is not a known video page: an unknown site, a channel, a profile, a file link, a magnet, a `.torrent` | As today: the server check and the card, or Add without asking for files and magnets. This setting does not touch them. |
-| S7 | Notifications off for Maglev, or the Problems channel blocked | Card, with one muted line (see [Notifications off](#notifications-off)). |
+| S7 | Notifications off for Maglev, or the Needs you channel blocked | Card, with one muted line (see [Notifications off](#notifications-off)). |
 | S8 | The same link already has a live job (waiting, reading or adding) | No new job. Bar "Already adding this video" with **Open** only. |
 | S9 | Several links shared in quick succession | Each one is its own share: each writes its own job, and each new bar replaces the one before (the activity is `singleTop`; `CurrentCard` closes an older one in another task). Undo on a bar applies to that bar's job only. Earlier ones can be cancelled in Transfers. |
 | S10 | Writing the job fails (disk full to the point a few KB can't be written, or an I/O error) | Card with "Couldn't add that. Try again." The share is not lost. |
@@ -197,7 +197,7 @@ The job's states are 1.3's. The only new transitions are the share writing a job
 
 ## Failure notifications
 
-All on the existing **Problems** channel (`maglev_problems`, default importance, "A video Maglev couldn't add, and why"), through `VideoNotices.jobFailed`, one per job so a Try again replaces it in place. No new channel: a share that works posts nothing, and a share that fails is the same failure the card's job already reports.
+All on the **Needs you** channel (`maglev_reminders`, default importance, "Only when you need to do something, with the fix as its button"; it took over the old Problems channel, `maglev_problems`), through `VideoNotices.jobFailed`, one per job so a Try again replaces it in place. No new channel: a share that works posts nothing, and a share that fails is the same failure the card's job already reports.
 
 Every failure notification has:
 
@@ -222,7 +222,7 @@ The TypeScript twin (`videoSiteErrorAction` in `utils/videoSites.ts`) keeps the 
 Without notifications, a share that fails after the bar is gone has only a Transfers line, which nobody sees until they open Maglev. That is a silent failure. So the share checks, at the moment of the share:
 
 - `NotificationManagerCompat.areNotificationsEnabled()`, which is false when POST_NOTIFICATIONS is denied on Android 13 and later or the app's notifications are off;
-- the Problems channel exists (create it first, `VideoNotices.ensureChannel`) and its importance is not `IMPORTANCE_NONE`.
+- the Needs you channel exists (create it first, `VideoNotices.ensureChannel`) and its importance is not `IMPORTANCE_NONE`.
 
 If either fails, the card opens as if the setting were **Show the card**, with one muted line under the title: "Download right away needs notifications. Turn them on in Settings." The card works as it does today.
 
@@ -350,7 +350,7 @@ A pull request for this feature must keep these. Name the ones it touches in the
 4. With Ask each time for Video, nothing is downloaded before a quality is picked (`NoDownloadWithoutQuality`).
 5. The bar shows only after the job is on disk. A job that could not be written opens the card.
 6. Every share the bar confirmed ends added, undone, or on a notification with one action and a Transfers line, also after Android closed Maglev (`BackgroundEndsVisible`, `DownloadTapEnds`).
-7. With notifications off or the Problems channel blocked, a share opens the card.
+7. With notifications off or the Needs you channel blocked, a share opens the card.
 8. Undo leaves nothing behind, at any job state (`UndoLeavesNothing`).
 9. One live job per page link (`OneJobPerLink`).
 10. A job never adds a video twice, also across a restart (`JobAddedOnce`).
