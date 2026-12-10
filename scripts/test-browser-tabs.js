@@ -84,6 +84,7 @@ async function main() {
   s = T.openTab(s, { url: 'https://one.test/' }, env(2)).state;
   const second = s.activeId;
   check('switcher order is newest first', eq(T.switcherOrder(s).map((t) => t.id), [second, first]));
+  check('swipe strip puts newer tabs to the right', eq(T.swipeStrip(s).map((t) => t.id), [first, second]));
   let cr = T.closeTab(s, second, env(3));
   check('closing the active tab switches to another', cr.state.tabs.length === 1 && cr.state.activeId === first);
   s = cr.state;
