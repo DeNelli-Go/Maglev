@@ -21,6 +21,7 @@ object QuickSharePrefs {
     const val KEY_DOWNLOAD_PARTS = "download_parts"
     const val KEY_STREAM_CHUNKS = "stream_chunks"
     const val KEY_SHARE_ACTION = "share_action"
+    const val KEY_LYRICS = "lyrics"
     const val KEY_EMBED_IN_VIDEO = "embed_in_video"
 
     /** The Parts setting before the app ever pushed one. */
@@ -56,6 +57,7 @@ object QuickSharePrefs {
         (rules["downloadParts"] as? Number)?.toInt()?.let { if (it in DOWNLOAD_PARTS_RANGE) e.putInt(KEY_DOWNLOAD_PARTS, it) }
         (rules["shareAction"] as? String)?.let { if (it in SHARE_ACTIONS) e.putString(KEY_SHARE_ACTION, it) }
         (rules["streamChunks"] as? Number)?.toInt()?.let { if (it in STREAM_CHUNKS_RANGE) e.putInt(KEY_STREAM_CHUNKS, it) }
+        (rules["lyrics"] as? Boolean)?.let { e.putBoolean(KEY_LYRICS, it) }
         (rules["embedInVideo"] as? Boolean)?.let { e.putBoolean(KEY_EMBED_IN_VIDEO, it) }
         e.apply()
     }
@@ -78,6 +80,9 @@ object QuickSharePrefs {
         return if (v in STREAM_CHUNKS_RANGE) v else DEFAULT_STREAM_CHUNKS
     }
 
+    /** The Lyrics setting: find a song's words for an MP3, Opus or M4A save. Before the app ever pushed one: on. */
+    fun lyrics(c: Context): Boolean =
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_LYRICS, true)
     /**
      * "Put subtitles, cover and chapters in the video": a saved video carries its title, channel, date, description,
      * cover, chapters and chosen subtitles inside the file. Before the app ever pushed one: on.

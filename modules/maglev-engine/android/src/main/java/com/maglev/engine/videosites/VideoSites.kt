@@ -783,6 +783,7 @@ object VideoSites {
      */
     private fun <T> runRequest(
         context: Context, read: Read, acct: Account?, build: (YoutubeDLRequest) -> Unit, finish: (YoutubeDLResponse, Account?) -> T,
+        onRunning: (() -> Unit)? = null,
     ): T {
         // A kill that landed before the process started: don't start it. The kill loop covers the gap after this check.
         if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
@@ -801,6 +802,8 @@ object VideoSites {
                 // The first YouTube read with the engine keeps yt-dlp's warnings, so a failed challenge reaches the log.
                 logRun = engine && JsEngine.claimFirstRunLog()
                 if (acct == null && !logRun) request.addOption("--no-warnings")
+                // Past the file lock: the process starts now.
+                onRunning?.invoke()
                 YoutubeDL.execute(request, read.processId, null)
             }
         } catch (e: YoutubeDL.CanceledException) {
@@ -923,6 +926,9 @@ object VideoSites {
             throw VideoSitesException(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
         }
         checkReadable(trimmed)?.let { throw it }
+        // Says the answer came from a read with your account, so nothing from it goes to a lyrics service. Only ever
+        // set here, by Maglev: yt-dlp has no such key.
+        if (acct != null) trimmed.put(READ_WITH_ACCOUNT, true)
         // Some sites (TikTok) only serve a link with the cookies its page set: the downloader gets them from here. Only a
         // read that is answered takes one of the kept reads, so failed reads never push out a good read's cookies.
         val keepsCookies = ReadCookies.noteRead(cookies)
@@ -1281,9 +1287,16 @@ object VideoSites {
         "playlist_count",
         // A song's own tags for an M4A, MP3 or Opus save (JioSaavn and music sites list them).
         "album", "artist", "artists", "track_number",
+        // The song's name (a music signal for lyrics) and whether the video is public (lyrics are never looked up
+        // elsewhere for one that is not).
+        "track", "availability",
+        // The video's own language: a subtitle track in it is tried as the song's lyrics.
+        "language",
         // Written into a saved video: the day it came out. The description and chapters are trimmed in [trim].
         "upload_date",
     )
+    /** The key [finishVideo] adds to an answer read with your account. As `READ_WITH_ACCOUNT` in utils/videoSites.ts. */
+    const val READ_WITH_ACCOUNT = "maglev_read_with_account"
 
     /** The description kept for a saved video's tag: the file keeps 255 bytes, so a page of text is never carried. */
     private const val DESCRIPTION_CHARS = 1000
@@ -1669,10 +1682,12 @@ object VideoSites {
      * Saves the site's subtitles for [languages] into [dir] with a short second yt-dlp call (the read's subtitle links
      * expire quickly). Returns the files written; an empty list when the site gave none. Throws [VideoSitesException].
      * [signIn] is `auto` or `off`: like a read, the call starts without your account and uses it only when the site asks
-     * and is listed.
+     * and is listed. [onRunning] is called on this thread right before each yt-dlp process starts, after yt-dlp is
+     * ready and its file lock is held.
      */
     fun fetchSubtitles(
         context: Context, url: String, languages: List<String>, dir: java.io.File, holder: String = newHolder(), signIn: String? = null,
+        onRunning: (() -> Unit)? = null,
     ): List<java.io.File> {
         val clean = validateFor(holder, url)
         if (languages.isEmpty()) {
@@ -1704,6 +1719,7 @@ object VideoSites {
                         it.addOption("-o", java.io.File(dir, "sub.%(ext)s").absolutePath)
                     },
                     finish = { _, _ -> dir.listFiles()?.filter { it.isFile && (it.name.endsWith(".vtt") || it.name.endsWith(".srt")) } ?: emptyList() },
+                    onRunning = onRunning,
                 )
             }
             return withPolicy(

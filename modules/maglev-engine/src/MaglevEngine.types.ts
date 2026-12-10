@@ -757,6 +757,8 @@ export interface GovernanceConfig {
   audioFormat?: 'best' | 'original' | 'opus' | 'm4a' | 'mp3';
   /** The MP3 rate when the format is MP3. Saved for Kotlin. */
   mp3Bitrate?: 'variable' | '320' | '256' | '192' | '128' | '96';
+  /** Lyrics: find a song's words for an MP3, Opus or M4A save. Saved by `QuickSharePrefs` as `lyrics`; nothing saved reads as on. */
+  lyrics?: boolean;
   /** What sharing one video link does: `card` (the Quick card) or `download` (start at once with the defaults). Saved by `QuickSharePrefs` as `share_action`. */
   shareAction?: 'card' | 'download';
   /**
@@ -1170,6 +1172,19 @@ export interface DownloadOptions {
   /** Written into an M4A as its album and track number (1 to 65535), when given. */
   audioAlbum?: string;
   audioTrack?: number;
+  /**
+   * The site's own subtitle track (its language code) to try first as the song's lyrics, when the Lyrics setting is
+   * on: one in the video's own language (`lyricsCaptionsOf`). Kotlin only; never sent to Rust.
+   */
+  lyricsCaptions?: string;
+  /** The song's name as the read gives it (yt-dlp's `track`): with `lyricsArtist`, LRCLIB's first question. Kotlin only. */
+  lyricsTrack?: string;
+  /** The song's performers as the read names them (never the uploader): a music signal for lyrics. Kotlin only. */
+  lyricsArtist?: string;
+  /** The lead performer (the first of yt-dlp's `artists`, else `artist` up to "feat."): LRCLIB's second and third question. Kotlin only. */
+  lyricsLead?: string;
+  /** True for a read with your account, a video that is not public, or a placeholder song name or artist (`lyricsUnnamedOf`): no lyrics service is asked. Kotlin only. */
+  lyricsPrivate?: boolean;
   /** A picture file in the app's own storage (the thumbnail, any format Android decodes) to embed as the cover. Shrunk to a JPEG under 120 KB. A missing file means no cover. */
   audioCoverPath?: string;
   /**

@@ -1,6 +1,6 @@
-//! Title, artist, album, track number, date, description and cover inside an MP4 or M4A file, as the iTunes-style tags
-//! phones, music players and file managers read: `moov/udta/meta` (handler `mdir`) holding an `ilst` with `©nam`,
-//! `©ART`, `©alb`, `trkn`, `©day`, `desc` and `covr`. A video can also get chapters, as the Nero `chpl` box in
+//! Title, artist, album, track number, date, description, lyrics and cover inside an MP4 or M4A file, as the iTunes-style
+//! tags phones, music players and file managers read: `moov/udta/meta` (handler `mdir`) holding an `ilst` with `©nam`,
+//! `©ART`, `©alb`, `trkn`, `©day`, `desc`, `©lyr` (the song's words) and `covr`. A video can also get chapters, as the Nero `chpl` box in
 //! `moov/udta` (read by ffmpeg, so mpv and MX Player, by VLC and by Media3), and soft subtitle tracks (see
 //! [`crate::mp4_text`]) whose samples go into a new `mdat` added at the end of the file.
 //!
@@ -25,6 +25,8 @@ pub const MAX_MOOV: u64 = 64 * 1024 * 1024;
 pub const MAX_COVER: usize = 1024 * 1024;
 /// Each text is cut to this many bytes (at a character boundary), so a page title can't make a huge tag.
 const MAX_TEXT: usize = 1024;
+/// Longer lyrics are left out: a song's words are a few KB, so more is not lyrics.
+pub const MAX_LYRICS: usize = 64 * 1024;
 
 /// A short description is cut to this many bytes, as iTunes keeps its `desc`.
 const MAX_DESCRIPTION: usize = 255;
@@ -43,6 +45,9 @@ pub struct Mp4Tags {
     pub artist: String,
     pub album: String,
     pub track: u16,
+    /// The song's words as plain text (`©lyr` is unsynced; Kotlin strips LRC timestamps). Left out when longer than
+    /// [`MAX_LYRICS`].
+    pub lyrics: String,
     /// JPEG or PNG bytes; anything else is left out.
     pub cover: Vec<u8>,
     /// The release date as `YYYY-MM-DD` (`©day`).
@@ -265,6 +270,7 @@ fn cover_code(cover: &[u8]) -> Option<u32> {
 const NAM: [u8; 4] = [0xA9, b'n', b'a', b'm'];
 const ART: [u8; 4] = [0xA9, b'A', b'R', b'T'];
 const ALB: [u8; 4] = [0xA9, b'a', b'l', b'b'];
+const LYR: [u8; 4] = [0xA9, b'l', b'y', b'r'];
 const DAY: [u8; 4] = [0xA9, b'd', b'a', b'y'];
 
 /// The new `ilst` items, and which item types they replace in an old `ilst`.
@@ -290,6 +296,11 @@ fn new_items(tags: &Mp4Tags) -> (Vec<u8>, Vec<[u8; 4]>) {
         p[2..4].copy_from_slice(&tags.track.to_be_bytes());
         out.extend(item(b"trkn", 0, &p));
         written.push(*b"trkn");
+    }
+    let lyrics = tags.lyrics.trim();
+    if !lyrics.is_empty() && lyrics.len() <= MAX_LYRICS {
+        out.extend(item(&LYR, 1, lyrics.as_bytes()));
+        written.push(LYR);
     }
     if let Some(code) = cover_code(&tags.cover) {
         out.extend(item(b"covr", code, &tags.cover));
@@ -812,6 +823,7 @@ mod tests {
             artist: "Dhvani Bhanushali".into(),
             album: "Leja Re".into(),
             track: 3,
+            lyrics: String::new(),
             cover: vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3],
             ..Default::default()
         }
@@ -1038,6 +1050,18 @@ mod tests {
         assert!(item_of(&out, &ALB).is_none());
         assert!(item_of(&out, b"trkn").is_none());
         media_intact(&out);
+    }
+
+    #[test]
+    fn lyrics_are_a_text_lyr_item_and_too_long_lyrics_are_left_out() {
+        let words = "Ünï\n二";
+        let out = tag(&song(true, false, &[]), &Mp4Tags { lyrics: words.into(), ..tags() }, true).unwrap();
+        assert_eq!(item_of(&out, &LYR), Some((1, words.as_bytes().to_vec())));
+        media_intact(&out);
+        let long = "a".repeat(MAX_LYRICS + 1);
+        let out = tag(&song(true, false, &[]), &Mp4Tags { lyrics: long, ..tags() }, true).unwrap();
+        assert!(item_of(&out, &LYR).is_none());
+        assert!(item_of(&out, &NAM).is_some());
     }
 
     #[test]

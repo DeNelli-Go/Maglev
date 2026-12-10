@@ -46,6 +46,14 @@ object VideoSiteInfo {
         val album: String? = null,
         /** The song's place on its album (yt-dlp's `track_number`), written into an M4A. Null when unknown. */
         val trackNumber: Int? = null,
+        /** The site's own subtitle track to try as the song's lyrics (see [lyricsCaptionsOf]). Null when there is none. */
+        val lyricsCaptions: String? = null,
+        /** The song's name as the site gives it (yt-dlp's `track`): a music signal, and LRCLIB's first question. Null when it gave none. */
+        val track: String? = null,
+        /** True when the lyrics lookup must not ask LRCLIB: the read used your account, the video is not public ([lyricsPrivateOf]), or its song name or artist is a placeholder or the uploader ([lyricsUnnamedOf]). */
+        val lyricsPrivate: Boolean = false,
+        /** The lead performer LRCLIB files the song under ([leadArtistOf]). Null when the site named no artist. */
+        val leadArtist: String? = null,
         /** The day the video came out as `YYYY-MM-DD` (yt-dlp's `upload_date`), written into a saved video. Null when unknown. */
         val uploadDate: String? = null,
         /** The start of the video's description (cut by [VideoSites.trim]), written into a saved video. Null when it has none. */
@@ -537,11 +545,84 @@ object VideoSiteInfo {
             artistOf(r),
             str(r, "album")?.trim()?.ifEmpty { null },
             trackNumberOf(r),
+            lyricsCaptionsOf(r),
+            str(r, "track")?.trim()?.ifEmpty { null },
+            lyricsPrivateOf(r) || lyricsUnnamedOf(r),
+            leadArtistOf(r),
             dateOf(str(r, "upload_date")),
             str(r, "description")?.trim()?.ifEmpty { null },
             chaptersOf(r),
         )
     }
+
+    /** yt-dlp's `availability` values that say a video is not open to everyone. */
+    private val NOT_PUBLIC = setOf("private", "unlisted", "needs_auth", "subscriber_only", "premium_only")
+
+    /**
+     * True when the answer came from a read with your account ([VideoSites.READ_WITH_ACCOUNT]) or yt-dlp says the video
+     * is not open to everyone (`private`, `unlisted`, `needs_auth`, `subscriber_only`, `premium_only`). Only a
+     * positive sign counts: most sites, music sites included, give no `availability` for a public page, and treating
+     * that as private would keep LRCLIB from every JioSaavn, SoundCloud or Bandcamp song. As `lyricsPrivateOf` in
+     * utils/videoSites.ts.
+     */
+    internal fun lyricsPrivateOf(r: JSONObject): Boolean {
+        if (r.optBoolean(VideoSites.READ_WITH_ACCOUNT, false)) return true
+        if (isSoundCloudSecret(str(r, "webpage_url")) || isSoundCloudSecret(str(r, "original_url"))) return true
+        val availability = str(r, "availability")?.trim()?.lowercase() ?: return false
+        return availability in NOT_PUBLIC
+    }
+
+    private val LINK_PARTS = Regex("""^https?://(?:[^/?#@]*@)?([^/?#:]+)(?::\d+)?([^?#]*)(?:\?([^#]*))?""", RegexOption.IGNORE_CASE)
+
+    /**
+     * A SoundCloud secret link: a track or set shared privately, whose address carries its key as a path segment starting
+     * "s-" after the track (`soundcloud.com/user/track/s-AbC`) or as `?secret_token=`. yt-dlp gives such a page no
+     * `availability`, so the address is the only sign it is not public. As `isSoundCloudSecret` in utils/videoSites.ts.
+     */
+    internal fun isSoundCloudSecret(url: String?): Boolean {
+        val m = url?.let { LINK_PARTS.find(it.trim()) } ?: return false
+        val host = m.groupValues[1].lowercase().trimEnd('.')
+        if (host != "soundcloud.com" && !host.endsWith(".soundcloud.com")) return false
+        if (m.groupValues[2].split('/').filter { it.isNotEmpty() }.drop(2).any { it.startsWith("s-") }) return true
+        return m.groupValues[3].split('&').any { it.substringBefore('=').equals("secret_token", ignoreCase = true) }
+    }
+
+    /** Sites whose clips file their sound under whoever posted it (yt-dlp's `extractor_key` starts with one of these). */
+    private val POSTER_SOUND_SITES = listOf("tiktok", "instagram", "facebook")
+
+    /**
+     * True when the read's song name or artist is not a real song's: a short-video site's placeholder for a clip's own
+     * sound ([Lyrics.isPlaceholder], "original sound - name"), or, on TikTok, Instagram or Facebook ([POSTER_SOUND_SITES]),
+     * an artist that is just the uploader's name or handle (`uploader`, `uploader_id`, `channel`): those sites file a
+     * clip's own sound under whoever posted it. Elsewhere an artist named like the uploader is usually the artist's own
+     * channel or page, so those still ask LRCLIB. Logs a line when the uploader rule is what skips it (no names). As
+     * `lyricsUnnamedOf` in utils/videoSites.ts.
+     */
+    internal fun lyricsUnnamedOf(r: JSONObject): Boolean {
+        val artist = artistOf(r)
+        if (Lyrics.isPlaceholder(str(r, "track")) || Lyrics.isPlaceholder(artist)) return true
+        if (artist == null) return false
+        val site = (str(r, "extractor_key") ?: "").lowercase()
+        if (POSTER_SOUND_SITES.none { site.startsWith(it) }) return false
+        fun norm(s: String?) = s?.trim()?.removePrefix("@")?.replace(Regex("""\s+"""), "")?.lowercase()?.ifEmpty { null }
+        val who = norm(artist)
+        val unnamed = listOf("uploader", "uploader_id", "channel").any { norm(str(r, it)) == who }
+        if (unnamed) android.util.Log.i("VideoSiteInfo", "lyrics: LRCLIB skipped, the artist is the poster on $site")
+        return unnamed
+    }
+
+    /**
+     * The site's own subtitle track in the video's own language (yt-dlp's `language`): the words as they are sung, so
+     * worth trying as lyrics. Never an automatic track, and never one in another language, which would be a
+     * translation. As `lyricsCaptionsOf` in utils/videoSites.ts.
+     */
+    internal fun lyricsCaptionsOf(r: JSONObject): String? {
+        val lang = str(r, "language")?.trim()?.lowercase()?.ifEmpty { null } ?: return null
+        val subs = r.optJSONObject("subtitles") ?: return null
+        val keys = subs.keys().asSequence().toList()
+        return keys.firstOrNull { it.lowercase() == lang } ?: keys.firstOrNull { it.lowercase().substringBefore('-') == lang.substringBefore('-') }
+    }
+
 
     /** yt-dlp's `upload_date` (`20240501`) as `2024-05-01`, or null when it isn't eight digits. */
     internal fun dateOf(raw: String?): String? {
@@ -582,6 +663,19 @@ object VideoSiteInfo {
         val n = r.opt("track_number") as? Number ?: return null
         val d = n.toDouble()
         return if (d == Math.floor(d) && d >= 1 && d <= 65535) d.toInt() else null
+    }
+
+    /**
+     * The lead performer: the first name in yt-dlp's `artists` list, else its `artist` text up to "feat." ([Lyrics.leadOf];
+     * commas stay, as in "Tyler, The Creator"). Null when it names no artist. As `leadArtistOf` in utils/videoSites.ts.
+     */
+    internal fun leadArtistOf(r: JSONObject): String? {
+        val list = r.optJSONArray("artists")
+        if (list != null) {
+            val first = (0 until list.length()).firstNotNullOfOrNull { i -> (list.opt(i) as? String)?.trim()?.takeIf { it.isNotEmpty() } }
+            if (first != null) return first
+        }
+        return str(r, "artist")?.trim()?.ifEmpty { null }?.let { Lyrics.leadOf(it) }?.ifEmpty { null }
     }
 
     /** yt-dlp's `artists` (a list) joined with ", ", else its older `artist` text. As `artistOf` in utils/videoSites.ts. */

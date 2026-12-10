@@ -952,6 +952,10 @@ object EngineHost {
         copyStagedDownloads(downloads)
         noteFolderErrors(downloads, torrents)
         placeVideoSubtitles(downloads, restoring = summary.initializing > 0)
+        // An answer without the key, or an empty list (the engine may answer before its saved downloads are loaded), says
+        // nothing about where songs are: the sweep waits for a list with downloads in it.
+        if (!lyricsTempSwept && res.containsKey("downloads") && downloads.isNotEmpty()) ctx?.let { c -> sweepLyricsTemp(c, downloads) }
+        ctx?.let { c -> com.maglev.engine.videosites.LyricsStaging.place(c, downloads) { StorageManager.copiedUri(c, DL_PREFIX + it) } }
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
@@ -2863,6 +2867,29 @@ object EngineHost {
     /** Leftover join files are cleared once per process (see [runPendingMuxes]). Read and set under the poll lock. */
     private var joinWorkSwept = false
 
+    /** The lyrics copies an earlier run left are cleared once per process (see [sweepLyricsTemp]). Under the poll lock. */
+    private var lyricsTempSwept = false
+
+    /**
+     * Deletes the `.<id>.lyrics.tmp` copies an app that died mid-way left beside songs: in every listed download's folder,
+     * and in the default save folder and the type folders inside it, where a removed download's song may have been. Runs
+     * on the first poll whose downloads list is not empty, before any lyrics of this process are placed (nothing is
+     * placed without a finished download in the list), so no copy being written is touched.
+     */
+    private fun sweepLyricsTemp(c: Context, downloads: List<Map<String, Any?>>) {
+        lyricsTempSwept = true
+        try {
+            val folders = downloads.mapNotNull { (it["folder"] as? String)?.let { f -> java.io.File(f) } }.toMutableList()
+            val home = StorageManager.resolveDefaultDownloadDir(c).first
+            folders += home
+            home.listFiles()?.filter { it.isDirectory }?.let { folders += it }
+            val n = com.maglev.engine.videosites.LyricsStaging.sweepTemp(folders)
+            if (n > 0) Log.i(TAG, "lyrics: removed $n leftover file(s) from an earlier run")
+        } catch (t: Throwable) {
+            Log.w(TAG, "lyrics: couldn't clear leftovers (${t.javaClass.simpleName})")
+        }
+    }
+
     /** Lets one MP3 conversion run at a time (see [runPendingMuxes]). */
     private val mp3Slot = java.util.concurrent.Semaphore(1)
 
@@ -2947,6 +2974,9 @@ object EngineHost {
                         val opus = spec.format == "opus"
                         if (c == null) throw StreamMuxer.MuxException(if (opus) OpusRoute.FAILED else Mp3Route.FAILED)
                         val stillWanted = { muxTracker.isWaiting(job.id) }
+                        // Lyrics go in as plain text; a lookup still running is waited for, 10 s at most. Before the
+                        // slot, so a slow lookup never holds up another download's conversion.
+                        val lyrics = com.maglev.engine.videosites.LyricsStaging.forEmbed(c, job.id)
                         // One conversion at a time: each runs a decoder and the encoder flat out, and a phone has few
                         // hardware decoders. The others wait here, and drop out when their download is removed.
                         while (!mp3Slot.tryAcquire(500, java.util.concurrent.TimeUnit.MILLISECONDS)) {
@@ -2960,19 +2990,21 @@ object EngineHost {
                             if (opus) {
                                 val r = OpusRoute.convert(
                                     c, job.id, src, o,
-                                    OpusRoute.Spec(spec.title, spec.artist, cover),
+                                    OpusRoute.Spec(spec.title, spec.artist, cover, lyrics),
                                     isCancelled = { !stillWanted() },
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "opus ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             } else {
                                 val r = Mp3Route.convert(
                                     c, job.id, src, o,
-                                    Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover),
+                                    Mp3Converter.Spec(spec.kbps, spec.title, spec.artist, cover, lyrics),
                                     isCancelled = { !stillWanted() },
                                     onProgress = { p -> NativeCore.nativeMuxProgress(job.id, p) },
                                 )
                                 Log.i(TAG, "mp3 ${job.id}: ${r.bytes / 1024} KiB via ${r.route}")
+                                com.maglev.engine.videosites.LyricsStaging.saved(c, job.id, o)
                             }
                         } finally {
                             mp3Slot.release()
@@ -3003,12 +3035,13 @@ object EngineHost {
         )
         val r = M4aRoute.convert(
             c, id, src, o,
-            M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover),
+            M4aRoute.Spec(spec.title, spec.artist, spec.album, spec.track, cover, com.maglev.engine.videosites.LyricsStaging.forEmbed(c, id)),
             spec.asIs,
             isCancelled = { !muxTracker.isWaiting(id) },
             onProgress = { p -> NativeCore.nativeMuxProgress(id, p) },
         )
         Log.i(TAG, "m4a $id: ${r.bytes / 1024} KiB via ${r.route}, tagged ${r.tagged}")
+        com.maglev.engine.videosites.LyricsStaging.saved(c, id, o)
         return r.moved
     }
 
@@ -3050,11 +3083,23 @@ object EngineHost {
             ownCover = Mp3Converter.adoptCover(c, opts["audio_cover_path"] as? String)
             if (ownCover != null) opts["audio_cover_path"] = ownCover else opts.remove("audio_cover_path")
         }
+        // The lyrics hints (`lyrics_captions`, `lyrics_track`, `lyrics_artist`, `lyrics_private`) are Kotlin's alone; Rust has no use for them.
+        val lyricsOpts = HashMap(opts)
+        opts.keys.removeAll { it.startsWith("lyrics_") }
         // A link from a video-site read (`fromRead`) gets the cookies yt-dlp's read set for it (TikTok refuses its links
         // without them). Any other add, even of the same link, gets none.
         com.maglev.engine.videosites.ReadCookies.addTo(opts, url)
         val res = call { NativeCore.nativeAddDownload(url, Json.toJson(opts)) }
         if (ownCover != null && !isOk(res) && c != null) Mp3Converter.deleteCover(c, ownCover)
+        // A song's words are looked up while it downloads; the conversion waits a short while for them (see LyricsStaging).
+        // Best effort: nothing about lyrics may turn an add that worked into a failed one.
+        if (c != null && isOk(res)) (res["id"] as? String)?.let {
+            try {
+                com.maglev.engine.videosites.LyricsStaging.start(c, it, lyricsOpts)
+            } catch (t: Throwable) {
+                Log.w(TAG, "lyrics lookup not started: ${t.javaClass.simpleName}")
+            }
+        }
         if (videoTags != null && c != null && isOk(res)) (res["id"] as? String)?.let { com.maglev.engine.videosites.VideoEmbed.stage(c, it, videoTags) }
         pollNow()
         return res
@@ -3194,6 +3239,9 @@ object EngineHost {
             ctx?.let { com.maglev.engine.videosites.VideoEmbed.discard(it, id) }
             // The ones already saved next to the video go too when its files are deleted.
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.removePlaced(it, id, deleteFiles) }
+            // Its lyrics, found or still being looked up, and the .lrc written next to it when its files go.
+            ctx?.let { com.maglev.engine.videosites.LyricsStaging.discard(it, id) }
+            ctx?.let { com.maglev.engine.videosites.LyricsStaging.removePlaced(it, id, deleteFiles) }
             forgetPausedByAll(DownloadNoticeModel.keyOfDownload(id))
             dropFinishedNotice(DownloadNoticeModel.keyOfDownload(id), id)
         }

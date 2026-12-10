@@ -606,6 +606,11 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, pri
               ...(info.album ? { audioAlbum: info.album } : {}),
               ...(info.trackNumber ? { audioTrack: info.trackNumber } : {}),
               ...(coverFile ? { audioCoverPath: coverFile } : {}),
+              ...(info.lyricsCaptions ? { lyricsCaptions: info.lyricsCaptions } : {}),
+              ...(info.lyricsTrack ? { lyricsTrack: info.lyricsTrack } : {}),
+              ...(info.artist ? { lyricsArtist: info.artist } : {}),
+              ...(info.lyricsLead ? { lyricsLead: info.lyricsLead } : {}),
+              ...(info.lyricsPrivate ? { lyricsPrivate: true } : {}),
             }
           : {};
         res = picked.stream

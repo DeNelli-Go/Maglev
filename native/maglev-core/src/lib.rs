@@ -20,6 +20,7 @@ pub mod error;
 pub mod file_health;
 pub mod filters;
 pub mod http_dl;
+pub mod lyrics_tags;
 pub mod meta;
 pub mod mp3;
 pub mod mp4_tags;
