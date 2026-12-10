@@ -139,7 +139,7 @@ async function main() {
   check('card: network_unvalidated has no button that re-pauses', kinds('network_unvalidated') === null);
   check('card: wifi on an unlisted network shows the setting', kinds('wifi_only', ctx([B('wifi_only', { cause: 'ssid' })])) === 'setting');
   check('card: wifi on mobile data still resumes anyway', kinds('wifi_only', ctx([B('wifi_only', { cause: 'metered' })])) === 'resumeAnyway');
-  check('card: storage full still frees space', kinds('storage_full') === 'freeSpace');
+  check('card: storage full offers Resume, which the engine answers with a hold', kinds('storage_full') === 'resume');
   check('canResumeAnyway follows the table', model.canResumeAnyway('schedule') && !model.canResumeAnyway('vpn_required') && !model.canResumeAnyway('network_unvalidated') && !model.canResumeAnyway('storage_full'));
   const dact = (by, c) => copy.downloadActions({ id: 'd', name: 'd', state: 'paused', pausedBy: by, size: 1, downloaded: 0 }, c).map((a) => a.kind).join();
   check('link: vpn_required offers the setting only', dact('vpn_required') === 'openNetworkSettings');

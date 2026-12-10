@@ -49,6 +49,14 @@ object AutoRetry {
     private val RETRY_STATUSES = setOf(408, 429, 500, 502, 503, 504)
 
     private val scheduled = ConcurrentHashMap.newKeySet<String>()
+    /**
+     * Ids whose retry is starting now ([fire]): out of [scheduled], not yet running. The engine still counts them,
+     * since nothing else stands for them between the two, and a resume admitted then could take their room.
+     */
+    private val firing = ConcurrentHashMap.newKeySet<String>()
+    private val pushLock = Any()
+    /** What the engine was last told (`nativeSetRetrying`); null until a push got through. */
+    private var pushed: Set<String>? = null
     private val rounds = ConcurrentHashMap<String, Int>()
     private val firedAt = ConcurrentHashMap<String, Long>()
 
@@ -87,6 +95,20 @@ object AutoRetry {
         if (n == 0) prefs(c).edit().remove(ROUNDS_PREFIX + id).apply() else prefs(c).edit().putInt(ROUNDS_PREFIX + id, n).apply()
     }
 
+    /**
+     * Tells the engine which downloads have a retry scheduled, when that changed since the last push (or always with
+     * [force]). The engine's resume admission counts a download in an error as about to write only while it is here:
+     * with auto-retry off, or the rounds used up, nothing starts it again until a tap. The read and the send are one
+     * step under [pushLock], so two pushes can't land in the wrong order.
+     */
+    fun pushRetrying(force: Boolean = false) {
+        synchronized(pushLock) {
+            val now = scheduled.toSet() + firing
+            if (!force && now == pushed) return
+            pushed = if (EngineHost.setRetrying(now)) now else null
+        }
+    }
+
     /** Stop Maglev: no retry may wake the app later and start a download the user just stopped. */
     fun cancelAll(c: Context) {
         scheduled.toList().forEach { cancel(c, it) }
@@ -100,17 +122,20 @@ object AutoRetry {
 
     private fun cancel(c: Context, id: String) {
         scheduled.remove(id)
+        firing.remove(id)
         try {
             WorkManager.getInstance(c).cancelUniqueWork(WORK_PREFIX + id)
         } catch (e: Exception) {
             Log.w(TAG, "could not cancel retry: ${e.message}")
         }
+        pushRetrying()
     }
 
     /** Called on every telemetry tick with the link downloads. Acts only on changes. */
     fun onDownloads(c: Context, downloads: List<Map<String, Any?>>) {
         if (!enabled(c)) {
             if (scheduled.isNotEmpty()) scheduled.toList().forEach { cancel(c, it) }
+            pushRetrying()
             return
         }
         val live = HashSet<String>()
@@ -133,6 +158,7 @@ object AutoRetry {
         }
         // A removed download leaves no work behind.
         for (id in scheduled.toList()) if (id !in live) cancel(c, id)
+        pushRetrying()
     }
 
     private fun schedule(c: Context, id: String) {
@@ -144,6 +170,7 @@ object AutoRetry {
                 .build()
             WorkManager.getInstance(c).enqueueUniqueWork(WORK_PREFIX + id, ExistingWorkPolicy.KEEP, req)
             scheduled.add(id)
+            pushRetrying()
         } catch (e: Exception) {
             Log.w(TAG, "could not schedule retry: ${e.message}")
         }
@@ -169,8 +196,22 @@ object AutoRetry {
      */
     suspend fun fire(c: Context, id: String): Boolean {
         EngineHost.attach(c)
+        // In [firing] before it leaves [scheduled], so every push meanwhile (a poll, another id's schedule or cancel)
+        // still names it until the retry has run; the engine admits the retry itself against the others.
+        firing.add(id)
         scheduled.remove(id)
-        val retried = EngineHost.autoRetryDownload(id) ?: return false
+        var kept = false
+        val retried = try {
+            EngineHost.autoRetryDownload(id)
+        } finally {
+            // False when [cancel] ran meanwhile: its work is gone, so no retry is coming.
+            kept = firing.remove(id)
+        }
+        // A rule blocks for now and WorkManager tries again later: the retry is still coming, so it stays counted.
+        // With no poll running (a headless start), nothing else would put it back.
+        if (retried == null && kept) scheduled.add(id)
+        pushRetrying()
+        if (retried == null) return false
         if (retried && MaglevTorrentService.instance == null) {
             BackgroundStart.start(c, MaglevTorrentService.ACTION_RESOLVE_RETRY)
         }

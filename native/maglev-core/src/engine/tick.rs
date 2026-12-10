@@ -158,13 +158,18 @@ impl MaglevEngine {
     /// paused (or in error) by the engine left librqbit alone; the unpause has started it since.
     /// Stop it again. A pause tapped after this read sees it running and pauses it itself.
     /// A seed-limit stop (also "Stop when done") is held the same way: a finished torrent the user wants
-    /// stopped must not upload while the engine had it running for a moment.
+    /// stopped must not upload while the engine had it running for a moment. A resume that found no room above the
+    /// storage reserve leaves the same trace (`hold_for_room`: a `storage_full` tag), and is stopped again too
+    /// (specs/transfer-rules, `ResumeNeedsRoom`).
     pub(super) async fn repause_if_held(&self, id: &str, h: &Handle20) {
         let held = self
             .meta
             .lock()
             .get(id)
-            .map(|m| matches!(m.paused_by.as_deref(), Some(PAUSED_BY_USER) | Some(PAUSED_BY_SEED_LIMIT)))
+            .map(|m| {
+                matches!(m.paused_by.as_deref(), Some(PAUSED_BY_USER) | Some(PAUSED_BY_SEED_LIMIT))
+                    || m.health.as_deref() == Some(HEALTH_STORAGE_FULL)
+            })
             .unwrap_or(false);
         if held {
             self.ensure_paused(h).await;
@@ -210,13 +215,27 @@ impl MaglevEngine {
         let id = a.id().to_string();
         let expected = snap_gen.get(&id).copied().unwrap_or(0);
         match &a {
-            Action::Pause { .. } | Action::Queue { .. } | Action::Park { .. } => {
+            Action::Pause { .. } | Action::Park { .. } => {
                 let mut applied = false;
                 self.meta.lock().update(&id, |m| {
                     applied = apply_meta_action(m, expected, &a);
                 });
                 if !applied {
                     return;
+                }
+                if let Some(h) = by_id.get(&id) {
+                    self.ensure_paused(h).await;
+                }
+            }
+            Action::Queue { .. } => {
+                // A rule's lift into the queue clears the rule's tag, and the planner's later start from the queue is
+                // checked by no one, so the lift is admitted here like one into a slot.
+                let (applied, held) = self.apply_lift_admitted(&id, by_id.get(&id), expected, &a);
+                if !applied {
+                    return;
+                }
+                if held {
+                    self.save_meta();
                 }
                 if let Some(h) = by_id.get(&id) {
                     self.ensure_paused(h).await;
@@ -245,11 +264,13 @@ impl MaglevEngine {
                         });
                         return;
                     }
-                    let mut applied = false;
-                    self.meta.lock().update(&id, |m| {
-                        applied = apply_meta_action(m, expected, &a);
-                    });
+                    let (applied, held) = self.apply_lift_admitted(&id, Some(h), expected, &a);
                     if !applied {
+                        return;
+                    }
+                    if held {
+                        self.save_meta();
+                        self.ensure_paused(h).await;
                         return;
                     }
                     self.ensure_running(&id, h).await;
@@ -257,6 +278,30 @@ impl MaglevEngine {
                 }
             }
         }
+    }
+
+    /// Applies a Resume or Queue `a` to the meta. A rule other than the storage guard's lifting (Wi-Fi is back, the
+    /// schedule opens) lets the torrent write again with no tap, so it is admitted like a resume, under the same lock,
+    /// and held as Storage full without the room (`hold_for_room`); the free-space poll lets it go once the room is
+    /// back. The startup hold is left out: its lift puts back what was running before the engine started. Returns
+    /// whether anything was written, and whether the torrent was held.
+    fn apply_lift_admitted(&self, id: &str, h: Option<&Handle20>, expected: u64, a: &Action) -> (bool, bool) {
+        let _admission = self.downloads.admission();
+        let lifts = self.meta.lock().get(id).is_some_and(lifts_rule);
+        let room = match h {
+            Some(h) if lifts => self.torrent_resume_room(id, h),
+            _ => super::control::Admitted::GO,
+        };
+        let mut applied = false;
+        self.meta.lock().update(id, |m| {
+            if !room.held {
+                applied = apply_meta_action(m, expected, a);
+            } else if m.user_gen == expected {
+                super::control::hold_for_room(m);
+                applied = true;
+            }
+        });
+        (applied, room.held)
     }
 
     /// One governance pass: refresh counters, plan, apply, persist.
@@ -551,4 +596,13 @@ impl MaglevEngine {
             self.save_meta();
         }
     }
+}
+
+/// The planner is starting a torrent that a rule other than the storage guard's held (Wi-Fi only, VPN, a schedule,
+/// battery): its `paused_by` is that rule's tag, no health tag holds it, and the tag is not the engine's startup hold.
+pub(super) fn lifts_rule(m: &TorrentMeta) -> bool {
+    m.health.is_none()
+        && m.paused_by.as_deref().is_some_and(|t| {
+            t != PAUSED_BY_USER && t != crate::scheduler::TAG_STORAGE_FULL && t != super::STARTUP_HOLD
+        })
 }

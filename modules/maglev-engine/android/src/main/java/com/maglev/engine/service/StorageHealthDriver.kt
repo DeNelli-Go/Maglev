@@ -104,17 +104,69 @@ object StorageHealthDriver {
         }
         EngineHost.ioScope.launch {
             val fs = EngineHost.freeSpace()
-            if (fs["ok"] != true) return@launch
-            val own = (fs["freeBytes"] as? Number)?.toLong() ?: return@launch
+            // Rust admits a resume against the same smaller figure, so it needs the target's free bytes too. A failed
+            // read sends nothing: the engine keeps the last figure, since -1 makes it count the staging folder's own
+            // free space alone.
+            targetFreeUpdate(fs)?.let { EngineHost.setTargetFree(it) }
+            val own = (fs["freeBytes"] as? Number)?.toLong()
+            if (fs["ok"] != true || own == null) return@launch
             val total = (fs["totalBytes"] as? Number)?.toLong() ?: 0L
             // Staged copies need room on both volumes: the smaller free space is what writes can use.
-            val target = (fs["targetFreeBytes"] as? Number)?.toLong()
+            val target = stagingTargetFree(fs)
             val free = if (target != null) minOf(own, target) else own
             val next = StorageGuard.next(reserveBlocked, free, total)
             if (next != reserveBlocked) {
                 reserveBlocked = next
                 EngineHost.setStorageReserveBlocked(next)
             }
+        }
+    }
+
+    /**
+     * Sends the SAF target's free bytes to the engine right after it starts, before the first governance pass and
+     * before anything resumes or retries: the resume admission reads them, and until they come it holds resumes in the
+     * download folder as Storage full. Runs on the caller's thread (a statvfs). -1 when not staging, or when staging
+     * with no readable target; nothing when the read failed.
+     */
+    fun pushTargetFree() {
+        // A new engine knows no figure: whatever was sent to the last one says nothing to it.
+        synchronized(lock) { figureFor = null }
+        targetFreeUpdate(EngineHost.freeSpace())?.let { EngineHost.setTargetFree(it) }
+    }
+
+    /** The mode, folder and SAF tree the engine's last figure was read for, or null when it has none. */
+    private var figureFor: String? = null
+
+    /**
+     * What the engine reads as "count the folder's own free space": not staging, or staging with no target figure,
+     * where the guard also counts the folder's own free space ([stagingTargetFree] null). The engine's own -2 ("no
+     * figure yet") is never sent: it holds every resume in the download folder until a figure comes.
+     */
+    private const val TARGET_OWN = -1L
+
+    /**
+     * What to tell the engine about the SAF target after a read of [fs]: its free bytes in staging mode, -1 when the
+     * read worked and Maglev isn't staging, and null (send nothing) when the read failed. A staging read with no
+     * target figure keeps the last figure while it was read for the same mode, folder and tree (one failed stat), and
+     * otherwise sends -1, the folder's own free space, which is what the guard counts then too (a tree that never
+     * resolves to a path, from an app that offers its own storage to the folder picker, has no figure at all).
+     */
+    private fun targetFreeUpdate(fs: Map<String, Any?>): Long? {
+        if (fs["ok"] != true) return null
+        // The tree too: in staging mode the path is the fixed staging folder whichever tree the files go to.
+        val key = "${fs["mode"]}|${fs["path"]}|${fs["treeUri"]}"
+        val next = when {
+            fs["mode"] != "staging" -> TARGET_OWN
+            else -> stagingTargetFree(fs)
+        }
+        synchronized(lock) {
+            if (next != null) {
+                figureFor = key
+                return next
+            }
+            if (figureFor == key) return null
+            figureFor = key
+            return TARGET_OWN
         }
     }
 
@@ -152,7 +204,11 @@ object StorageHealthDriver {
         }
     }
 
-    /** Every 60 s while any torrent is storage_full: clear the tag where the folder has room again. */
+    /**
+     * Every 60 s while any torrent is storage_full: clear the tag where the folder has room again, by the engine's
+     * resume rule (the reserve left over after the torrent, [StorageHealth.hasRoom]), so a torrent let go here is
+     * not paused again by the guard, and one whose Resume was refused for room goes on once that room is back.
+     */
     private fun pollFreeSpace(torrents: List<HealthTorrent>) {
         if (torrents.none { it.health == StorageHealth.FULL }) return
         val now = android.os.SystemClock.elapsedRealtime()
@@ -161,7 +217,8 @@ object StorageHealthDriver {
             lastFreePollAt = now
         }
         EngineHost.ioScope.launch {
-            val ids = StorageHealth.recoveryTargets(torrents, ::freeBytes)
+            val fs = EngineHost.freeSpace()
+            val ids = StorageHealth.recoveryTargets(torrents, reserveBlocked) { spaceOf(it, fs) }
             if (ids.isNotEmpty()) EngineHost.scope.launch { ids.forEach { EngineHost.setHealth(it, "") } }
         }
     }
@@ -195,17 +252,38 @@ object StorageHealthDriver {
         false
     }
 
-    /** True when [folder] has room for what is left of the torrent plus the margin. False when unknown. */
+    /**
+     * True when what is left of the torrent leaves the storage guard's reserve free on [folder]'s volume
+     * ([StorageHealth.hasRoom], the engine's resume rule). False when unknown.
+     */
     fun hasRoomFor(folder: String?, includedBytes: Long, progressBytes: Long): Boolean {
-        val free = folder?.let(::freeBytes) ?: return false
-        return StorageHealth.hasRoom(free, includedBytes, progressBytes)
+        val fs = EngineHost.freeSpace()
+        val (free, total) = folder?.let { spaceOf(it, fs) } ?: return false
+        return StorageHealth.hasRoom(free, total, includedBytes, progressBytes, reserveBlocked)
     }
 
-    /** Free bytes of the nearest existing parent of [folder], or null when it cannot be read. */
-    private fun freeBytes(folder: String): Long? = try {
+    /** The SAF target's free bytes when [fs] (from [EngineHost.freeSpace]) is in staging mode and could read it, else null. */
+    private fun stagingTargetFree(fs: Map<String, Any?>): Long? =
+        if (fs["ok"] == true && fs["mode"] == "staging") (fs["targetFreeBytes"] as? Number)?.toLong() else null
+
+    /**
+     * Like [spaceOf], but a folder that is, or lives under, the staging folder gets the smaller of its own free space
+     * and the SAF target's: staged copies need room on both volumes. The total stays the folder's own.
+     */
+    private fun spaceOf(folder: String, fs: Map<String, Any?>): Pair<Long, Long>? {
+        val (free, total) = spaceOf(folder) ?: return null
+        val target = stagingTargetFree(fs) ?: return free to total
+        val staging = fs["path"] as? String ?: return free to total
+        val root = staging.trimEnd('/')
+        val under = folder == root || folder.startsWith("$root/")
+        return (if (under) minOf(free, target) else free) to total
+    }
+
+    /** Free and total bytes of the nearest existing parent of [folder], or null when they cannot be read. */
+    private fun spaceOf(folder: String): Pair<Long, Long>? = try {
         var f: File? = File(folder)
         while (f != null && !f.exists()) f = f.parentFile
-        f?.let { StatFs(it.path).availableBytes }
+        f?.let { StatFs(it.path).let { st -> st.availableBytes to st.totalBytes } }
     } catch (_: Exception) {
         null
     }

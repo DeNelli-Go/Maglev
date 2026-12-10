@@ -527,8 +527,9 @@ export function torrentCardAction(
       if (by === 'no_peers') return { icon: 'retry', label: 'Keep trying', kind: 'keepTrying' };
       // Finished by the seed limit: the button opens the file. Seed again lives in the detail screen.
       if (seedStopDone(t)) return { icon: 'external', label: 'Open', kind: 'open' };
-      // Storage full: the card's button opens the list of finished downloads to remove.
-      if (by === 'storage_full') return { icon: 'trash', label: 'Free up space', kind: 'freeSpace' };
+      // Storage full: Resume stays on the card so room freed elsewhere can be used at once. If the room still isn't
+      // there the engine holds it again and the notice offers Free up space (the banner has it too).
+      if (by === 'storage_full') return { icon: 'play', label: 'Resume', kind: 'resume' };
       if (by === 'files_changed' || by === 'storage_unavailable' || t.health === 'storage_unavailable') return null;
       if (canResumeAnyway(by, ctx)) return { icon: 'play', label: resumeAnywayLabel(by), kind: 'resumeAnyway' };
       // Android stopped the app in the background: a plain Resume starts it again.

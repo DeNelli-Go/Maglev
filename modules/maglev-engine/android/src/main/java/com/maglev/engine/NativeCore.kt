@@ -63,6 +63,10 @@ object NativeCore {
     @JvmStatic external fun nativePause(id: String): String
     @JvmStatic external fun nativeResume(id: String): String
     @JvmStatic external fun nativeResumeAnyway(id: String): String
+    /** Free bytes of the SAF target in staging mode, or -1 when not staging; the resume admission reads it. */
+    @JvmStatic external fun nativeSetTargetFree(bytes: Long): String
+    /** JSON array of the link download ids with an automatic retry scheduled; the resume admission counts only those errors. */
+    @JvmStatic external fun nativeSetRetrying(idsJson: String): String
     /** [user]: the Recheck the user tapped (it answers missing files); false for Maglev's own check. */
     @JvmStatic external fun nativeRecheck(id: String, user: Boolean): String
     @JvmStatic external fun nativeDelete(id: String, deleteFiles: Boolean): String

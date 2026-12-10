@@ -215,20 +215,22 @@ impl Downloads {
     }
 
     /// "Resume anyway": exempt the download from the rule tags, then resume it.
-    pub fn resume_anyway(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+    /// `held` when the resume admission held it as Storage full for room.
+    pub fn resume_anyway(self: &Arc<Self>, id: &str) -> Result<Admitted, EngineError> {
         self.state_of(id).ok_or_else(EngineError::not_found)?;
         self.update(id, |r, _| r.allowed_anyway = true);
-        self.resume(id)?;
+        let held = self.resume(id)?;
         // A download that is already queued or running only needs a governance pass.
         self.pump();
-        Ok(())
+        Ok(held)
     }
 
-    pub fn resume(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+    /// `held` when the resume admission held it as Storage full for room, so the app can say why it didn't start.
+    pub fn resume(self: &Arc<Self>, id: &str) -> Result<Admitted, EngineError> {
         self.state_of(id).ok_or_else(EngineError::not_found)?;
         // A file already in the folder needs its answer first (`resolve_existing`); a resume must not skip it.
         if self.is_held(id) {
-            return Ok(());
+            return Ok(Admitted::GO);
         }
         {
             // Added with `paused: true` and its first link check not yet through: the check pauses it when it ends. The
@@ -237,21 +239,38 @@ impl Downloads {
             let _start = self.start_lock.lock();
             if matches!(self.state_of(id), Some(State::Resolving | State::Queued)) {
                 self.update(id, |r, _| r.start_paused = false);
-                return Ok(());
+                return Ok(Admitted::GO);
             }
         }
+        // The check and the step it allows run under the admission lock: another resume or a storage clear can't take
+        // the same room in between. Let go before the governance pass, which takes it itself.
+        let admission = self.admission();
         if matches!(self.state_of(id), Some(State::Paused(_))) {
-            self.dispatch(id, Event::UserResume);
-            self.pump();
+            let room = self.resume_admission(id);
+            if !room.held {
+                self.dispatch(id, Event::UserResume);
+                drop(admission);
+                self.pump();
+            } else {
+                // No room above the storage reserve: it stays paused, now as Storage full, and writes nothing. It goes on
+                // by itself once the governance pass finds that room (`govern`), like any storage pause.
+                self.dispatch_tagged(
+                    id,
+                    Event::UserResumeBlocked(PauseReason::Storage),
+                    Some(crate::scheduler::TAG_STORAGE_FULL),
+                );
+                return Ok(room);
+            }
         }
-        Ok(())
+        Ok(Admitted::GO)
     }
 
-    /// Retry from an error. After `FILE_CHANGED` it is a restart: the old bytes belong to a different file.
-    pub fn retry(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
+    /// Retry from an error. After `FILE_CHANGED` it is a restart: the old bytes belong to a different file. `held` when
+    /// the resume admission held it as Storage full for room, so the app can say why it didn't start.
+    pub fn retry(self: &Arc<Self>, id: &str) -> Result<Admitted, EngineError> {
         let s = self.state_of(id).ok_or_else(EngineError::not_found)?;
         if s == State::Finished {
-            return self.redownload(id);
+            return self.redownload(id).map(|_| Admitted::GO);
         }
         let State::Error(e) = s else {
             return Err(EngineError::new(ErrorCode::InvalidState, "Only a failed download can be retried"));
@@ -259,7 +278,7 @@ impl Downloads {
         // A failed join runs the join again; nothing is fetched.
         if e == DlError::MuxFailed {
             self.dispatch(id, Event::RetryMux);
-            return Ok(());
+            return Ok(Admitted::GO);
         }
         if matches!(e, DlError::FileChanged | DlError::ChangedWhileDownloading | DlError::ChecksumMismatch) {
             let changed = e != DlError::ChecksumMismatch;
@@ -282,10 +301,27 @@ impl Downloads {
         // Wi-Fi-only, VPN-only, offline and the other reasons gate the request here too.
         if let Some(tag) = top_block(&self.blocked_for(id)).cloned() {
             self.dispatch_tagged(id, Event::UserRetryBlocked(reason_for_tag(&tag)), Some(tag.as_str()));
-            return Ok(());
+            return Ok(Admitted::GO);
+        }
+        // A retry lets the download write again, so it is admitted like a resume, under the same lock, and held as
+        // Storage full without the room; the governance pass lets it go once the room is back. Auto-retry's too: a
+        // retry scheduled again for a download that had given up (auto-retry turned back on, Keep trying turned on)
+        // was counted by no one while it failed, so others may have taken its room.
+        let _admission = self.admission();
+        if !matches!(self.state_of(id), Some(State::Error(_))) {
+            return Ok(Admitted::GO);
+        }
+        let room = self.resume_admission(id);
+        if room.held {
+            self.dispatch_tagged(
+                id,
+                Event::UserRetryBlocked(PauseReason::Storage),
+                Some(crate::scheduler::TAG_STORAGE_FULL),
+            );
+            return Ok(room);
         }
         self.dispatch(id, Event::UserRetry);
-        Ok(())
+        Ok(Admitted::GO)
     }
 
     /// Download again: a finished download whose file was deleted outside Maglev. Kotlin looked at the file before

@@ -25,6 +25,10 @@ pub const TAG_SEED_METERED: &str = "seed_metered";
 /// `HEALTH_STORAGE_FULL`, so a paused transfer shows the one "Storage full" state either way.
 pub const TAG_STORAGE_FULL: &str = HEALTH_STORAGE_FULL;
 
+/// The engine's startup hold (`engine::STARTUP_HOLD`): every restored transfer waits under it until Kotlin's first
+/// governance pass has judged the rules.
+pub const TAG_STARTUP: &str = crate::engine::STARTUP_HOLD;
+
 pub fn is_exemptable(tag: &str) -> bool {
     EXEMPTABLE_TAGS.contains(&tag)
 }
@@ -417,13 +421,26 @@ pub fn plan(facts: &[TorrentFacts], cfg: &SchedulerConfig, blocked: &[String]) -
 
     // Governance gate: a candidate that a blocking tag still applies to is paused with the first such tag.
     // The rest go on to seed limits and the queue.
+    // The startup hold never takes over a rule's own tag: a torrent Wi-Fi only held when the app closed keeps
+    // `wifi_only` through the hold, so the lift that later starts it is a rule's lift, which the engine admits like a
+    // resume (`engine/tick.rs` `lifts_rule`). Relabelled `startup`, it would start with no check of the room.
     let mut free: Vec<&TorrentFacts> = Vec::new();
     for f in candidates {
         match blocked.iter().find(|b| tag_blocks(b, f)) {
-            Some(reason) => actions.push(Action::Pause {
-                id: f.id.clone(),
-                reason: reason.clone(),
-            }),
+            Some(reason) => {
+                let own = f.paused_by.as_deref().filter(|t| reason == TAG_STARTUP && *t != TAG_STARTUP);
+                match own {
+                    Some(_) if !f.running => {}
+                    Some(tag) => actions.push(Action::Pause {
+                        id: f.id.clone(),
+                        reason: tag.to_string(),
+                    }),
+                    None => actions.push(Action::Pause {
+                        id: f.id.clone(),
+                        reason: reason.clone(),
+                    }),
+                }
+            }
             None => free.push(f),
         }
     }
@@ -469,6 +486,23 @@ pub fn plan(facts: &[TorrentFacts], cfg: &SchedulerConfig, blocked: &[String]) -
         }
     }
     actions
+}
+
+/// The torrents that hold a download slot, or take the next free one, as [`plan`] fills them: `line` in the planner's
+/// order (`added_at`, then id), each mapped by `unfinished` to its row, or to `None` when it is finished or errored
+/// and so takes no download slot. At most `max` rows (0 = no limit). It stops reading `line` once the slots are full,
+/// so a long queue past the limit costs nothing.
+pub fn download_slots<T, R>(line: impl IntoIterator<Item = T>, max: u32, mut unfinished: impl FnMut(&T) -> Option<R>) -> Vec<R> {
+    let mut rows = Vec::new();
+    for item in line {
+        if max != 0 && rows.len() >= max as usize {
+            break;
+        }
+        if let Some(r) = unfinished(&item) {
+            rows.push(r);
+        }
+    }
+    rows
 }
 
 /// A seed-limit stop (ratio, time or "Stop when done") whose torrent has something to download again, because a
@@ -810,6 +844,25 @@ mod tests {
         let actions = plan(&[user, r], &cfg(), &[]);
         assert!(actions.contains(&Action::Resume { id: "r".into() }));
         assert!(!actions.iter().any(|a| matches!(a, Action::Resume { id } if id == "u")));
+    }
+
+    #[test]
+    fn the_startup_hold_keeps_a_rules_own_tag() {
+        // Wi-Fi only held this torrent when the app closed; the new engine starts on Wi-Fi, so `wifi_only` no longer
+        // blocks, but the startup hold does.
+        let mut t = f("w", 1);
+        t.running = false;
+        t.paused_by = Some("wifi_only".into());
+        let held = vec![TAG_STARTUP.to_string()];
+        assert!(plan(&[t.clone()], &cfg(), &held).is_empty(), "stopped with its own tag: nothing to do");
+        // Somehow running: stopped again, still with its own tag.
+        let mut running = t.clone();
+        running.running = true;
+        assert_eq!(plan(&[running], &cfg(), &held), vec![pause("w", "wifi_only")]);
+        // The hold lifts: the planner starts it with `wifi_only` still on it, which the engine admits like a resume.
+        assert_eq!(plan(&[t], &cfg(), &[]), vec![Action::Resume { id: "w".into() }]);
+        // A torrent nobody paused still waits under the startup tag.
+        assert_eq!(plan(&[f("r", 2)], &cfg(), &held), vec![pause("r", TAG_STARTUP)]);
     }
 
     #[test]
@@ -1160,6 +1213,20 @@ mod tests {
     fn a_clock_from_the_future_starts_over() {
         let (since, due) = stall_step(Some(5_000), true, 1_000, peer_timeout_ms(600));
         assert_eq!((since, due), (Some(1_000), false));
+    }
+
+    #[test]
+    fn download_slots_take_the_first_unfinished_torrents_up_to_the_limit() {
+        // (id, finished): finished ones take no download slot; past the limit nothing is read.
+        let line = vec![("a", false), ("seed", true), ("b", false), ("c", false)];
+        let mut read = Vec::new();
+        let rows = download_slots(line.clone(), 2, |(id, done)| {
+            read.push(*id);
+            (!done).then_some(*id)
+        });
+        assert_eq!(rows, vec!["a", "b"]);
+        assert_eq!(read, vec!["a", "seed", "b"], "the queue past the slots is never read");
+        assert_eq!(download_slots(line, 0, |(id, done)| (!done).then_some(*id)), vec!["a", "b", "c"]);
     }
 
     #[test]

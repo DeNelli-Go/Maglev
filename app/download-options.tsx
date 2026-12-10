@@ -7,7 +7,7 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
-import { audioCopy, banners, empty, mobileDataLine, notices, photoCopy, videoReadErrorTitle } from '../constants/copy';
+import { audioCopy, empty, mobileDataLine, notices, photoCopy, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
 import { Banner, Button, EmptyBlock, ExperimentalTag, ListRow, MorphButton, ProgressBar, RadioCard, Screen, SegmentedControl, Sheet, TextField, Toggle, useMorphSettle } from '../components/ui';
@@ -16,6 +16,7 @@ import { ChipGroup } from '../components/settings/SettingsParts';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
 import { buildSavePreview } from '../utils/sortDestination';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
+import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { effectiveLanguages } from '../utils/subtitles/prefs';
 import { isPlaylistUrl } from '../utils/videoPlaylist';
@@ -245,7 +246,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, pri
   const activeTier: SoundQuality = tier ?? defaultSoundQuality(picked, info?.audioOptions ?? []);
   const track = info?.audioTracks.find((t) => t.key === info.trackKey) ?? null;
   // A photo's size is not known before it downloads, so Photo has no space check here (the engine still has its own).
-  const { doesntFit, noSpace } = useDownloadAdmission(itemMode ? null : (picked?.estBytes ?? null), phase === 'open');
+  const space = useDownloadAdmission(itemMode ? null : (picked?.estBytes ?? null), phase === 'open', { estimate: true });
+  const { doesntFit } = space;
 
   /**
    * Starts the read (`YouTapMoreOptions` with a [takeOver] holder, `OptionsReadsAgain` when the answer went stale,
@@ -1073,7 +1075,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, pri
         {destBlock(savePreview)}
 
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
-        {doesntFit ? <Banner tone="danger" title={banners.addDownload.notEnoughSpace.title} body={noSpace} /> : null}
+        <NoSpaceBanner admission={space} />
         {addErrorBlock}
       </ScrollView>
 

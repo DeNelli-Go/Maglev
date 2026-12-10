@@ -508,6 +508,44 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetHealth(
     reply(&mut env, &out)
 }
 
+/// `nativeSetRetrying(idsJson)`: a JSON array of the link download ids Kotlin's AutoRetry has a retry scheduled for,
+/// replacing the last list. The resume admission counts a download in an error only while it is in this list.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetRetrying(
+    mut env: JNIEnv,
+    _class: JClass,
+    ids_json: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &ids_json).and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok()) {
+        Some(ids) => guarded(|| {
+            with_engine(|e| {
+                e.set_retrying(ids);
+                ok_empty()
+            })
+        }),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+/// `nativeSetTargetFree(bytes)`: the SAF target's free bytes in staging mode, -1 when not staging, -2 when Kotlin's read
+/// moved to another folder and found no target figure (a failed read sends nothing, so the last figure stays). Sent by
+/// Kotlin's storage guard pass so the resume admission reads the same smaller free space as the guard.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetTargetFree(
+    mut env: JNIEnv,
+    _class: JClass,
+    bytes: jlong,
+) -> jstring {
+    let out = guarded(|| {
+        with_engine(|e| {
+            e.set_target_free(bytes);
+            ok_empty()
+        })
+    });
+    reply(&mut env, &out)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeReleaseToHealth(
     mut env: JNIEnv,

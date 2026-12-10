@@ -24,6 +24,11 @@ export interface PendingEntry {
   group: number;
   /** The engine call returned ok. The hold stays until telemetry agrees or the timeout. */
   confirmed: boolean;
+  /**
+   * The row's pausedBy when the tap happened (resume only; absent when the caller didn't say). A resume the engine
+   * held as Storage full changes it (user to storage_full) while the row stays PAUSED, so the change settles the tap.
+   */
+  pausedByAtTap?: PausedBy | null;
 }
 
 export type PendingMap = Readonly<Record<string, PendingEntry>>;
@@ -45,10 +50,21 @@ export interface OptimisticRow {
 }
 
 /** Records `kind` for every id (a newer tap on the same id replaces the older entry). */
-export function beginPending(map: PendingMap, ids: readonly string[], kind: PendingKind, group: number, now: number): PendingMap {
+export function beginPending(
+  map: PendingMap,
+  ids: readonly string[],
+  kind: PendingKind,
+  group: number,
+  now: number,
+  pausedByOf?: Readonly<Record<string, PausedBy | null | undefined>>,
+): PendingMap {
   if (ids.length === 0) return map;
   const next: Record<string, PendingEntry> = { ...map };
-  for (const id of ids) next[id] = { kind, since: now, group, confirmed: false };
+  for (const id of ids) {
+    const entry: PendingEntry = { kind, since: now, group, confirmed: false };
+    if (kind === 'resume' && pausedByOf && id in pausedByOf) entry.pausedByAtTap = pausedByOf[id] ?? null;
+    next[id] = entry;
+  }
   return next;
 }
 
@@ -76,18 +92,24 @@ export function failGroup(map: PendingMap, group: number): PendingMap {
 }
 
 /** True when the engine row already shows what the tap asked for. `row` undefined = not in the engine list. */
-export function isSettled(row: Pick<OptimisticRow, 'state'> | undefined, entry: Pick<PendingEntry, 'kind'>): boolean {
+export function isSettled(
+  row: Pick<OptimisticRow, 'state' | 'pausedBy'> | undefined,
+  entry: Pick<PendingEntry, 'kind' | 'pausedByAtTap'>,
+): boolean {
   if (entry.kind === 'remove') return row === undefined;
   if (row === undefined) return true; // the torrent is gone: nothing left to hold
   // Any state but PAUSED means the engine acted on a resume (ERROR and "waiting" states included).
-  return entry.kind === 'pause' ? row.state === 'PAUSED' : row.state !== 'PAUSED';
+  if (entry.kind === 'pause') return row.state === 'PAUSED';
+  if (row.state !== 'PAUSED') return true;
+  // Still PAUSED, but by another reason than at the tap: the engine answered the resume by holding it (Storage full).
+  return entry.pausedByAtTap !== undefined && (row.pausedBy ?? null) !== entry.pausedByAtTap;
 }
 
 /** Drops entries that telemetry confirmed or that timed out. Returns the same map when nothing changed. */
-export function settlePending(map: PendingMap, rows: readonly Pick<OptimisticRow, 'id' | 'state'>[], now: number, timeoutMs: number): PendingMap {
+export function settlePending(map: PendingMap, rows: readonly Pick<OptimisticRow, 'id' | 'state' | 'pausedBy'>[], now: number, timeoutMs: number): PendingMap {
   const ids = Object.keys(map);
   if (ids.length === 0) return map;
-  const byId = new Map<string, Pick<OptimisticRow, 'id' | 'state'>>();
+  const byId = new Map<string, Pick<OptimisticRow, 'id' | 'state' | 'pausedBy'>>();
   for (const r of rows) byId.set(r.id, r);
   let next: Record<string, PendingEntry> | null = null;
   for (const id of ids) {

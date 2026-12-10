@@ -131,7 +131,7 @@ export default function TorrentDetailScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { pauseTorrent, resumeTorrent, deleteTorrent } = useEngineActions();
+  const { pauseTorrent, resumeTorrent, deleteTorrent, resumeHeldNotice } = useEngineActions();
 
   const [tab, setTab] = useState<Tab>('files');
   const { detail, pieces, status, error, tick, retry } = useTorrentDetail(id, tab === 'pieces');
@@ -746,7 +746,8 @@ export default function TorrentDetailScreen() {
     haptic('tap');
     const res = await maglevEngine.resumeAnyway(id);
     if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.stateFailed });
-  }, [id, showNotice]);
+    else if (res.held) resumeHeldNotice(res.forOthers);
+  }, [id, showNotice, resumeHeldNotice]);
 
   const handleScanFiles = useCallback(async () => {
     const res = await maglevEngine.scanFileHealth();

@@ -51,7 +51,7 @@ export interface DownloadActions {
 
 export function useDownloadActions(): DownloadActions {
   const router = useRouter();
-  const { showNotice, pauseDownload, resumeDownload, retryDownload, removeDownload, setDownloadLimits, refreshDownloadUrl } = useEngineActions();
+  const { showNotice, pauseDownload, resumeDownload, retryDownload, removeDownload, setDownloadLimits, refreshDownloadUrl, resumeHeldNotice } = useEngineActions();
   const inFlightRef = useRef(new Set<string>());
 
   const open = useCallback(
@@ -90,9 +90,10 @@ export function useDownloadActions(): DownloadActions {
     (id: string) => {
       void maglevEngine.resumeDownloadAnyway(id).then((res) => {
         if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
+        else if (res.held) resumeHeldNotice(res.forOthers);
       });
     },
-    [showNotice],
+    [showNotice, resumeHeldNotice],
   );
   const pause = useCallback((id: string) => void pauseDownload(id), [pauseDownload]);
   const resume = useCallback((id: string) => void resumeDownload(id), [resumeDownload]);

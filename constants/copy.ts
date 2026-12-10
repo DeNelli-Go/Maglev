@@ -93,6 +93,12 @@ export const notices = {
     resumeFailed: (label: string | number) => `Couldn't resume ${toName(label)}. Try again.`,
     pauseAllFailed: "Couldn't pause all. Try again.",
     resumeAllFailed: "Couldn't resume all. Try again.",
+    /** A resume the engine held as Storage full because the room for what is left isn't there. */
+    resumeNoSpace: 'Not enough space to resume. Free up space.',
+    /** A Retry the engine held as Storage full the same way. */
+    retryNoSpace: 'Not enough space to retry. Free up space.',
+    /** Held the same way, but it alone would fit: the downloads already writing on that storage take the room. */
+    resumeNoSpaceOthers: 'Other downloads need this space. Pause one or free up space.',
     downloadActionFailed: (verb: string | number) => `Couldn't ${toName(verb)}. Try again.`,
   },
   /** Multi-select actions on Transfers. */
@@ -366,6 +372,22 @@ export const addTorrentSpaceCopy = {
   stagingNote: 'Files wait in Maglev storage before they move, so room there counts twice.',
   barLabel: (picked: string, room: string, over: boolean) =>
     `${picked} picked. Room for ${room}.${over ? ' Over the room.' : ''}`,
+} as const;
+
+/**
+ * The "Not enough space" banner on the download sheets. The banner re-checks on its own (coming back to the app, every
+ * few seconds while it shows); Check again does it at once.
+ */
+export const spaceCheckCopy = {
+  checkAgain: 'Check again',
+  freeUp: 'Free up space',
+  /** Opens the download named in the body. */
+  openHolder: 'Open it',
+  /** The download holding the most space, and the rest when there are others. */
+  holder: (name: string, more: string, others: number, othersMore: string) =>
+    `${name} needs ${more} more${others > 0 ? `, and ${others === 1 ? '1 other download needs' : `${others} other downloads need`} ${othersMore}` : ''}.`,
+  /** Pausing it alone makes room: a link download the user paused holds no space. Shown only when it can be paused. */
+  pauseToFit: 'Pause it to download this first.',
 } as const;
 
 /** Labels for browser history: the screen, the suggestions, the clear sheet and its settings. */

@@ -376,6 +376,19 @@ export interface TakeOverStart {
   pickAt?: string;
 }
 
+/**
+ * What a resume answers. `held` is true when the engine kept the transfer paused as Storage full because the room for
+ * what is left isn't there: the call worked, but nothing started. `forOthers` is true when it alone would have fit:
+ * the transfers already writing on that storage take the room, so pausing one of them makes room too.
+ */
+export type ResumeResult = EngineResult<{ held?: boolean; forOthers?: boolean }>;
+
+/**
+ * Resume all: `count` started, `held` were kept paused as Storage full for room (not in `count`), `heldForOthers` of
+ * those only because of the transfers already writing.
+ */
+export type ResumeAllResult = EngineResult<{ count?: number; held?: number; heldForOthers?: number }>;
+
 export type EngineResult<T = object> =
   | ({ ok: true } & T)
   | {
@@ -1352,12 +1365,12 @@ export interface MaglevEngineApi {
   >;
   getDetail(id: string): Promise<EngineResult<Detail>>;
   pause(id: string): Promise<EngineResult>;
-  resume(id: string): Promise<EngineResult>;
+  resume(id: string): Promise<ResumeResult>;
   /** Resume and exempt this torrent from the rule pauses until it finishes, is removed or is paused. */
-  resumeAnyway(id: string): Promise<EngineResult>;
+  resumeAnyway(id: string): Promise<ResumeResult>;
   recheck(id: string): Promise<EngineResult>;
   pauseAll(): Promise<EngineResult>;
-  resumeAll(): Promise<EngineResult>;
+  resumeAll(): Promise<ResumeAllResult>;
   delete(id: string, deleteFiles: boolean): Promise<EngineResult>;
   setIncludedFiles(id: string, indices: number[]): Promise<EngineResult>;
   /** Covers every file. Unknown index or all `skip` returns INVALID_SOURCE. */
@@ -1679,13 +1692,13 @@ export interface MaglevEngineApi {
   /** Downloads the newest yt-dlp. `failed` is a normal answer (no network), not an error. */
   videoSitesUpdate(): Promise<EngineResult<{ status: 'updated' | 'current' | 'failed'; version: string | null }>>;
   pauseDownload(id: string): Promise<EngineResult>;
-  resumeDownload(id: string): Promise<EngineResult>;
+  resumeDownload(id: string): Promise<ResumeResult>;
   /** The same for a link download. */
-  resumeDownloadAnyway(id: string): Promise<EngineResult>;
+  resumeDownloadAnyway(id: string): Promise<ResumeResult>;
   /** Answers a download that waits on a file already in its folder (`DownloadSnapshot.existing`). */
   resolveExistingDownload(id: string, action: ExistingAnswer): Promise<EngineResult>;
-  /** After FILE_CHANGED this restarts from zero. */
-  retryDownload(id: string): Promise<EngineResult>;
+  /** After FILE_CHANGED this restarts from zero. `held` (and `forOthers`) as for `resumeDownload`: no room, kept as Storage full. */
+  retryDownload(id: string): Promise<ResumeResult>;
   removeDownload(id: string, deleteFiles: boolean): Promise<EngineResult>;
   /** Allows the download's host and pins its addresses. Does not retry: call `retryDownload` next. NOT_FOUND, INVALID_STATE (not LAN_ADDRESS), NETWORK (host does not resolve). */
   allowLanHost(id: string): Promise<EngineResult>;

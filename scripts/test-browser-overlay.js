@@ -47,7 +47,8 @@ for (const f of ['FoundDownload', 'StreamSheet', 'BatchSheet']) {
   check(`${f} uses FloatingSheet`, /<FloatingSheet visible/.test(src) && /from '\.\/FloatingSheet'/.test(src));
   check(`${f} no longer uses the bottom Sheet`, !/<Sheet\b/.test(src) && !/\bSheet \}|, Sheet\b/.test(src.replace(/FloatingSheet/g, '')));
   check(`${f} has no tone="info" banner`, !/tone="info"/.test(src));
-  check(`${f} keeps its warning/danger banners`, /tone="danger"/.test(src));
+  // The no-space banner is NoSpaceBanner, a danger Banner of its own.
+  check(`${f} keeps its warning/danger banners`, /tone="danger"|<NoSpaceBanner /.test(src));
   check(`${f} has no hex colour`, !HEX.test(src));
 }
 

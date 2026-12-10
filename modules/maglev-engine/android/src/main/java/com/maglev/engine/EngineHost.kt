@@ -420,6 +420,11 @@ object EngineHost {
 
         startWarning = (res["config_warning"] as? String)?.takeIf { it.isNotEmpty() }
         initialized = true
+        // The resume admission reads the SAF target's free space; the new session has none until this. Read here, before
+        // the governance pass below and before a headless auto-retry's call: without it they would find Storage full.
+        com.maglev.engine.service.StorageHealthDriver.pushTargetFree()
+        // The resume admission counts an errored download only while a retry is scheduled; the new session knows none.
+        ioScope.launch { AutoRetry.pushRetrying(force = true) }
         // Boost pushes its limit and handle again: the session is new.
         boost?.engineStarted()
         // "Hide from gallery": make sure the .nomedia in the active folder matches the setting.
@@ -1739,6 +1744,8 @@ object EngineHost {
         val list = call { NativeCore.nativeListTorrents() }
         if (!isOk(list)) return list
         var n = 0
+        var heldForRoom = 0
+        var heldForOthers = 0 // held only for the transfers already writing
         val torrentRows = Json.list(list["torrents"])
         val downloadRows = Json.list(list["downloads"])
         // From the notification or the tile, only what Pause all stopped starts. When none of that is still paused (the
@@ -1763,7 +1770,8 @@ object EngineHost {
                     // The card may have come back while no receiver listened: clear the tag, then resume.
                     "storage_unavailable" -> folder != null && StorageHealthDriver.folderMounted(folder) &&
                         isOk(call { NativeCore.nativeSetHealth(id, "") })
-                    // Resume takes a full disk as freed, so it is right only when there is room again.
+                    // Resume checks the room itself and holds the torrent as Storage full without it; asking first keeps
+                    // that hold on the tag, so it still starts by itself once the space is back.
                     "storage_full" -> StorageHealthDriver.hasRoomFor(
                         folder, Json.long(t["included_bytes"]), Json.long(t["progress_bytes"]),
                     )
@@ -1773,8 +1781,9 @@ object EngineHost {
                     // Resume refuses while the SD card is gone and takes a full disk as freed. Hand the torrent
                     // back to its storage tag instead, so it starts by itself when the card or the space is back.
                     call { NativeCore.nativeReleaseToHealth(id) }
-                } else if (isOk(call { NativeCore.nativeResume(id) })) {
-                    n++
+                } else {
+                    val res = call { NativeCore.nativeResume(id) }
+                    if (isOk(res)) { if (res["held"] != true) n++ else { heldForRoom++; if (res["for_others"] == true) heldForOthers++ } }
                 }
             }
         }
@@ -1782,13 +1791,14 @@ object EngineHost {
             if (d["state"] == "paused" && (d["paused_by"] == null || d["paused_by"] == "user")) {
                 val id = d["id"] as? String ?: continue
                 if (only != null && DownloadNoticeModel.keyOfDownload(id) !in only) continue
-                if (isOk(call { NativeCore.nativeResumeDownload(id) })) n++
+                val res = call { NativeCore.nativeResumeDownload(id) }
+                if (isOk(res)) { if (res["held"] != true) n++ else { heldForRoom++; if (res["for_others"] == true) heldForOthers++ } }
             }
         }
         // Pause all's set is used up either way: what it stopped has started, or was handed back to its rule.
         savePausedByAll(emptySet())
         pollNow()
-        return linkedMapOf("ok" to true, "count" to n)
+        return linkedMapOf("ok" to true, "count" to n, "held" to heldForRoom, "held_for_others" to heldForOthers)
     }
 
     /** Turns an https .torrent URL into a local file path. Returns (source, failure). */
@@ -2093,6 +2103,7 @@ object EngineHost {
             "mode" to t.mode,
         )
         if (t.mode == "staging") {
+            m["treeUri"] = t.treeUri
             val tree = t.treeUri?.let { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
             m["targetFreeBytes"] = tree?.let { statOf(File(it))?.first }
         }
@@ -2123,6 +2134,21 @@ object EngineHost {
         if (!initialized) return
         send("storage_full", !blocked, false)
         if (setBlock("storage_full", blocked, null)) emitBlocks()
+    }
+
+    /** Tells the engine the SAF target's free bytes (-1 when not staging, -2 when unknown; a failed read sends nothing). Does nothing before the engine is up. */
+    fun setTargetFree(bytes: Long) {
+        if (!initialized) return
+        call { NativeCore.nativeSetTargetFree(bytes) }
+    }
+
+    /**
+     * Tells the engine which link downloads have an automatic retry scheduled ([AutoRetry]), replacing the last list.
+     * False when the engine isn't up, so the caller sends it again later.
+     */
+    fun setRetrying(ids: Collection<String>): Boolean {
+        if (!initialized) return false
+        return isOk(call { NativeCore.nativeSetRetrying(org.json.JSONArray(ids).toString()) })
     }
 
     /** Kept so an engine restart or a forced governance pass sends the current state again. */

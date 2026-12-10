@@ -39,15 +39,22 @@ data class HealthTorrent(
 object StorageHealth {
     const val FULL = "storage_full"
     const val UNAVAILABLE = "storage_unavailable"
-    const val MARGIN_BYTES = 200L * 1024 * 1024
     const val POLL_MS = 60_000L
     const val MOVING = "MOVING"
 
     fun remainingNeed(includedBytes: Long, progressBytes: Long): Long = maxOf(0L, includedBytes - progressBytes)
 
-    /** Full to Recovering: free space covers what is left plus the 200 MB margin. */
-    fun hasRoom(freeBytes: Long, includedBytes: Long, progressBytes: Long): Boolean =
-        freeBytes >= remainingNeed(includedBytes, progressBytes) + MARGIN_BYTES
+    /**
+     * Full to Recovering: what is left to write leaves the storage guard's reserve free on [totalBytes]'s volume, with
+     * the guard's release level while the guard holds ([guardBlocked]). The same rule as the engine's resume
+     * (storage_guard.rs `resume_fits`), so a torrent this lets go is not paused again by the guard within 15 s, and a
+     * resume the engine refused is let go here only once that resume would pass. See handbook/engine-boundary.md,
+     * "Free space and admission".
+     */
+    fun hasRoom(freeBytes: Long, totalBytes: Long, includedBytes: Long, progressBytes: Long, guardBlocked: Boolean = false): Boolean {
+        val need = remainingNeed(includedBytes, progressBytes)
+        return need <= freeBytes && !StorageGuard.next(guardBlocked, freeBytes - need, totalBytes)
+    }
 
     /** True when [folder] is the volume root or lives under it. Compares whole path segments. */
     fun onVolume(folder: String?, volumeRoot: String?): Boolean {
@@ -74,15 +81,32 @@ object StorageHealth {
         torrents.filter { it.health == UNAVAILABLE && it.state != MOVING && it.folder?.let(mounted) == true }.map { it.id }
 
     /**
-     * FreeSpacePoll: storage_full torrents whose folder now has room. [freeBytes] returns null when unknown.
-     * A torrent being moved is skipped: the copy frees space on the old folder, and the move starts the torrent
-     * again itself when it ends. The engine refuses the call anyway; skipping it saves a round trip.
+     * FreeSpacePoll: storage_full torrents whose folder now has room ([hasRoom]). [space] returns the folder's free and
+     * total bytes, or null when unknown. A torrent being moved is skipped: the copy frees space on the old folder, and
+     * the move starts the torrent again itself when it ends. The engine refuses the call anyway; skipping it saves a
+     * round trip. The torrents let go in one pass must fit together: each later torrent sees the free space less what
+     * the earlier ones still need. The engine re-checks every clear under its own lock; this stops one poll from asking
+     * to clear several that cannot all fit.
      */
-    fun recoveryTargets(torrents: List<HealthTorrent>, freeBytes: (String) -> Long?): List<String> =
-        torrents.filter { it.health == FULL && it.state != MOVING }.filter { t ->
-            val free = t.folder?.let(freeBytes) ?: return@filter false
-            hasRoom(free, t.includedBytes, t.progressBytes)
-        }.map { it.id }
+    fun recoveryTargets(
+        torrents: List<HealthTorrent>,
+        guardBlocked: Boolean = false,
+        space: (String) -> Pair<Long, Long>?,
+    ): List<String> {
+        val taken = ArrayList<String>()
+        var reserved = 0L
+        for (t in torrents) {
+            if (t.health != FULL || t.state == MOVING) continue
+            val (free, total) = t.folder?.let(space) ?: continue
+            // Each torrent that fits alone must also fit after the ones already let go in this pass, or one poll would
+            // release several that cannot all be written. Subtracting from every volume is conservative on purpose.
+            if (hasRoom(maxOf(0L, free - reserved), total, t.includedBytes, t.progressBytes, guardBlocked)) {
+                taken.add(t.id)
+                reserved += remainingNeed(t.includedBytes, t.progressBytes)
+            }
+        }
+        return taken
+    }
 
     fun countPaused(torrents: List<HealthTorrent>, tag: String): Int =
         torrents.count { it.health == tag && it.pausedBy != "user" }

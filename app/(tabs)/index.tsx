@@ -34,6 +34,8 @@ import { Button, EmptyBlock, IconButton, TextField } from '../../components/ui/i
 import { ProgressMotionContext, type ProgressMotion } from '../../components/ui/ProgressBar';
 import { steadyResolvingSecs } from '../../components/transfers/snapshots';
 import { lowSpaceWarning, usableFreeOf, type LowSpaceWarning } from '../../components/transfers/lowSpace';
+import { guardReserveOf } from '../../components/transfers/freeSpace';
+import { SPACE_RECHECK_MS } from '../../utils/useDownloadAdmission';
 import { MessageBar, type Arrival } from '../../components/transfers/MessageBar';
 import { useMessageBar } from '../../components/transfers/useMessageBar';
 import { batchCanUndo, useVideoWork } from '../../components/transfers/useVideoWork';
@@ -74,6 +76,8 @@ const LIST_END = 96;
 
 /** How often free space is read while Transfers is on screen. */
 const FREE_SPACE_EVERY_MS = 30_000;
+// While the low-space banner shows, read as often as the add screens do so it clears soon after room comes back.
+const FREE_SPACE_BANNER_EVERY_MS = SPACE_RECHECK_MS;
 
 /** The arrival's line, rail and train last as long as the train's run (glide, dock, sparks), then the bar folds. */
 const ARRIVAL_HOLD_MS = TRAIN_MS;
@@ -149,6 +153,7 @@ export default function TransfersScreen() {
     resumeTorrent,
     pauseAll,
     resumeAll,
+    resumeHeldNotice,
     deleteTorrent,
     removeTransfers,
     // The notice banner is drawn by the global toast host in the root layout; here we only raise notices.
@@ -333,6 +338,7 @@ export default function TransfersScreen() {
   // moment, so the numbers agree with each other (and the text changes every 30 s, not every tick).
   // Read again when the unfinished set changes. Unknown free space shows nothing.
   const [lowSpace, setLowSpace] = useState<LowSpaceWarning | null>(null);
+  const bannerShown = lowSpace !== null;
   // Link downloads count too: see pendingNeedOf for which states and sizes.
   const allRef = useRef(all);
   allRef.current = all;
@@ -350,19 +356,26 @@ export default function TransfersScreen() {
       if (AppState.currentState === 'background') return;
       void getFreeSpace()
         .then((res) => {
-          if (alive) setLowSpace(lowSpaceWarning(res.ok ? usableFreeOf(res) : null, allRef.current, downloadsRef.current));
+          if (!alive) return;
+          // The line named is the storage guard's own reserve, from the total of the volume the guard reads.
+          setLowSpace(res.ok ? lowSpaceWarning(usableFreeOf(res), allRef.current, downloadsRef.current, guardReserveOf(res)) : null);
         })
         .catch(() => {
           if (alive) setLowSpace(null);
         });
     };
     read();
-    const timer = setInterval(read, FREE_SPACE_EVERY_MS);
+    const timer = setInterval(read, bannerShown ? FREE_SPACE_BANNER_EVERY_MS : FREE_SPACE_EVERY_MS);
+    // Coming back to the app reads at once: the interval doesn't run while it is in the background.
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') read();
+    });
     return () => {
       alive = false;
       clearInterval(timer);
+      sub.remove();
     };
-  }, [focused, unfinishedKey, getFreeSpace]);
+  }, [focused, unfinishedKey, getFreeSpace, bannerShown]);
 
   const clipboardIsNew = useMemo(() => {
     if (!clipboardMagnet || isDismissedClip(clipboardMagnet)) return false;
@@ -460,9 +473,10 @@ export default function TransfersScreen() {
     (id: string) => {
       void maglevEngine.resumeAnyway(id).then((res) => {
         if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
+        else if (res.held) resumeHeldNotice(res.forOthers);
       });
     },
-    [showNotice],
+    [showNotice, resumeHeldNotice],
   );
   // A finished card's Open: the main file when there is one clear choice, else the detail screen (several videos).
   const onOpenTorrent = useCallback(

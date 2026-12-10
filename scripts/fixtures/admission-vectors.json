@@ -158,7 +158,7 @@
     "expect": "DoesntFit"
   },
   {
-    "name": "link paused by the user still holds its remaining bytes",
+    "name": "link paused by the user holds nothing (pausing makes room)",
     "freeBytes": 10737418240,
     "torrents": [],
     "downloads": [
@@ -167,13 +167,14 @@
         "size": 6442450944,
         "downloaded": 2147483648,
         "errorCode": null,
-        "httpStatus": null
+        "httpStatus": null,
+        "pausedBy": "user"
       }
     ],
     "stagingFactor": 1,
     "selectionBytes": 6442450944,
-    "expectPendingNeed": 4294967296,
-    "expect": "DoesntFit"
+    "expectPendingNeed": 0,
+    "expect": "Fits"
   },
   {
     "name": "link paused because storage was full still holds its bytes",
@@ -185,7 +186,8 @@
         "size": 6442450944,
         "downloaded": 0,
         "errorCode": null,
-        "httpStatus": null
+        "httpStatus": null,
+        "pausedBy": "storage_full"
       }
     ],
     "stagingFactor": 1,
@@ -318,6 +320,59 @@
     "stagingFactor": 1,
     "selectionBytes": 5368709120,
     "expectPendingNeed": 6442450944,
+    "expect": "DoesntFit"
+  },
+  {
+    "name": "link paused by the Wi-Fi rule still holds its bytes",
+    "freeBytes": 10737418240,
+    "torrents": [],
+    "downloads": [
+      {
+        "state": "paused",
+        "pausedBy": "wifi_only",
+        "size": 6442450944,
+        "downloaded": 0,
+        "errorCode": null,
+        "httpStatus": null
+      }
+    ],
+    "stagingFactor": 1,
+    "selectionBytes": 5368709120,
+    "expectPendingNeed": 6442450944,
+    "expect": "DoesntFit"
+  },
+  {
+    "name": "torrent paused by the user holds nothing (the engine checks its resume for space)",
+    "freeBytes": 10737418240,
+    "torrents": [
+      {
+        "finished": false,
+        "pausedBy": "user",
+        "includedBytes": 8589934592,
+        "downloadedBytes": 1073741824
+      }
+    ],
+    "downloads": [],
+    "stagingFactor": 1,
+    "selectionBytes": 5368709120,
+    "expectPendingNeed": 0,
+    "expect": "Fits"
+  },
+  {
+    "name": "torrent paused by the storage rule still holds its bytes",
+    "freeBytes": 10737418240,
+    "torrents": [
+      {
+        "finished": false,
+        "pausedBy": "storage_full",
+        "includedBytes": 8589934592,
+        "downloadedBytes": 1073741824
+      }
+    ],
+    "downloads": [],
+    "stagingFactor": 1,
+    "selectionBytes": 5368709120,
+    "expectPendingNeed": 7516192768,
     "expect": "DoesntFit"
   },
   {

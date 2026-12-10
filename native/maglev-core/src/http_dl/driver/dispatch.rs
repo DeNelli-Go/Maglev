@@ -20,6 +20,127 @@ impl Downloads {
         top_block(&self.blocked.lock()).cloned()
     }
 
+    /// Free and total bytes of the volume holding `folder` (`space_at`).
+    pub(super) fn space_of(&self, folder: &Path) -> Option<Space> {
+        #[cfg(test)]
+        if let Some(s) = *self.space_test.lock() {
+            return Some(s);
+        }
+        space_at(folder)
+    }
+
+    /// Total bytes of the volume a stream's size estimate is checked against (`plan::usable_est`): the download folder
+    /// Kotlin hands Rust (the default folder, a direct SAF path, or staging), which is the folder the app's
+    /// `getFreeSpace` reads its `totalBytes` from, so the app's `usableEstimate` and the engine drop the same
+    /// estimates. In staging mode that is the staging volume: Rust never sees the SAF target. Read off the async
+    /// workers (`block_in_place`), since statvfs can wait on a slow card.
+    pub(super) fn estimate_volume_total(&self) -> Option<u64> {
+        tokio::task::block_in_place(|| self.space_of(&self.default_dir)).map(|s| s.total)
+    }
+
+    /// Resume admission for one download (`rules::resume_room`): what it still has to write, plus what the transfers
+    /// writing on its volume now or next still need (`others_need`), must leave the storage guard's reserve free on its
+    /// folder's volume, the one the guard reads too. While the guard's `storage_full` tag holds, the guard's release
+    /// level counts instead, so the two agree. The caller holds `admission()` until it has written the outcome.
+    pub(super) fn resume_admission(&self, id: &str) -> Admitted {
+        let Some((folder, size, held)) =
+            self.inner.lock().records.get(id).map(|r| (PathBuf::from(&r.folder), r.size, r.held))
+        else {
+            return Admitted::GO;
+        };
+        let guard = self.blocked.lock().iter().any(|t| t == crate::scheduler::TAG_STORAGE_FULL);
+        let others = self.others_need(&folder, Some(id));
+        resume_room(size, held, others, self.admission_space(&folder), guard)
+    }
+
+    /// The resume admission's lock (see the `admission` field). Never taken while holding the download list's lock.
+    pub(crate) fn admission(&self) -> parking_lot::MutexGuard<'_, ()> {
+        self.admission.lock()
+    }
+
+    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode, `TARGET_NOT_STAGING` (-1) when not
+    /// staging or when the target's free space can't be read (the guard then counts the folder's own too). A failed
+    /// read sends nothing, so the last figure stays.
+    /// A changed figure runs a governance pass, which lets go the downloads a resume held as Storage full while the
+    /// figure was unknown or smaller, once their room is there.
+    pub fn set_target_free(self: &Arc<Self>, bytes: i64) {
+        if self.target_free.swap(bytes, Ordering::SeqCst) != bytes {
+            self.pump();
+        }
+    }
+
+    /// `nativeSetRetrying`: the ids of the downloads with an automatic retry scheduled now, replacing the last list.
+    pub fn set_retrying(&self, ids: impl IntoIterator<Item = String>) {
+        *self.retrying.lock() = ids.into_iter().collect();
+    }
+
+    /// Lets the resume admission of a link download count the torrents that will write soon (the engine sets it once).
+    pub fn set_torrent_writers(&self, f: Box<dyn Fn() -> Vec<(PathBuf, u64)> + Send + Sync>) {
+        let _ = self.torrent_writers.set(f);
+    }
+
+    /// Free space a resume on `folder` can count on: its volume's, and in staging mode for a folder under the download
+    /// folder, no more than the SAF target's, where the files are copied when they finish. The storage guard reads
+    /// the same smaller free space. While the engine doesn't know yet whether it stages (Kotlin hasn't sent a figure
+    /// since the engine started), a folder under the download folder counts as having no
+    /// room: counting its own free space alone could let a resume fill a target that is fuller. The resume is held as
+    /// Storage full and goes on by itself once a figure comes (`MaglevEngine::set_target_free` runs a pass).
+    pub(crate) fn admission_space(&self, folder: &Path) -> Option<Space> {
+        let s = self.space_of(folder)?;
+        if !folder.starts_with(&self.default_dir) {
+            return Some(s);
+        }
+        match self.target_free.load(Ordering::SeqCst) {
+            TARGET_UNKNOWN => Some(Space { free: 0, total: s.total }),
+            target if target >= 0 => Some(Space { free: s.free.min(target as u64), total: s.total }),
+            _ => Some(s),
+        }
+    }
+
+    /// The link downloads that will write soon, as `(folder, bytes still to write)`, leaving out `exclude`: the ones
+    /// writing now or with an automatic retry scheduled (`writes_on_its_own`, `nativeSetRetrying`), and the queued ones that take the slots free now,
+    /// oldest first, as the governance pass starts them. A queued one past the slot limit, and one a rule other than
+    /// storage holds (Wi-Fi only, a schedule, battery), write nothing until a slot frees or the rule clears, which may
+    /// be never: counting them would hold every resume on the volume back that long. When one starts later the
+    /// storage guard catches it. One paused by you or for storage goes through the resume admission itself. One the
+    /// engine's startup hold pauses counts like a queued one: it was running when the app closed, and the hold's
+    /// lift, moments after the engine starts, puts it back with no check of the room. An unknown size counts as
+    /// nothing.
+    pub(crate) fn writer_rows(&self, exclude: Option<&str>) -> Vec<(PathBuf, u64)> {
+        let blocked = self.blocked.lock().clone();
+        let retrying = self.retrying.lock().clone();
+        let inner = self.inner.lock();
+        let need = |r: &DlRecord| (PathBuf::from(&r.folder), r.size.map(|s| s.saturating_sub(r.held)).unwrap_or(0));
+        let mut rows = Vec::new();
+        let mut queued: Vec<&DlRecord> = Vec::new();
+        for r in inner.records.values().filter(|r| Some(r.id.as_str()) != exclude) {
+            if writes_on_its_own(r.state, r.status, retrying.contains(&r.id)) {
+                rows.push(need(r));
+            } else if r.state == State::Queued && effective_blocked(r.allowed_anyway, &blocked).is_empty() {
+                // A queued one a rule still blocks is paused for it by the governance pass, not started.
+                queued.push(r);
+            } else if matches!(r.state, State::Paused(_)) && r.paused_tag.as_deref() == Some(crate::engine::STARTUP_HOLD) {
+                queued.push(r);
+            }
+        }
+        queued.sort_by(|a, b| (a.added_at, &a.id).cmp(&(b.added_at, &b.id)));
+        let max = self.max_active.load(Ordering::Relaxed);
+        let free = if max == 0 { usize::MAX } else { (max as usize).saturating_sub(Self::active_count(&inner)) };
+        rows.extend(queued.into_iter().take(free).map(need));
+        rows.retain(|(_, n)| *n > 0);
+        rows
+    }
+
+    /// The torrents that will write soon (`set_torrent_writers`), as rows like [`Self::writer_rows`].
+    pub(super) fn torrent_rows(&self) -> Vec<(PathBuf, u64)> {
+        self.torrent_writers.get().map(|f| f()).unwrap_or_default()
+    }
+
+    /// Every transfer writing on `folder`'s volume now or next: link downloads and torrents.
+    pub(super) fn others_need(&self, folder: &Path, exclude: Option<&str>) -> u64 {
+        need_on_volume(&self.writer_rows(exclude), folder).saturating_add(need_on_volume(&self.torrent_rows(), folder))
+    }
+
     pub(super) fn is_offline(&self) -> bool {
         self.blocked.lock().iter().any(|t| t == OFFLINE_TAG)
     }
@@ -234,5 +355,23 @@ impl Downloads {
 
     pub(super) fn state_of(&self, id: &str) -> Option<State> {
         self.inner.lock().records.get(id).map(|r| r.state)
+    }
+}
+
+/// HTTP statuses worth another try: the auto-retry (Kotlin `AutoRetry.RETRY_STATUSES`) tries a download that failed
+/// with one again by itself, and the app's own count (`utils/admission.ts`) takes the same set.
+pub(crate) const RETRY_STATUSES: [u16; 6] = [408, 429, 500, 502, 503, 504];
+
+/// Is a link download writing now, or about to by itself? Resolving and downloading ones are, and so is one in an error
+/// the auto-retry retries (a network error, a stall, or an HTTP status in [`RETRY_STATUSES`] (`status`)) while a retry
+/// is really scheduled (`retrying`: Kotlin's AutoRetry named it in `nativeSetRetrying`). With auto-retry off, or its
+/// rounds used up, nothing will start it until a tap. Queued ones count only for a free slot
+/// (`Downloads::writer_rows`); paused, finished, verifying and other errors write nothing.
+pub(crate) fn writes_on_its_own(state: State, status: Option<u16>, retrying: bool) -> bool {
+    match state {
+        State::Resolving | State::Downloading => true,
+        State::Error(DlError::Network | DlError::Stalled) => retrying,
+        State::Error(DlError::HttpStatus) => retrying && status.is_some_and(|s| RETRY_STATUSES.contains(&s)),
+        _ => false,
     }
 }

@@ -44,7 +44,7 @@ Here is a link download from the Add screen. A torrent follows the same path wit
 |---|---|---|---|
 | 1 | TS | The user pastes a link. The screen checks it looks like a link and probes it. | `app/add-download.tsx` |
 | 2 | TS → Kotlin → Rust | `probeUrl` asks the server for name, size and whether it can resume. Nothing is saved yet. | `EngineHost.probeUrl` → `nativeProbeUrl` |
-| 3 | TS | The free-space check compares the size with free space minus what running transfers still need and a 200 MB reserve: `Fits`, `Tight` or `DoesntFit`. | `utils/admission.ts`, `utils/useDownloadAdmission.ts` |
+| 3 | TS | The free-space check compares the size with free space minus what other downloads still need and the storage reserve: `Fits`, `Tight` or `DoesntFit` ([the rule](engine-boundary.md#free-space-and-admission)). | `utils/admission.ts`, `utils/useDownloadAdmission.ts` |
 | 4 | TS → Kotlin | `addDownload`. Kotlin fills in the active download folder when the caller didn't pick one. | `EngineHost.addDownload` |
 | 5 | Rust | The record is created. The link-download machine moves it `resolving` → `queued` or `downloading`, or straight to `paused` when a rule holds transfers. The record and a resume file beside the partial file are written to disk. | `RS/http_dl/machine.rs`, `RS/http_dl/sidecar.rs` |
 | 6 | Kotlin | `pollNow()` wakes the poll loop. Every poll calls `nativeListTorrents`, which returns torrents and link downloads. | `EngineHost.pollLocked` |
@@ -130,7 +130,7 @@ Only numbers the code enforces. `scripts/test-power-budget.js` checks the servic
 | Rust runtime | one tokio runtime, 2 worker threads | `RS/engine.rs` |
 | Live browser tabs | 3 live WebViews, 50 tabs; older ones sleep | `utils/browser/tabs.ts` `MAX_LIVE`, `MAX_TABS` |
 | Browser filter engine at start | Loaded at start only on a phone with a working WebView and at least 2.5 GB that Android doesn't call low-RAM (so not on 2 GB phones); otherwise when the browser first opens. There the daily list update runs only once the browser has loaded it. No WebView is created at start: only `CookieManager`, once, when the engine starts. A phone with no working WebView keeps downloads, torrents and video links, without the browser ([engine-boundary](engine-boundary.md#phones-without-a-webview)). | `KT/browser/filters/FilterStore.kt` `warmAtStart`, `KT/browser/WebViewSupport.kt` |
-| Free-space reserve | 200 MB kept free; "tight" within 1 GB | `utils/admission.ts`, `KT/storage/Admission.kt` |
+| Free-space reserve | The storage guard's line, 500 MiB to 1 GiB (2% of the volume), kept by the guard, by admission of new downloads and by the engine's resume admission; writes already under way keep a 200 MB floor; "tight" within 1 GB ([the rule](engine-boundary.md#free-space-and-admission)) | `components/transfers/freeSpace.ts`, `utils/admission.ts`, `KT/storage/Admission.kt`, `RS/http_dl/rules.rs` |
 | Link download retries | 10 attempts, 5 for stalls | `RS/http_dl/machine.rs` |
 | Stream counts as active | 60 s after the last byte served | `RS/streaming.rs` |
 | Native library | built for size (`opt-level = "s"`, LTO, stripped); CI rejects a `.so` under 3 MB or without 16 KB page alignment | `native/maglev-core/Cargo.toml`, `.github/workflows/_rust-android.yml` |

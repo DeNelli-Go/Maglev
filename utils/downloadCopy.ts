@@ -490,7 +490,7 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       // A file already in the folder needs its answer before anything is fetched; Resume would only be refused.
       if (d.existing) return [A.chooseExisting];
       if (d.pausedBy === 'storage_unavailable') return [A.pickFolder];
-      if (d.pausedBy === 'storage_full') return [A.freeSpace];
+      if (d.pausedBy === 'storage_full') return [A.resume, A.freeSpace];
       if (d.pausedBy === 'fgs_timeout') return [A.resume];
       if (isGovernancePause(d.pausedBy)) {
         // The table decides: a rule that allows an override offers it, then the setting that holds it.

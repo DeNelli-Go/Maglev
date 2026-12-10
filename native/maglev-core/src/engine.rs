@@ -1157,6 +1157,11 @@ impl MaglevEngine {
         });
 
         let _ = debrid_host.engine.set(Arc::downgrade(&engine));
+        // A link download's resume admission counts the torrents that will write soon.
+        let weak = Arc::downgrade(&engine);
+        engine.downloads.set_torrent_writers(Box::new(move || {
+            weak.upgrade().map(|e| e.torrent_writer_rows(None)).unwrap_or_default()
+        }));
         engine.start_debrid_loop();
         engine.restore_priorities();
         engine.restore_limits();
@@ -1293,8 +1298,20 @@ impl MaglevEngine {
         self.downloads.pause(id)
     }
 
-    pub fn resume_download(&self, id: &str) -> Result<(), EngineError> {
+    pub fn resume_download(&self, id: &str) -> Result<control::Admitted, EngineError> {
         self.downloads.resume(id)
+    }
+
+    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode (-1 when not staging or when the target's
+    /// free space can't be read), so the resume admission reads the same smaller free space as Kotlin's storage guard.
+    pub fn set_target_free(&self, bytes: i64) {
+        self.downloads.set_target_free(bytes);
+    }
+
+    /// `nativeSetRetrying`: the link downloads Kotlin's AutoRetry has a retry scheduled for, so the resume admission
+    /// counts an errored download only while a retry will really start it.
+    pub fn set_retrying(&self, ids: Vec<String>) {
+        self.downloads.set_retrying(ids);
     }
 
     /// The answer for a download that waits on a file already in its folder (Keep file, Download again, Continue, Start over).
@@ -1307,11 +1324,11 @@ impl MaglevEngine {
         self.downloads.resolve_existing(id, action)
     }
 
-    pub fn resume_download_anyway(&self, id: &str) -> Result<(), EngineError> {
+    pub fn resume_download_anyway(&self, id: &str) -> Result<control::Admitted, EngineError> {
         self.downloads.resume_anyway(id)
     }
 
-    pub fn retry_download(&self, id: &str) -> Result<(), EngineError> {
+    pub fn retry_download(&self, id: &str) -> Result<control::Admitted, EngineError> {
         self.downloads.retry(id)
     }
 

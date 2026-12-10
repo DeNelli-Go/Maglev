@@ -39,7 +39,7 @@ use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, M
 use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
-    StallClock, SPEED_QUIET,
+    resume_fits_space, resume_room, Admitted, Space, StallClock, SPEED_QUIET,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};
@@ -55,6 +55,12 @@ use crate::types::StatsTag;
 /// How many link downloads transfer at once until the engine passes `max_active_downloads` (0 = no limit).
 /// Torrents have their own plan (`scheduler.rs`).
 pub const DEFAULT_MAX_ACTIVE_DOWNLOADS: u32 = 3;
+/// `nativeSetTargetFree`: a folder's own free space is all a resume counts. Maglev isn't staging, or it stages into a
+/// SAF tree whose free space can't be read, where the storage guard counts the folder's own free space too.
+pub const TARGET_NOT_STAGING: i64 = -1;
+/// The engine doesn't know yet whether Maglev stages or how full the SAF target is: the value a new engine starts
+/// with, until Kotlin's first figure. Kotlin never sends it.
+pub const TARGET_UNKNOWN: i64 = -2;
 /// How long one wait for the next chunk lasts before the stall rule looks at the clock again.
 const STALL_TICK: Duration = Duration::from_secs(5);
 const STORE_FILE: &str = "maglev-downloads.json";
@@ -433,8 +439,15 @@ fn refusal_event(r: Refusal) -> Event {
 
 /// Free bytes for a normal app on the file system holding `path` (the nearest existing parent when the folder is
 /// not created yet). `None` when it can't be read; callers then let the download go on.
-#[cfg(unix)]
 pub fn free_space(path: &Path) -> Option<u64> {
+    space_at(path).map(|s| s.free)
+}
+
+/// Free and total bytes of the file system holding `path` (the nearest existing parent when the folder is not
+/// created yet). The total is what a stream's size estimate is checked against (`plan::usable_est`). `None` when it
+/// can't be read.
+#[cfg(unix)]
+pub fn space_at(path: &Path) -> Option<Space> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let mut p = path.to_path_buf();
@@ -451,12 +464,46 @@ pub fn free_space(path: &Path) -> Option<u64> {
         return None;
     }
     let bs = if st.f_frsize > 0 { st.f_frsize as u64 } else { st.f_bsize as u64 };
-    Some((st.f_bavail as u64).saturating_mul(bs))
+    Some(Space { free: (st.f_bavail as u64).saturating_mul(bs), total: (st.f_blocks as u64).saturating_mul(bs) })
 }
 
 #[cfg(not(unix))]
-pub fn free_space(_path: &Path) -> Option<u64> {
+pub fn space_at(_path: &Path) -> Option<Space> {
     None
+}
+
+/// True when `a` and `b` (or their nearest existing parents) are on the same file system, so writes to one use the
+/// other's free space. Unknown counts as the same: the resume admission then counts a writer it can't place, which
+/// can only hold a resume, never let one overcommit.
+#[cfg(unix)]
+pub fn same_volume(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fn dev(path: &Path) -> Option<u64> {
+        let mut p = path.to_path_buf();
+        while !p.exists() {
+            if !p.pop() {
+                return None;
+            }
+        }
+        std::fs::metadata(&p).ok().map(|m| m.dev())
+    }
+    match (dev(a), dev(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => true,
+    }
+}
+
+#[cfg(not(unix))]
+pub fn same_volume(_a: &Path, _b: &Path) -> bool {
+    true
+}
+
+/// What the rows `(folder, bytes still to write)` on `folder`'s volume add up to. Each row costs a stat, so callers
+/// build their rows once per pass.
+pub fn need_on_volume(rows: &[(PathBuf, u64)], folder: &Path) -> u64 {
+    rows.iter()
+        .filter(|(f, n)| *n > 0 && same_volume(f, folder))
+        .fold(0u64, |a, (_, n)| a.saturating_add(*n))
 }
 
 pub fn state_name(s: State) -> &'static str {
@@ -1528,6 +1575,25 @@ pub struct Downloads {
     /// Tests share the process-wide Boost switch, so only a manager that opts in takes part in Boost.
     #[cfg(test)]
     boost_test: AtomicBool,
+    /// Free and total bytes the space checks read instead of the disk, so a test can put a volume in any state.
+    #[cfg(test)]
+    space_test: Mutex<Option<Space>>,
+    /// Held by every resume admission (torrents and link downloads) from reading free space and what the other
+    /// writers still need until the outcome is written, so two resumes, or a resume and a storage clear, can't both
+    /// pass against the same reading and together write past the reserve. Taken after the engine's tick lock and
+    /// before the meta or download-list locks, never the other way round.
+    admission: Mutex<()>,
+    /// Free bytes of the SAF target in staging mode, as Kotlin's storage guard last read them (`nativeSetTargetFree`);
+    /// `TARGET_NOT_STAGING` when not staging, `TARGET_UNKNOWN` until Kotlin says. Staged files are copied there on
+    /// completion, so the smaller free space is what a resume can count on, the same the guard reads.
+    target_free: std::sync::atomic::AtomicI64,
+    /// The torrents that will write soon, as `(folder, bytes still to write)` (the engine's `torrent_writer_rows`). Set
+    /// by the engine once it exists; unset (unit tests) counts nothing.
+    torrent_writers: std::sync::OnceLock<Box<dyn Fn() -> Vec<(PathBuf, u64)> + Send + Sync>>,
+    /// The downloads with an automatic retry scheduled right now, as Kotlin's AutoRetry last said (`nativeSetRetrying`).
+    /// Only those count as writers while in an error: the retry starts them with no check. Auto-retry off, or the
+    /// rounds used up, means no retry is coming, and counting the download would hold resumes back for ever.
+    retrying: Mutex<std::collections::HashSet<String>>,
 }
 
 impl Downloads {

@@ -22,8 +22,9 @@ object StorageGuard {
     }
 
     /**
-     * Free space to hand to `Admission.admit` on the share card: [free] less the part of the reserve Admission
-     * does not already keep (it keeps 200 MiB), so a "Download" the card offers is not paused at once.
+     * Free space to hand to `Admission.admit` (share card, feed matches): [free] less the part of the reserve Admission
+     * does not already keep (it keeps 200 MiB). Together they keep [reserve] once, so a "Download" the card offers is
+     * not paused at once and nothing is kept twice (handbook/engine-boundary.md, "Free space and admission").
      */
     fun shareCardFree(free: Long, total: Long): Long =
         (free - (reserve(total) - com.maglev.engine.storage.Admission.RESERVE_BYTES).coerceAtLeast(0L)).coerceAtLeast(0L)

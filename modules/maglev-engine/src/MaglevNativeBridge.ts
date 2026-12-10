@@ -19,6 +19,8 @@ import type {
   DownloadSnapshot,
   EngineErrorCode,
   EngineResult,
+  ResumeResult,
+  ResumeAllResult,
   EngineStatus,
   FeedAutomationConfig,
   FeedAutomationStatus,
@@ -559,10 +561,10 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public pause(id: string): Promise<EngineResult> {
     return this.route('pause', id);
   }
-  public resume(id: string): Promise<EngineResult> {
+  public resume(id: string): Promise<ResumeResult> {
     return this.route('resume', id);
   }
-  public resumeAnyway(id: string): Promise<EngineResult> {
+  public resumeAnyway(id: string): Promise<ResumeResult> {
     return this.route('resumeAnyway', id);
   }
   public recheck(id: string): Promise<EngineResult> {
@@ -571,7 +573,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public pauseAll(): Promise<EngineResult> {
     return this.route('pauseAll');
   }
-  public resumeAll(): Promise<EngineResult> {
+  public resumeAll(): Promise<ResumeAllResult> {
     return this.route('resumeAll');
   }
   public delete(id: string, deleteFiles: boolean): Promise<EngineResult> {
@@ -956,16 +958,16 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public pauseDownload(id: string): Promise<EngineResult> {
     return this.route('pauseDownload', id);
   }
-  public resumeDownload(id: string): Promise<EngineResult> {
+  public resumeDownload(id: string): Promise<ResumeResult> {
     return this.route('resumeDownload', id);
   }
-  public resumeDownloadAnyway(id: string): Promise<EngineResult> {
+  public resumeDownloadAnyway(id: string): Promise<ResumeResult> {
     return this.route('resumeDownloadAnyway', id);
   }
   public resolveExistingDownload(id: string, action: ExistingAnswer): Promise<EngineResult> {
     return this.route('resolveExistingDownload', id, action);
   }
-  public retryDownload(id: string): Promise<EngineResult> {
+  public retryDownload(id: string): Promise<ResumeResult> {
     return this.route('retryDownload', id);
   }
   public removeDownload(id: string, deleteFiles: boolean): Promise<EngineResult> {
