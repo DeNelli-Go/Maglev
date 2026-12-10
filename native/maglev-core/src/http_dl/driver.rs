@@ -54,10 +54,11 @@ use crate::types::StatsTag;
 /// How many link downloads transfer at once until the engine passes `max_active_downloads` (0 = no limit).
 /// Torrents have their own plan (`scheduler.rs`).
 pub const DEFAULT_MAX_ACTIVE_DOWNLOADS: u32 = 3;
-/// `nativeSetTargetFree`: Maglev isn't staging, so a folder's own free space is all a resume counts.
+/// `nativeSetTargetFree`: a folder's own free space is all a resume counts. Maglev isn't staging, or it stages into a
+/// SAF tree whose free space can't be read, where the storage guard counts the folder's own free space too.
 pub const TARGET_NOT_STAGING: i64 = -1;
-/// `nativeSetTargetFree`: the engine doesn't know whether Maglev stages or how full the SAF target is: the value a new
-/// engine starts with, and what Kotlin sends when its read moved to another folder and found no target figure.
+/// The engine doesn't know yet whether Maglev stages or how full the SAF target is: the value a new engine starts
+/// with, until Kotlin's first figure. Kotlin never sends it.
 pub const TARGET_UNKNOWN: i64 = -2;
 /// How long one wait for the next chunk lasts before the stall rule looks at the clock again.
 const STALL_TICK: Duration = Duration::from_secs(5);

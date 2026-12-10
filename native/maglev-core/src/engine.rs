@@ -1302,8 +1302,8 @@ impl MaglevEngine {
         self.downloads.resume(id)
     }
 
-    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode (-1 when not staging, -2 when Kotlin can't
-    /// say), so the resume admission reads the same smaller free space as Kotlin's storage guard.
+    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode (-1 when not staging or when the target's
+    /// free space can't be read), so the resume admission reads the same smaller free space as Kotlin's storage guard.
     pub fn set_target_free(&self, bytes: i64) {
         self.downloads.set_target_free(bytes);
     }
@@ -1328,7 +1328,7 @@ impl MaglevEngine {
         self.downloads.resume_anyway(id)
     }
 
-    pub fn retry_download(&self, id: &str) -> Result<(), EngineError> {
+    pub fn retry_download(&self, id: &str) -> Result<control::Admitted, EngineError> {
         self.downloads.retry(id)
     }
 

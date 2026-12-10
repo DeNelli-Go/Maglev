@@ -59,8 +59,8 @@ impl Downloads {
     }
 
     /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode, `TARGET_NOT_STAGING` (-1) when not
-    /// staging, `TARGET_UNKNOWN` (-2) when Kotlin can't say (its read moved to another folder and found no figure). A
-    /// failed read sends nothing, so the last figure stays.
+    /// staging or when the target's free space can't be read (the guard then counts the folder's own too). A failed
+    /// read sends nothing, so the last figure stays.
     /// A changed figure runs a governance pass, which lets go the downloads a resume held as Storage full while the
     /// figure was unknown or smaller, once their room is there.
     pub fn set_target_free(self: &Arc<Self>, bytes: i64) {
@@ -82,7 +82,7 @@ impl Downloads {
     /// Free space a resume on `folder` can count on: its volume's, and in staging mode for a folder under the download
     /// folder, no more than the SAF target's, where the files are copied when they finish. The storage guard reads
     /// the same smaller free space. While the engine doesn't know yet whether it stages (Kotlin hasn't sent a figure
-    /// since the engine started, or its last read found none), a folder under the download folder counts as having no
+    /// since the engine started), a folder under the download folder counts as having no
     /// room: counting its own free space alone could let a resume fill a target that is fuller. The resume is held as
     /// Storage full and goes on by itself once a figure comes (`MaglevEngine::set_target_free` runs a pass).
     pub(crate) fn admission_space(&self, folder: &Path) -> Option<Space> {

@@ -42,7 +42,8 @@ CONSTANTS
           \* the change it allows are two steps); "countsFailed" (others counted every link download in a retryable
           \* error, whether a retry was scheduled or not); "ruleUnchecked" (a rule's lift let the transfer go with no
           \* check, the code before this fix); "retryUnchecked" (a scheduled retry started the download with no check,
-          \* the code before this fix)
+          \* the code before this fix); "startupRelabels" (a new engine's startup hold took over a rule's tag, and its
+          \* lift let the transfer go with no check, the link downloads' code before this fix)
 
 Transfers == {"a", "b", "c"}
 \* a and b start paused by you; c is idle (queued past the slot limit, say).
@@ -52,13 +53,14 @@ Free == 5
 
 VARIABLES
   st,    \* each transfer: "user" (paused by you), "held" (Storage full), "writing", "idle", "rule" (held by a rule
-         \* other than storage), "retrying" (an error with a retry scheduled) or "failed" (an error, no retry)
+         \* other than storage), "retrying" (an error with a retry scheduled), "failed" (an error, no retry) or
+         \* "startup" (startupRelabels only: a rule-held transfer relabelled as the engine's startup hold)
   seen,  \* noLock only: what a resume or poll found before it wrote its outcome: "none", "go" or "hold"
   over   \* an admission let a transfer go while what the writing transfers need, with it, was more than free
 
 vars == <<st, seen, over>>
 
-States == {"user", "held", "writing", "idle", "rule", "retrying", "failed"}
+States == {"user", "held", "writing", "idle", "rule", "retrying", "failed", "startup"}
 
 TypeOK ==
   /\ st \in [Transfers -> States]
@@ -188,9 +190,25 @@ Rearms(t) ==
   /\ st' = [st EXCEPT ![t] = "retrying"]
   /\ UNCHANGED <<seen, over>>
 
+\* The app restarts while a rule holds t, and the new engine holds every restored transfer under its startup hold
+\* until Kotlin's first pass. Shipped, a rule-held transfer keeps its rule's tag through the hold (scheduler::plan,
+\* http_dl/driver/govern.rs), so nothing changes here and its later lift is RuleLifts. startupRelabels: the hold took
+\* over the tag...
+Relabels(t) ==
+  /\ DESIGN = "startupRelabels"
+  /\ st[t] = "rule"
+  /\ st' = [st EXCEPT ![t] = "startup"]
+  /\ UNCHANGED <<seen, over>>
+
+\* ...and the hold's lift, which puts back what was running before the engine started, is checked by no one.
+StartupLifts(t) ==
+  /\ st[t] = "startup"
+  /\ Go(t)
+  /\ UNCHANGED seen
+
 Next == \E t \in Transfers :
   Admit(t) \/ PollClears(t) \/ Check(t) \/ Commit(t) \/ RuleLifts(t) \/ Pause(t) \/ Starts(t) \/ Stops(t)
-    \/ Fails(t) \/ RetryFires(t) \/ GivesUp(t) \/ Rearms(t)
+    \/ Fails(t) \/ RetryFires(t) \/ GivesUp(t) \/ Rearms(t) \/ Relabels(t) \/ StartupLifts(t)
 
 Spec == Init /\ [][Next]_vars /\ \A t \in Transfers : SF_vars(PollClears(t))
 

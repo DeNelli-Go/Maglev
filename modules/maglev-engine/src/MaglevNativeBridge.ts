@@ -967,7 +967,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public resolveExistingDownload(id: string, action: ExistingAnswer): Promise<EngineResult> {
     return this.route('resolveExistingDownload', id, action);
   }
-  public retryDownload(id: string): Promise<EngineResult> {
+  public retryDownload(id: string): Promise<ResumeResult> {
     return this.route('retryDownload', id);
   }
   public removeDownload(id: string, deleteFiles: boolean): Promise<EngineResult> {

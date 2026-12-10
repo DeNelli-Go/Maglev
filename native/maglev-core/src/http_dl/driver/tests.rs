@@ -1022,6 +1022,33 @@ fn a_rule_lift_is_admitted_like_a_resume() {
 }
 
 #[test]
+fn a_rule_held_download_keeps_its_tag_through_the_startup_hold() {
+    let (rt, dir) = (rt(), tmp("rule_startup"));
+    // A new engine: every restored download waits under the startup hold until Kotlin's first pass.
+    let d = manager(&rt, &dir, &[crate::engine::STARTUP_HOLD, "wifi_only"]);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free and 1.5 GiB being written: 0.5 GiB of room is left.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    // The one that was writing when the app closed: the hold pauses it too, and its lift puts it back first.
+    put(&d, "dl_w", State::Resolving, |r| r.size = Some(3 * GIB / 2));
+    put(&d, "dl_big", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB);
+        r.added_at = 1;
+    });
+    // Keep the one worker busy so the downloads let go cannot run (and fail) before the checks.
+    rt.spawn(async { std::thread::sleep(Duration::from_millis(400)) });
+    // Kotlin's first pass finds Wi-Fi: only the startup hold is left. The download keeps its own tag.
+    d.set_blocked(&tags(&[crate::engine::STARTUP_HOLD]));
+    assert_eq!(d.state_of("dl_big"), Some(State::Paused(PauseReason::Network)));
+    assert_eq!(tag_of(&d, "dl_big").as_deref(), Some("wifi_only"));
+    // The hold lifts: that is the Wi-Fi rule's lift, so it is checked, and 1 GiB doesn't fit next to the writer.
+    d.set_blocked(&[]);
+    assert_eq!(d.state_of("dl_big"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(tag_of(&d, "dl_big").as_deref(), Some("storage_full"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_lift_that_another_rule_still_holds_is_not_checked() {
     let (rt, dir) = (rt(), tmp("rule_lift_held"));
     let d = manager(&rt, &dir, &["wifi_only", "schedule"]);
@@ -1073,7 +1100,8 @@ fn a_retry_is_admitted_like_a_resume() {
     *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
     put(&d, "dl_w", State::Downloading, |r| r.size = Some(3 * GIB / 2));
     put(&d, "dl_e", State::Error(DlError::Network), |r| r.size = Some(GIB));
-    d.retry("dl_e").unwrap();
+    // The answer says so, and that the download alone would have fit: the app shows why it didn't start.
+    assert_eq!(d.retry("dl_e").unwrap(), Admitted { held: true, for_others: true });
     assert_eq!(d.state_of("dl_e"), Some(State::Paused(PauseReason::Storage)));
     assert_eq!(tag_of(&d, "dl_e").as_deref(), Some("storage_full"));
     assert!(d.inner.lock().live.get("dl_e").map(|l| l.task.is_none()).unwrap_or(true), "nothing started");

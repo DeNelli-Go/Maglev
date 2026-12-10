@@ -68,7 +68,13 @@ impl Downloads {
                 State::Paused(r) if r != PauseReason::User && r != PauseReason::Storage => {
                     let mine = effective_blocked(f.allowed, &blocked);
                     let still = f.tag.as_ref().map(|t| mine.contains(t)).unwrap_or(false);
-                    if !still {
+                    // The startup hold never takes over a rule's own tag, as `scheduler::plan` does for torrents: a
+                    // download Wi-Fi only held when the app closed keeps `wifi_only` while the hold is on top, so the
+                    // lift that later lets it go is a rule's lift, which is admitted below. Cleared here, the second
+                    // pass would pause it again as `startup`, and the hold's lift starts it with no check of the room.
+                    let startup_keeps = f.tag.as_deref().is_some_and(|t| t != crate::engine::STARTUP_HOLD)
+                        && top_block(&mine).map(String::as_str) == Some(crate::engine::STARTUP_HOLD);
+                    if !still && !startup_keeps {
                         lifted.push((f, r));
                     }
                 }

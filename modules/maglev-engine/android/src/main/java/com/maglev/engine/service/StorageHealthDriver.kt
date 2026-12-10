@@ -105,8 +105,8 @@ object StorageHealthDriver {
         EngineHost.ioScope.launch {
             val fs = EngineHost.freeSpace()
             // Rust admits a resume against the same smaller figure, so it needs the target's free bytes too. A failed
-            // read sends nothing: the engine keeps the last figure, since -1 means "not staging" and would let a
-            // resume count the staging folder's free space alone.
+            // read sends nothing: the engine keeps the last figure, since -1 makes it count the staging folder's own
+            // free space alone.
             targetFreeUpdate(fs)?.let { EngineHost.setTargetFree(it) }
             val own = (fs["freeBytes"] as? Number)?.toLong()
             if (fs["ok"] != true || own == null) return@launch
@@ -123,34 +123,40 @@ object StorageHealthDriver {
     }
 
     /**
-     * Sends the SAF target's free bytes to the engine once, right after it starts: the resume admission reads them,
-     * and the guard's next pass may be up to 15 s away. -1 when not staging; nothing when the read failed.
+     * Sends the SAF target's free bytes to the engine right after it starts, before the first governance pass and
+     * before anything resumes or retries: the resume admission reads them, and until they come it holds resumes in the
+     * download folder as Storage full. Runs on the caller's thread (a statvfs). -1 when not staging, or when staging
+     * with no readable target; nothing when the read failed.
      */
     fun pushTargetFree() {
-        EngineHost.ioScope.launch {
-            // A new engine knows no figure: whatever was sent to the last one says nothing to it.
-            synchronized(lock) { figureFor = null }
-            targetFreeUpdate(EngineHost.freeSpace())?.let { EngineHost.setTargetFree(it) }
-        }
+        // A new engine knows no figure: whatever was sent to the last one says nothing to it.
+        synchronized(lock) { figureFor = null }
+        targetFreeUpdate(EngineHost.freeSpace())?.let { EngineHost.setTargetFree(it) }
     }
 
-    /** The mode and folder the engine's last figure was read for, or null when it has none. */
+    /** The mode, folder and SAF tree the engine's last figure was read for, or null when it has none. */
     private var figureFor: String? = null
 
-    /** What the engine reads when it doesn't know whether Maglev stages: it holds resumes in the download folder. */
-    private const val TARGET_UNKNOWN = -2L
+    /**
+     * What the engine reads as "count the folder's own free space": not staging, or staging with no target figure,
+     * where the guard also counts the folder's own free space ([stagingTargetFree] null). The engine's own -2 ("no
+     * figure yet") is never sent: it holds every resume in the download folder until a figure comes.
+     */
+    private const val TARGET_OWN = -1L
 
     /**
      * What to tell the engine about the SAF target after a read of [fs]: its free bytes in staging mode, -1 when the
      * read worked and Maglev isn't staging, and null (send nothing) when the read failed. A staging read with no
-     * target figure keeps the last figure while it was read for the same mode and folder (one failed stat), and
-     * otherwise sends "unknown": a figure for another folder, or none at all, says nothing about this one.
+     * target figure keeps the last figure while it was read for the same mode, folder and tree (one failed stat), and
+     * otherwise sends -1, the folder's own free space, which is what the guard counts then too (a tree that never
+     * resolves to a path, from an app that offers its own storage to the folder picker, has no figure at all).
      */
     private fun targetFreeUpdate(fs: Map<String, Any?>): Long? {
         if (fs["ok"] != true) return null
-        val key = "${fs["mode"]}|${fs["path"]}"
+        // The tree too: in staging mode the path is the fixed staging folder whichever tree the files go to.
+        val key = "${fs["mode"]}|${fs["path"]}|${fs["treeUri"]}"
         val next = when {
-            fs["mode"] != "staging" -> -1L
+            fs["mode"] != "staging" -> TARGET_OWN
             else -> stagingTargetFree(fs)
         }
         synchronized(lock) {
@@ -159,8 +165,8 @@ object StorageHealthDriver {
                 return next
             }
             if (figureFor == key) return null
-            figureFor = null
-            return TARGET_UNKNOWN
+            figureFor = key
+            return TARGET_OWN
         }
     }
 

@@ -1639,8 +1639,8 @@ export interface MaglevEngineApi {
   resumeDownloadAnyway(id: string): Promise<ResumeResult>;
   /** Answers a download that waits on a file already in its folder (`DownloadSnapshot.existing`). */
   resolveExistingDownload(id: string, action: ExistingAnswer): Promise<EngineResult>;
-  /** After FILE_CHANGED this restarts from zero. */
-  retryDownload(id: string): Promise<EngineResult>;
+  /** After FILE_CHANGED this restarts from zero. `held` (and `forOthers`) as for `resumeDownload`: no room, kept as Storage full. */
+  retryDownload(id: string): Promise<ResumeResult>;
   removeDownload(id: string, deleteFiles: boolean): Promise<EngineResult>;
   /** Allows the download's host and pins its addresses. Does not retry: call `retryDownload` next. NOT_FOUND, INVALID_STATE (not LAN_ADDRESS), NETWORK (host does not resolve). */
   allowLanHost(id: string): Promise<EngineResult>;

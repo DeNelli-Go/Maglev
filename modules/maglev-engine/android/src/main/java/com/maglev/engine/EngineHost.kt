@@ -418,7 +418,8 @@ object EngineHost {
 
         startWarning = (res["config_warning"] as? String)?.takeIf { it.isNotEmpty() }
         initialized = true
-        // The resume admission reads the SAF target's free space; the new session has none until this.
+        // The resume admission reads the SAF target's free space; the new session has none until this. Read here, before
+        // the governance pass below and before a headless auto-retry's call: without it they would find Storage full.
         com.maglev.engine.service.StorageHealthDriver.pushTargetFree()
         // The resume admission counts an errored download only while a retry is scheduled; the new session knows none.
         ioScope.launch { AutoRetry.pushRetrying(force = true) }
@@ -2074,6 +2075,7 @@ object EngineHost {
             "mode" to t.mode,
         )
         if (t.mode == "staging") {
+            m["treeUri"] = t.treeUri
             val tree = t.treeUri?.let { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
             m["targetFreeBytes"] = tree?.let { statOf(File(it))?.first }
         }
