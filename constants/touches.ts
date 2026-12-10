@@ -14,25 +14,35 @@ export const FINISH_FLIP_FRAME_MS = 90;
 export const MORPH_MS = 220;
 export const MORPH_STEPS = 4;
 
-/** The refresh train crosses the top in 30 steps and never stays longer than this. */
-export const REFRESH_TRAIN_MS = 1500;
-export const REFRESH_TRAIN_STEPS = 30;
-/** The refresh ended before the crossing did: the train dashes the rest of the way in this long at the least. */
-export const REFRESH_QUICK_MS = 300;
 /**
- * Once the train has started, its crossing takes at least this long from the start, even when the refresh ends at
- * once. Thirty steps in 300 ms is 10 ms a step, under a frame at 60 Hz, so steps are dropped and it reads as a jump.
- * At 650 ms a step is about 22 ms, a little over one frame: each step gets drawn and the train is seen to cross,
- * though it still moves on almost every frame. The refresh itself is already over, so nothing is held back but the
- * train.
+ * Pull to refresh. The pull arms at REFRESH_PULL_PX and disarms only below REFRESH_DISARM_PX, so a finger resting on
+ * the line does not flicker. While pulling, the train steps in with the finger in REFRESH_PULL_STEPS steps.
  */
-export const REFRESH_MIN_CROSS_MS = 650;
-
+export const REFRESH_PULL_PX = 90;
+export const REFRESH_DISARM_PX = 84;
+export const REFRESH_PULL_STEPS = 16;
+/** The longest the strip opens, however far the finger goes. */
+export const REFRESH_PULL_MAX_PX = 160;
+/** "Pull to refresh" fades in from this far down. */
+export const REFRESH_WORD_PX = 40;
+/** Armed, the train hums: a 1 px move this often. */
+export const REFRESH_HUM_MS = 60;
+/** Let go armed: the train sprints off in 8 steps while the strip settles to its thin band. */
+export const REFRESH_SPRINT_MS = 250;
+export const REFRESH_SPRINT_STEPS = 8;
+export const REFRESH_SETTLE_MS = 250;
+export const REFRESH_STRIP_PX = 28;
+/** Let go early: the train rolls back out in 8 steps and the list eases back. */
+export const REFRESH_BACK_MS = 240;
+export const REFRESH_BACK_STEPS = 8;
 /**
- * Pull to refresh: the platform spinner is moved this many dp above the screen so its ring and shadow never show
- * (transparent colours alone still leave the shadow). Our own train is the only indicator.
+ * While the refresh runs, the train crosses the band once in 20 steps. A step shorter than one frame at 60 Hz
+ * (16.7 ms) is dropped and the train reads as a jump, so steps stay at least a frame long: 450 ms in 20 is 22.5 ms.
  */
-export const HIDDEN_SPINNER_OFFSET = -400;
+export const REFRESH_TRAIN_MS = 450;
+export const REFRESH_TRAIN_STEPS = 20;
+/** The band closes this fast once the refresh is over. */
+export const REFRESH_COLLAPSE_MS = 200;
 
 /** Torrent files slide in one after another: this long between rows, only for the first rows. */
 export const FILE_STAGGER_MS = 20;
@@ -53,6 +63,20 @@ export function stepped(p: number, steps: number): number {
   'worklet';
   const c = p <= 0 || p !== p ? 0 : p >= 1 ? 1 : p;
   return Math.min(1, Math.floor(c * steps) / steps);
+}
+
+/** How far the strip opens for a finger moved `finger` px down: 0.6 of it up to the threshold, then it resists. */
+export function refreshPull(finger: number): number {
+  'worklet';
+  const p = (finger > 0 ? finger : 0) * 0.6;
+  if (p <= REFRESH_PULL_PX) return p;
+  return Math.min(REFRESH_PULL_MAX_PX, REFRESH_PULL_PX + (p - REFRESH_PULL_PX) * 0.35);
+}
+
+/** Armed or not at this pull, given whether it was armed a moment ago (the gap between 84 and 90 holds either). */
+export function refreshArmed(pull: number, wasArmed: boolean): boolean {
+  'worklet';
+  return wasArmed ? pull >= REFRESH_DISARM_PX : pull >= REFRESH_PULL_PX;
 }
 
 /** Delay before row `index` starts sliding in; rows past the cap show at once (null). */

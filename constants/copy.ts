@@ -2341,9 +2341,16 @@ export const transfersMenuCopy = {
 // ---------------------------------------------------------------------------------------------
 // small touches (#531): refresh, copied, link recognised
 // ---------------------------------------------------------------------------------------------
-/** The still version of the refresh train: nothing moves, so one word says it is working. */
+/** Pull to refresh: the word above the track while pulling, and the one word beside the still train while it works. */
 export const refreshCopy = {
+  pull: 'Pull to refresh',
+  release: 'Let go to refresh',
   checking: 'Checking',
+  accessibilityAction: 'Refresh',
+  /** Spoken by the screen reader when a refresh starts and when it has finished. */
+  refreshing: 'Refreshing',
+  refreshed: 'Refreshed',
+  failed: "Couldn't refresh. Try again.",
 };
 
 /** A torrent whose downloaded files were deleted outside Maglev: the card says how many are gone, never "Done". */
