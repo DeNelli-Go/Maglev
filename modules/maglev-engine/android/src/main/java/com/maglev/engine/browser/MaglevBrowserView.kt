@@ -136,6 +136,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Cached so shouldInterceptRequest (background thread) never touches webView.settings.
     @Volatile private var currentUserAgent: String = ""
     @Volatile private var destroyed = false
+    // [destroyed] because no WebView could be made or rebuilt, not because React Native dropped the view: reload and
+    // typing an address may try to make one again ([recoverWebView]). Main thread.
+    private var noWebView = false
 
     // Props. adBlock, allowHosts, pageHost, nonce and hlsSeen are read on WebView's background threads.
     @Volatile private var adBlock = true
@@ -364,7 +367,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // A pull that could not reload (no page and no address) must not leave the layout refreshing.
             if (!reloadActive) refresh.isRefreshing = false
         }
-        refresh.setOnChildScrollUpCallback { _, _ -> selectionHold || findActive || webView.canScrollVertically(-1) }
+        refresh.setOnChildScrollUpCallback { _, _ -> selectionHold || findActive || (!destroyed && webView.canScrollVertically(-1)) }
         // Dark-theme defaults (surfaceRaised disc, lime arc) until the refreshBackground / refreshColor props arrive.
         refresh.setProgressBackgroundColorSchemeColor(DEFAULT_REFRESH_DISC)
         refresh.setColorSchemeColors(DEFAULT_REFRESH_ARC)
@@ -373,12 +376,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         refresh.addView(webHolder, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val made = buildWebView()
         if (made == null) {
-            // Chrome and Android System WebView are off or broken, and the screen couldn't know before it mounted this
-            // view (on Android 7, say, Android can't be asked without loading the WebView). Rather than close Maglev, the
-            // view stays empty, counts as destroyed so nothing touches a WebView, and tells the screen, which swaps to
-            // "The browser can't open". post: an event sent before the view is attached would be lost.
+            // The WebView couldn't be made: Chrome and Android System WebView are off or broken and the screen couldn't know
+            // before it mounted this view (on Android 7, say, Android can't be asked without loading the WebView), or
+            // this view's own setup threw. Rather than close Maglev, the view stays empty, counts as destroyed so nothing
+            // touches a WebView, and tells the screen (a load failure swaps it to "The browser can't open"). Its views stay
+            // in place so [recoverWebView] can fill them again. post: an event sent before the view is attached would be lost.
             destroyed = true
-            removeAllViews()
+            noWebView = true
             post { reportNoWebView() }
         } else {
             webView = made
@@ -913,7 +917,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     fun reload() {
-        if (destroyed) return
+        if (!recoverWebView()) return
         startToken++
         // A reload during an https try reloads the https address: give it a fresh clock so it can still fall back.
         armUpgradeTimeout()
@@ -972,7 +976,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** A URL the user typed (or the screen set). Checked for scheme only; blocked and LAN hosts are allowed. */
     fun loadTyped(raw: String) {
-        if (destroyed) return
+        if (!recoverWebView()) return
         val url = raw.trim()
         val uri = Uri.parse(url)
         val scheme = uri.scheme?.lowercase()
@@ -991,7 +995,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * notice (onRefused). Any earlier typed allowance of this view is dropped first.
      */
     fun loadFromLink(raw: String) {
-        if (destroyed) return
+        if (!recoverWebView()) return
         val url = raw.trim()
         typedUrl = null
         typedHost = null
@@ -1238,16 +1242,18 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var buildFailedToLoad = false
 
     /**
-     * Makes and sets up a WebView, or returns null. Two steps, each in its own try: Android failing to make the WebView
-     * is a load failure and is kept for the process ([WebViewSupport.markFailed]); a throw while this view sets its
-     * WebView up says nothing about the phone, so it changes no shared answer and the half-built WebView is torn down.
+     * Makes and sets up a WebView, or returns null. Two steps, each in its own try: any throw while making the WebView
+     * is a load failure ([WebViewSupport.markFailed]); a throw while this view sets its WebView up says nothing about
+     * the phone (unless Android's loader threw), so it changes no shared answer and the half-built WebView is torn down.
      */
     private fun buildWebView(): WebView? {
         val w = try {
             newWebView()
         } catch (t: Throwable) {
-            buildFailedToLoad = WebViewSupport.isLoadFailure(t)
-            if (buildFailedToLoad) WebViewSupport.markFailed(t) else Log.w(PRIVACY_TAG, "the WebView couldn't be made: ${t.javaClass.simpleName}")
+            // Any throw from making the WebView is a load failure: a broken provider on Android 7 to 9 throws from the
+            // constructor with no WebViewFactory frame on the stack (UnsatisfiedLinkError, Resources.NotFoundException).
+            buildFailedToLoad = true
+            WebViewSupport.markFailed(t)
             return null
         }
         return try {
@@ -1272,6 +1278,27 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         } else {
             onLoadError(mapOf("url" to requestedUrl, "kind" to "other"))
         }
+    }
+
+    /**
+     * A view with no WebView (see [noWebView]) that was asked to load: tries to make one. False when this view was
+     * dropped, when Android can't load the WebView at all (the screens show "The browser can't open" and bring the
+     * browser back themselves), or when the try failed again. True when a WebView is there.
+     */
+    private fun recoverWebView(): Boolean {
+        if (!destroyed) return true
+        if (!noWebView || buildFailedToLoad) return false
+        val fresh = buildWebView()
+        if (fresh == null) {
+            post { reportNoWebView() }
+            return false
+        }
+        destroyed = false
+        noWebView = false
+        liveViews.add(this)
+        adoptWebView(fresh)
+        CnameUncloak.init(context)
+        return true
     }
 
     private fun newWebView(): WebView {
@@ -1419,6 +1446,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // Like a view that never got one: destroyed, so nothing touches the torn-down WebView [webView] still names,
             // and nothing here throws out of a WebView callback.
             destroyed = true
+            noWebView = true
             liveViews.remove(this)
             privateFallbackHosts.clear()
             mainHandler.removeCallbacksAndMessages(null)
@@ -1429,6 +1457,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             post { reportNoWebView() }
             return false
         }
+        adoptWebView(fresh)
+        return true
+    }
+
+    /** Puts [fresh] in the holder as this view's WebView with a blank page state. Main thread. */
+    private fun adoptWebView(fresh: WebView) {
         webView = fresh
         webHolder.addView(webView, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         endReload()
@@ -1444,7 +1478,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!active) webView.onPause()
         loading = false
         progress = 0
-        return true
     }
 
     // endregion

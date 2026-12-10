@@ -81,7 +81,9 @@ async function updateFilterLists(manual: boolean): Promise<AdUpdateOutcome> {
   // The automatic check is a background run: on a 2 GB phone it must not load the filter engine by itself.
   const res = await updateFiltersNow({ background: !manual });
   // No browser to block for, or no reason to load it yet: nothing was tried, so it is not a failed check.
-  if (!res.ok) return { ok: false, code: res.code, skipped: res.code === 'NO_WEBVIEW' || res.code === 'WAITS_FOR_BROWSER' };
+  if (!res.ok) {
+    return { ok: false, code: res.code, skipped: res.code === 'NO_WEBVIEW' || res.code === 'WAITS_FOR_BROWSER', waits: res.code === 'WAITS_FOR_BROWSER' };
+  }
   switch (res.result.kind) {
     case 'upToDate':
       return { ok: true, changed: false };
@@ -119,6 +121,7 @@ const deps = (): ListDeps => ({
   },
   isBusy: () => busy(state),
   markChecked: (at) => updateListPrefs({ lastListCheckAt: at }),
+  lastChecked: () => getListPrefs().lastListCheckAt,
 });
 
 /** "Check now": both lists, ignoring the 24 h gate. A metered link is allowed; the network rules still apply. */

@@ -70,7 +70,10 @@ function sourcesResult(st: SourcesState): string | null {
   }
 }
 
-/** The result line under the "Ad block list" row, or null before any check or when the automatic check skipped it. */
+/**
+ * The result line under the "Filter lists" row, or null before any check or when the automatic check skipped it. A
+ * Check now that found no browser to block for (Downloading, then Skipped with a reason) says why nothing was updated.
+ */
 function adResult(st: AdState): string | null {
   switch (st.kind) {
     case 'downloading':
@@ -81,6 +84,8 @@ function adResult(st: AdState): string | null {
       return listsCopy.values.updated;
     case 'failed':
       return st.why === 'blocked' ? listsCopy.hints.blocked : st.why === 'invalid' ? listsCopy.hints.rejected : listsCopy.values.failed;
+    case 'skipped':
+      return st.reason === 'noBrowser' ? listsCopy.hints.noBrowser : null;
     default:
       return null;
   }

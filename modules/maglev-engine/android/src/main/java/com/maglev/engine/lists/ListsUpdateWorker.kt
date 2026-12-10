@@ -12,6 +12,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.maglev.engine.browser.WebViewSupport
 import com.maglev.engine.browser.filters.FilterStore
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +104,9 @@ object ListsUpdater {
 class ListsUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val c = applicationContext
+        // A cold process has never asked the WebView, and below Android 8 an unasked answer ends the run with
+        // WAITS_FOR_BROWSER every day. The first ask belongs on the main thread.
+        withContext(Dispatchers.Main) { runCatching { WebViewSupport.probe() } }
         val hold = ListsUpdater.holdReason(c)
         if (hold != null) {
             Log.i("MaglevLists", "background filter update waits: $hold")

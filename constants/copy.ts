@@ -1496,6 +1496,7 @@ export const listsCopy = {
     autoUpdateSubtitle: 'Filter lists, search sources and trackers, once a day.',
     rejected: "The list didn't pass Maglev's checks, so it wasn't used.",
     blocked: 'Your network settings block this download right now.',
+    noBrowser: "The browser can't open on this phone, so the ad lists aren't used.",
   },
   providers: {
     turnedOff: 'Turned off by Maglev',

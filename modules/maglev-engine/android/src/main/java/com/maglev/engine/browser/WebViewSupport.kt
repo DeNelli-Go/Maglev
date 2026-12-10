@@ -22,9 +22,10 @@ import android.webkit.WebView
  * an `AndroidRuntimeException`). Downloads, torrents and video links need none of them, so every WebView call outside
  * the browser view goes through here and gets "" or nothing instead of a throw, and the screens hide what needs one.
  *
- * Only a real load failure is kept for the whole process, as Android keeps it too: then turning Chrome back on takes
- * effect once Maglev is closed and opened again. "Android names no provider" is never kept: nothing was loaded, so a
- * person who turns Chrome or Android System WebView on and comes back gets the browser at once.
+ * A load failure (any throw while the WebView or its cookie jar is first made) is remembered, so no later call tries the
+ * broken provider again; [recheck] asks again each time Maglev comes back to the front, so turning Chrome or Android
+ * System WebView back on brings the browser back without closing Maglev. "Android names no provider" is never
+ * remembered: nothing was loaded, so it is asked again every time.
  */
 object WebViewSupport {
     private const val TAG = "MaglevWebView"
@@ -67,7 +68,9 @@ object WebViewSupport {
 
     /**
      * Main thread. Creates `CookieManager` once (so a later read on a worker thread never needs the main thread to start
-     * the WebView) and records whether that worked. A missing provider is answered but not recorded.
+     * the WebView) and records whether that worked. A missing provider is answered but not recorded. Any throw from
+     * `CookieManager.getInstance()` is a load failure: a broken provider fails there with no `WebViewFactory` frame
+     * on the stack, the same as it does when a WebView is made.
      */
     fun probe(): Boolean {
         known?.let { return it }
@@ -78,33 +81,34 @@ object WebViewSupport {
             true
         } catch (t: Throwable) {
             Log.w(TAG, "WebView didn't load: ${t.javaClass.simpleName}")
-            if (isLoadFailure(t)) known = false
+            known = false
             false
         }
     }
 
     /**
-     * Main thread, when the app comes back to the front. Asks again even after a kept load failure: the person may have
-     * turned the WebView's app back on without closing Maglev, and a fresh `CookieManager.getInstance()` then works. A
-     * probe that still fails leaves the old answer in place. Never throws.
+     * Main thread, when the app comes back to the front. Asks again even after a remembered load failure: the person may
+     * have turned the WebView's app back on without closing Maglev, and a fresh `CookieManager.getInstance()` then
+     * works. The answer changes once, at the end, so a thread that reads it meanwhile never sees "unknown". A try that
+     * still fails leaves the failure in place. Never throws.
      */
     fun recheck(): Boolean {
+        if (known == true) return true
+        if (!hasProvider()) return false
         return try {
-            val before = known
-            if (before == true) return true
-            if (!hasProvider()) return false
-            known = null
-            val ok = probe()
-            if (!ok && known == null) known = before
-            ok
-        } catch (_: Throwable) {
+            CookieManager.getInstance()
+            known = true
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "WebView still doesn't load: ${t.javaClass.simpleName}")
+            known = false
             false
         }
     }
 
     /**
-     * The browser view couldn't make its WebView. Kept for the process: the screens show "The browser can't open" until
-     * Maglev is closed and opened again.
+     * The browser view couldn't make its WebView. The screens show "The browser can't open" until [recheck] (when Maglev
+     * comes back to the front) finds the WebView working again.
      */
     fun markFailed(t: Throwable) {
         Log.w(TAG, "the browser couldn't make a WebView: ${t.javaClass.simpleName}")
@@ -115,7 +119,8 @@ object WebViewSupport {
      * True when [t] is Android failing to load the WebView itself: `WebViewFactory` throws
      * `MissingWebViewPackageException` (no provider) or wraps what went wrong in an `AndroidRuntimeException` while it
      * loads the provider, so its frames are on the stack. Any other throw (a cookie call that failed once, say) says
-     * nothing about the WebView as a whole and is not kept.
+     * nothing about the WebView as a whole and is not kept. Making the WebView or its cookie jar does not use this: any
+     * throw there is a failure.
      */
     fun isLoadFailure(t: Throwable): Boolean {
         var e: Throwable? = t
@@ -149,7 +154,8 @@ object WebViewSupport {
         return try {
             CookieManager.getInstance().also { known = true }
         } catch (t: Throwable) {
-            if (isLoadFailure(t)) known = false
+            // Like [probe]: any throw here is the provider failing to load.
+            known = false
             null
         }
     }

@@ -8,8 +8,8 @@ import { noWebView } from '../../constants/copy';
 /**
  * The browser's screen on a phone with no working WebView (Chrome and Android System WebView both off or broken): what
  * is missing, that downloads still work, and the system page where the person can turn the WebView's app back on.
- * A turned-off WebView is asked again when Maglev comes back to the front; a failed load stays for the whole run (as
- * Android keeps it), so the copy also says to close Maglev and open it again.
+ * The WebView is asked again whenever Maglev comes back to the front, but Android often keeps a failed load for the
+ * life of the process, so the copy also says to close Maglev and open it again.
  */
 export function NoWebView({ inTab = false }: { inTab?: boolean }) {
   const router = useRouter();

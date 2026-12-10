@@ -100,6 +100,8 @@ export interface AdUpdateOutcome {
   changed?: boolean;
   /** Nothing was tried (no browser to block for): shown as skipped, not as a failed check. */
   skipped?: boolean;
+  /** The run waits for the browser to load the engine: the 24 h gate must not count it as a check. */
+  waits?: boolean;
 }
 
 export interface ListDeps {
@@ -120,8 +122,10 @@ export interface ListDeps {
   dispatch(e: ListsEvent): ListsState;
   /** A check (either half) is already running. */
   isBusy(): boolean;
-  /** Called once when the check starts, to move the 24 h gate. */
-  markChecked(at: number): void;
+  /** Called when the check starts, to move the 24 h gate; called again with the earlier time if the ad half only waited. */
+  markChecked(at: number | null): void;
+  /** The 24 h gate's current time. Omit when nothing needs to put it back. */
+  lastChecked?(): number | null;
 }
 
 export function adResultOf(o: AdUpdateOutcome): AdResult {
@@ -170,6 +174,7 @@ async function checkSourcesHalf(d: ListDeps): Promise<SourcesResult> {
 export async function runListCheck(d: ListDeps, opts: { manual: boolean }): Promise<boolean> {
   if (d.isBusy()) return false;
   d.dispatch({ type: 'start' });
+  const before = d.lastChecked ? d.lastChecked() : null;
   d.markChecked(d.now());
   const net = await d.net();
   const verdict = netVerdict(net, d.rules());
@@ -191,7 +196,12 @@ export async function runListCheck(d: ListDeps, opts: { manual: boolean }): Prom
     } catch {
       outcome = { ok: false, code: 'NETWORK' };
     }
-    d.dispatch({ type: 'adResult', result: adResultOf(outcome) });
+    // A background run that only waited for the browser (a phone with little memory) checked nothing: the gate goes back,
+    // so the next time the app opens tries again instead of waiting 24 h.
+    if (outcome.waits && !outcome.ok) d.markChecked(before);
+    const result = adResultOf(outcome);
+    // A tap on Check now on a phone with no browser says why the ad lists weren't used; an automatic check stays quiet.
+    d.dispatch({ type: 'adResult', result: result.kind === 'skipped' && opts.manual ? { kind: 'skipped', reason: 'noBrowser' } : result });
   } else {
     d.dispatch({ type: 'adResult', result: { kind: 'skipped' } });
   }

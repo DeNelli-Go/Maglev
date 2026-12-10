@@ -185,6 +185,35 @@ object FilterStore {
                 Log.w(TAG, "start failed: ${t.message}")
                 synchronized(lock) { if (active == null && job == "idle") startCompileLocked("start", floor = true) }
             }
+            try {
+                deferredUpdate()
+            } catch (t: Throwable) {
+                Log.w(TAG, "deferred list update skipped: ${t.message}")
+            }
+        }
+    }
+
+    /**
+     * A phone with little memory ends a background update with `WAITS_FOR_BROWSER` until the engine is loaded, and the
+     * daily job rarely finds it loaded. So the first load in a process runs one update when the lists are over a day
+     * old, "Update lists automatically" is on, the link isn't metered and no earlier run was lost to a kill. It runs on
+     * the load's own thread, once per process ([prepare]).
+     */
+    private fun deferredUpdate() {
+        val c = app ?: return
+        if (!com.maglev.engine.browser.WebViewSupport.lowMemory(c) || !ListsUpdater.autoOn(c)) return
+        val hold = ListsUpdater.holdReason(c)
+        if (hold != null && hold != ListsUpdater.LOW_RAM_WAIT) return
+        val now = System.currentTimeMillis()
+        val newest = readCurrent(root(c))?.lists?.values?.mapNotNull { it.updatedAt }?.maxOrNull()
+        if (newest != null && newest <= now && now - newest < DAY_MS) return
+        val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        if (cm == null || cm.isActiveNetworkMetered) return
+        ListsUpdater.markRun(c, true)
+        try {
+            update(c, background = true)
+        } finally {
+            ListsUpdater.markRun(c, false)
         }
     }
 
