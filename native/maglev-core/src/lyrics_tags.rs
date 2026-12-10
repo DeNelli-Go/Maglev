@@ -81,7 +81,7 @@ pub fn add_lyrics_file(src: &Path, dst: &Path, lyrics: &str) -> Result<(), Lyric
     if first.len() >= 8 && &first[4..8] == b"ftyp" {
         drop(r);
         let tags = Mp4Tags { lyrics: lyrics.to_string(), ..Mp4Tags::default() };
-        return mp4_tags::tag_file(src, dst, &tags, true).map_err(|e| match e {
+        return mp4_tags::tag_file(src, dst, &tags, true).map(|_| ()).map_err(|e| match e {
             Mp4TagError::NotPlain => LyricsTagError::Unsupported,
             Mp4TagError::Io => LyricsTagError::Io,
             Mp4TagError::NoSpace => LyricsTagError::NoSpace,
