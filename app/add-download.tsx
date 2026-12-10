@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
 import { DownloadParts, PART_CHOICES, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
@@ -12,7 +12,7 @@ import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
-import type { DownloadOptions, FoundItem } from 'maglev-engine';
+import type { DownloadOptions, FoundItem, VideoSitePeek } from 'maglev-engine';
 import { Banner, Button, EmptyBlock, ExperimentalTag, MorphButton, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
@@ -107,6 +107,9 @@ export default function AddDownloadScreen() {
   const [baseName, setBaseName] = useState('');
   // A link to a video page: the qualities found on it, and the one picked.
   const [site, setSite] = useState<VideoSiteInfo | null>(null);
+  // A YouTube video's title, channel and picture from its oEmbed page, shown while the read runs. Never its qualities.
+  const [peek, setPeek] = useState<VideoSitePeek | null>(null);
+  const [failedThumb, setFailedThumb] = useState<string | null>(null);
   const [optionId, setOptionId] = useState<string | null>(null);
   // The Video quality setting, read through a ref because the page read below is a stable callback.
   const [videoPrefs] = useBrowserPrefs();
@@ -165,6 +168,7 @@ export default function AddDownloadScreen() {
     setErrorView(null);
     setProbe(null);
     setSite(null);
+    setPeek(null);
     setOptionId(null);
     setSoundOverride(null);
     setBaseName('');
@@ -187,6 +191,12 @@ export default function AddDownloadScreen() {
     setPhase('reading');
     const readId = `add-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     readIdRef.current = readId;
+    // The title and channel land in about a second on YouTube; the native side answers null at once for other links.
+    // Only while this read is the one on screen: a late answer after the read, a new link or Cancel shows nothing.
+    setPeek(null);
+    void maglevEngine.videoSitesPeek(input).then((p) => {
+      if (p && mine === token.current && readIdRef.current === readId) setPeek(p);
+    });
     // A guess on an unlisted page gets a short time: past it this screen stops waiting and the page's own ending shows.
     // The cancel only lets go of this screen's hold on the read. When another caller (a background job) is reading
     // the same link the read joins that one and keeps running for it, so the wait must end here, not on the answer.
@@ -672,7 +682,16 @@ export default function AddDownloadScreen() {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading} accessibilityLiveRegion="polite">{pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
+          {peek ? (
+            <View style={styles.peek}>
+              {failedThumb !== peek.thumbnail ? (
+                <Image source={{ uri: peek.thumbnail }} style={styles.peekThumb} resizeMode="cover" onError={() => setFailedThumb(peek.thumbnail)} accessibilityIgnoresInvertColors />
+              ) : null}
+              <Text style={styles.peekTitle} numberOfLines={2}>{peek.title}</Text>
+              {peek.channel ? <Text style={styles.peekChannel} numberOfLines={1}>{peek.channel}</Text> : null}
+            </View>
+          ) : null}
+          <Text style={peek ? styles.caption : styles.heading} accessibilityLiveRegion="polite">{pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
@@ -1015,6 +1034,10 @@ const makeStyles = (c: ThemeColors) =>
     centered: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.lg, paddingHorizontal: spacing.xxxl },
     heading: { ...type.bodyStrong, fontSize: type.size.xl, color: c.text, textAlign: 'center' },
     loadingBar: { width: '70%' },
+    peek: { alignSelf: 'stretch', alignItems: 'center', gap: spacing.sm },
+    peekThumb: { width: '100%', aspectRatio: 16 / 9, borderRadius: radius.md, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
+    peekTitle: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text, textAlign: 'center' },
+    peekChannel: { ...type.body, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
     ext: { ...type.mono, fontSize: type.size.lg, lineHeight: Math.round(type.size.lg * 1.4), color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     destRow: {

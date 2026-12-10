@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -29,6 +29,11 @@ export function BatchSheet({ items, onClose, onStart }: { items: FoundItem[] | n
   const last = useRef<FoundItem[]>([]);
   if (items) last.current = items;
   const list = items ?? last.current;
+  // Set synchronously on Start so a second tap in the same frame cannot start the batch twice; a reopened sheet starts fresh.
+  const startedRef = useRef(false);
+  useEffect(() => {
+    if (items) startedRef.current = false;
+  }, [items]);
   const totals = useMemo(() => batchTotals(list, knownSizeOf), [list]);
   const space = useDownloadAdmission(totals.knownBytes, items != null);
   const { doesntFit } = space;
@@ -50,8 +55,16 @@ export function BatchSheet({ items, onClose, onStart }: { items: FoundItem[] | n
             label="Start"
             disabled={doesntFit || list.length === 0}
             onPress={() => {
-              onStart(list);
-              onClose();
+              if (startedRef.current) return;
+              startedRef.current = true;
+              try {
+                onStart(list);
+                onClose();
+              } catch (e) {
+                // A throw from the caller must not leave Start dead.
+                startedRef.current = false;
+                throw e;
+              }
             }}
           />
         </View>

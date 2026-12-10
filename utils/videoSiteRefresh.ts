@@ -2,7 +2,7 @@
 // in components/transfers/useVideoSiteRefresh.ts does the work. Plain node can import this file.
 import type { DownloadSnapshot } from 'maglev-engine';
 import { audioOptionFor, audioSaveOf, type AudioCodec, type AudioFormatPref, type AudioSource } from './audioLadder.ts';
-import { isVideoSiteUrl, photoAtPage, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto } from './videoSites.ts';
+import { isReadableSiteUrl, isVideoSiteUrl, photoAtPage, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto } from './videoSites.ts';
 
 /** One automatic try per download per hour. */
 export const REFRESH_COOLDOWN_MS = 60 * 60 * 1000;
@@ -85,7 +85,7 @@ export function pickSamePhoto(info: Pick<VideoSiteInfo, 'photos'>, pageUrl: stri
  */
 export function canReadPageAgain(d: Pick<DownloadSnapshot, 'pageUrl' | 'fromRead'>): boolean {
   if (!d.pageUrl) return false;
-  return d.fromRead === true || isVideoSiteUrl(d.pageUrl);
+  return d.fromRead === true || isReadableSiteUrl(d.pageUrl);
 }
 
 /** Ids of unlisted-site downloads whose refresh has already failed this session; they say "Paste new link" from then on. */

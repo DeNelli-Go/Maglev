@@ -72,6 +72,7 @@ import type {
   LinkQueueRequest,
   SignInMode,
   SignInUse,
+  VideoSitePeek,
   SignInStatus,
   SignInSite,
   CookiesFileInfo,
@@ -766,6 +767,17 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public videoSitesSubtitles(url: string, languages: string[], downloadId: string, signIn?: 'auto' | 'off'): Promise<EngineResult<{}>> {
     if (NativeModule) return this.callNative('videoSitesSubtitles', url, languages, downloadId, signIn ?? null);
     return Promise.resolve({ ok: true });
+  }
+  // Plain: null when there is no native module, so the simulator never shows a made-up title.
+  public async videoSitesPeek(url: string): Promise<VideoSitePeek | null> {
+    if (!NativeModule || typeof NativeModule.videoSitesPeek !== 'function') return null;
+    try {
+      const p = await NativeModule.videoSitesPeek(url);
+      if (!p || typeof p.title !== 'string' || !p.title || typeof p.thumbnail !== 'string') return null;
+      return { title: p.title, channel: typeof p.channel === 'string' && p.channel ? p.channel : null, thumbnail: p.thumbnail };
+    } catch {
+      return null;
+    }
   }
   public videoSitesCancel(readId: string): Promise<EngineResult<{ killed: boolean }>> {
     if (NativeModule) return this.callNative('videoSitesCancel', readId);

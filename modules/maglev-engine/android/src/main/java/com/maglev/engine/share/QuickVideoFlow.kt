@@ -14,6 +14,7 @@ import com.maglev.engine.videosites.VideoHosts
 import com.maglev.engine.videosites.VideoJobs
 import com.maglev.engine.videosites.VideoSiteInfo
 import com.maglev.engine.videosites.VideoSites
+import com.maglev.engine.videosites.YouTubePeek
 import com.maglev.engine.videosites.signin.SignInCookies
 import com.maglev.engine.videosites.signin.SignInSites
 import com.maglev.engine.videosites.signin.SignInSources
@@ -123,6 +124,8 @@ class QuickVideoFlow(
     var picture: Bitmap? = null
         private set
     private var pictureFrom: String? = null
+    /** A YouTube video's title and channel from its oEmbed page, shown while the read runs. The read's own title wins. */
+    private var peeked: YouTubePeek.Peek? = null
 
     private val stillTimer = Runnable { still = true; host.render() }
     private val slowTimer = Runnable { sixtySeconds() }
@@ -152,6 +155,7 @@ class QuickVideoFlow(
             return
         }
         VideoHosts.youTubeId(url)?.let { fetchPicture("https://i.ytimg.com/vi/$it/hqdefault.jpg") }
+        peek()
         startRead(fresh = false)
     }
 
@@ -185,7 +189,10 @@ class QuickVideoFlow(
     fun tryAgain() {
         if (phase != Phase.SLOW && phase != Phase.ERROR && phase != Phase.PAGE_LINK) return
         // A link from a web page fetches nothing, its picture included, until this tap.
-        if (phase == Phase.PAGE_LINK) VideoHosts.youTubeId(url)?.let { fetchPicture("https://i.ytimg.com/vi/$it/hqdefault.jpg") }
+        if (phase == Phase.PAGE_LINK) {
+            VideoHosts.youTubeId(url)?.let { fetchPicture("https://i.ytimg.com/vi/$it/hqdefault.jpg") }
+            peek()
+        }
         kill()
         startRead(fresh = true)
     }
@@ -335,7 +342,7 @@ class QuickVideoFlow(
         val reading = phase == Phase.READING || phase == Phase.SLOW
         val cardHolder = if (reading) holder else null
         val v = video
-        val title = v?.info?.title?.ifEmpty { null } ?: sharedTitle
+        val title = v?.info?.title?.ifEmpty { null } ?: peeked?.title ?: sharedTitle
         val q = jobQuality()
         val answer = if (phase == Phase.VIDEO) v?.json else null
         val at = if (answer != null) answerAt else null
@@ -632,6 +639,25 @@ class QuickVideoFlow(
 
     // region picture
 
+    /**
+     * Asks YouTube's oEmbed page for the title and channel, beside the read (a YouTube video only, never a playlist). Only
+     * data shown inside the reading card: it changes no phase, and a miss leaves the card as it was.
+     */
+    private fun peek() {
+        if (peeked != null || isPlaylistLink || VideoHosts.youTubeId(url) == null) return
+        val link = url
+        worker.execute {
+            val p = YouTubePeek.peek(link) ?: return@execute
+            ui.post {
+                if (!host.gone() && url == link) {
+                    peeked = p
+                    // Once the card has loaded, a late peek must not pop a line in.
+                    if (phase == Phase.READING || phase == Phase.SLOW) host.render()
+                }
+            }
+        }
+    }
+
     /** The thumbnail, fetched off the main thread: https only, never a local address, at most 2 MB. */
     private fun fetchPicture(link: String) {
         if (!link.startsWith("https://", ignoreCase = true) || pictureFrom == link) return
@@ -695,11 +721,12 @@ class QuickVideoFlow(
             Phase.READING, Phase.SLOW -> {
                 val list = isPlaylistLink
                 val waiting = if (list) QuickShareText.READING_PLAYLIST else if (via == "page") QuickShareText.LOOKING_FOR_VIDEO else QuickShareText.READING_VIDEO
-                val title = sharedTitle ?: waiting
+                val known = if (list) sharedTitle else peeked?.title ?: sharedTitle
+                val title = known ?: waiting
                 val status = when {
                     preparing -> QuickShareText.GETTING_READY
                     still -> QuickShareText.STILL_READING
-                    sharedTitle != null -> waiting
+                    known != null -> waiting
                     // Only once Download was tapped: the job then waits for the read. Before that nothing is queued.
                     leaving && !list && via != "page" -> QuickShareText.DOWNLOAD_AFTER_READ
                     else -> null
@@ -719,6 +746,7 @@ class QuickVideoFlow(
                     ) else if (via == "page") listOf(VButton(CardAction.CLOSE, QuickShareText.CANCEL, primary = false)) else changeButton(),
                     null,
                     if (list) emptyList() else segment(),
+                    channel = if (list) null else peeked?.channel,
                 )
             }
             Phase.VIDEO -> if (photo || all) photoCard(site, folder) else {
@@ -754,7 +782,7 @@ class QuickVideoFlow(
                     else -> null
                 }
                 VideoCardState(
-                    site, Icon.VIDEO, info.durationSec?.let { duration(it) }, info.title.ifEmpty { null } ?: sharedTitle ?: titleFallback(info),
+                    site, Icon.VIDEO, info.durationSec?.let { duration(it) }, info.title.ifEmpty { null } ?: peeked?.title ?: sharedTitle ?: titleFallback(info),
                     null, false, null,
                     if (ask) null else if (audio && v.plan != null) QuickShareText.youllGetLine(v.plan.line) else pick?.let { QuickShareText.youllGet(if (it.audioOnly) (if (audioPrefs.format == "mp3") QuickShareText.MP3_AUDIO else QuickShareText.M4A_AUDIO) else (it.height?.let { h -> "${h}p video" } ?: "video") + (info.soundName?.let { n -> ", $n sound" } ?: ""), it.estBytes?.let { b -> if (it.extractAudio) "downloads ${VideoSiteInfo.sizeLabel(b, false)}" else VideoSiteInfo.sizeLabel(b, it.sizeExact) }) }, lines,
                     if (ask) askIndexes().map { i -> VChip(chipLabel(info.options[i]), picked == i) } else emptyList(),
@@ -764,6 +792,9 @@ class QuickVideoFlow(
                     // One choice isn't a switch: a read with only pictures or only audio leaves it out.
                     if (hasSwitch()) segment() else emptyList(),
                     question = nextTimeQuestion(v),
+                    // The channel line the peek showed stays once the read lands (the read's own name for it first), so
+                    // the card doesn't jump. Other sites' cards are as before.
+                    channel = info.uploader?.trim()?.ifEmpty { null } ?: peeked?.channel,
                 )
             }
         }

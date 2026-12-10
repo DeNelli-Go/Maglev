@@ -5,7 +5,7 @@ import Constants from 'expo-constants';
 import { maglevEngine } from 'maglev-engine';
 import { useSettings } from '../../context/SettingsContext';
 import { useMaglevEngine as useEngine } from '../../context/EngineContext';
-import { Banner, ListRow, Screen, SectionHeader } from '../../components/ui';
+import { Banner, EDGES_NO_BOTTOM, ListRow, Screen, SectionHeader } from '../../components/ui';
 import { BottomFade, MoreBelowPill } from '../../components/settings/MoreBelow';
 import { getMoreHintSeen, markMoreHintSeen, nearEnd } from '../../utils/prefs/moreHint';
 import { PixelIconName } from '../../components/PixelIcon';
@@ -301,7 +301,7 @@ export default function SettingsIndex() {
   }, [dismissHint]);
 
   return (
-    <Screen title="SETTINGS" contentStyle={styles.body}>
+    <Screen title="SETTINGS" edges={EDGES_NO_BOTTOM} contentStyle={styles.body}>
       <ScrollView
         ref={scrollRef}
         style={styles.body}

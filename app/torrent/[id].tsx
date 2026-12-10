@@ -21,7 +21,7 @@ import { useSubtitleAvailability } from '../../components/subtitles/useSubtitleE
 import { fileEntryMode, torrentEntryMode, torrentTarget, type SubtitleTarget } from '../../components/subtitles/flow';
 import { OPEN_FOLDER_FAILED_TEXT } from '../../utils/downloadCopy';
 import { friendlyPath } from '../../components/settings/SettingsParts';
-import { Banner, Button, Dialog, EmptyBlock, IconButton, ListRow, LongName, PressableScale, ProgressBar, Screen, SegmentedControl, TextField } from '../../components/ui';
+import { Banner, Button, Dialog, EDGES_NO_BOTTOM, EmptyBlock, IconButton, ListRow, LongName, PressableScale, ProgressBar, Screen, SegmentedControl, TextField } from '../../components/ui';
 import { SpeedChart } from '../../components/SpeedChart';
 import { PiecesMatrix } from '../../components/PiecesMatrix';
 import { StateBadge } from '../../components/detail/StateBadge';
@@ -1343,7 +1343,7 @@ export default function TorrentDetailScreen() {
   }
 
   return (
-    <Screen onBack={goBack} actions={headerActions}>
+    <Screen onBack={goBack} actions={headerActions} edges={EDGES_NO_BOTTOM}>
       <FlatList
         data={data}
         keyExtractor={(item) => (tab === 'files' ? String((item as DetailFile).index) : (rowKeys.get(item) ?? String(item)))}
@@ -1375,7 +1375,7 @@ export default function TorrentDetailScreen() {
         ListFooterComponent={
           tab === 'pieces' ? <PiecesMatrix cells={pieces} totalPieces={detail.pieceCount} /> : undefined
         }
-        // The last rows end above the system navigation: Screen leaves the bottom edge to tab bars, and this screen has none.
+        // The last rows end above the system navigation: this screen pads the bottom itself (Screen skips that edge here).
         contentContainerStyle={[styles.content, { paddingBottom: spacing.xxxl + insets.bottom }]}
         initialNumToRender={12}
         windowSize={7}

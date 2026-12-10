@@ -1158,6 +1158,15 @@ class MaglevEngineModule : Module() {
             mapOf("ok" to true)
         }
 
+        // A YouTube video's title and channel from its oEmbed page, in about a second, while the read still runs:
+        // `{title, channel, thumbnail}` or null. Never qualities, never throws.
+        AsyncFunction("videoSitesPeek") { url: String, promise: Promise ->
+            EngineHost.ioScope.launch {
+                val p = try { com.maglev.engine.videosites.YouTubePeek.peek(url) } catch (t: Throwable) { null }
+                promise.resolve(p?.let { mapOf("title" to it.title, "channel" to it.channel, "thumbnail" to it.thumbnail) })
+            }
+        }
+
         AsyncFunction("videoSitesCancel") { readId: String ->
             mapOf("ok" to true, "killed" to VideoSites.cancel(readId))
         }

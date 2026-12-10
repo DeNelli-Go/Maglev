@@ -6,7 +6,7 @@ import { ThemeColors, spacing, type, touch } from '../../constants/theme';
 import type { TokenKey } from '../../utils/assistant/glossary';
 import type { AssistantChat, ChatGate, ChatItem, ScreenTarget } from '../../utils/assistant/runtime';
 import { modelChipText, shouldAutoOpenCapabilities, tokensLine, workingLabel } from '../../utils/assistant/chatView';
-import { Button, ButtonPair, EmptyBlock, Screen, Sheet } from '../ui';
+import { Button, ButtonPair, EDGES_NO_BOTTOM, EmptyBlock, Screen, Sheet } from '../ui';
 import { assistantPrefs, useAssistantPrefs } from '../../utils/prefs/assistantApp';
 import { PixelIcon } from '../PixelIcon';
 import { CapabilitiesSheet } from './CapabilitiesSheet';
@@ -195,7 +195,7 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
   }
 
   return (
-    <Screen title="ASSISTANT" actions={clearAction}>
+    <Screen title="ASSISTANT" edges={EDGES_NO_BOTTOM} actions={clearAction}>
       <View ref={kb.ref} style={[styles.fill, { paddingBottom: kb.inset }]} collapsable={false}>
         {body}
         {ready ? (

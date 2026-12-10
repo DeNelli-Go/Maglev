@@ -29,7 +29,7 @@ export { ProgressBar } from './ProgressBar';
 export type { ProgressBarProps, ProgressTone } from './ProgressBar';
 export { LongName } from './LongName';
 export type { LongNameProps } from './LongName';
-export { Screen } from './Screen';
+export { Screen, EDGES_NO_BOTTOM } from './Screen';
 export type { ScreenProps } from './Screen';
 export { PressableScale } from './PressableScale';
 export type { PressableScaleProps } from './PressableScale';

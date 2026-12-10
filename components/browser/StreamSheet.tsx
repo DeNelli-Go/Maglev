@@ -60,6 +60,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
   // null = the default folder. Else the subfolder name typed for this download only.
   const [copiedNow, flashCopied] = useCopied();
   const [sub, setSub] = useState<string | null>(null);
+  // Set before the first await, so a second tap in the same frame is ignored; a failed start clears it so Retry works.
+  const startedRef = useRef(false);
   const [phase, setPhase] = useState<Phase>('probing');
   const [probe, setProbe] = useState<StreamProbe | null>(null);
   const [variantId, setVariantId] = useState<string | null>(null);
@@ -85,6 +87,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
     }
     const mine = ++token.current;
     editedRef.current = false;
+    startedRef.current = false;
     setPhase('probing');
     setProbe(null);
     setMessage(null);
@@ -173,38 +176,55 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', onC
 
   const start = async () => {
     if (phase !== 'ready' || !probe || !variant) return;
+    if (startedRef.current) return;
+    startedRef.current = true;
+    // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
+    const mine = token.current;
     setPhase('adding');
     setMessage(null);
-    const clean = sanitizeFileName(name.trim());
-    // The pair the probe was answered with, so the download is fetched the way the probe was.
-    const ok = accepted.current;
-    const startUrl = ok?.url ?? it.url;
-    const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) });
-    const res = await startDownload(startUrl, {
-      headers,
-      ...pageUrlOption(it.pageUrl || pageUrl),
-      ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
-      ...(clean ? { name: clean } : {}),
-      ...(folder ? { folder } : {}),
-      sort: !folder && sortEnabled,
-      stream: buildSelection(probe.kind, probe, variant, audioId),
-    });
-    if (res.ok) {
-      haptic('commit');
-      // The button has become the bar: let it finish before the sheet closes.
-      await settleMorph();
-      (onStarted ?? onClose)();
-      afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers }, 3000));
-      return;
+    try {
+      const clean = sanitizeFileName(name.trim());
+      // The pair the probe was answered with, so the download is fetched the way the probe was.
+      const ok = accepted.current;
+      const startUrl = ok?.url ?? it.url;
+      const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) });
+      if (mine !== token.current) return;
+      const res = await startDownload(startUrl, {
+        headers,
+        ...pageUrlOption(it.pageUrl || pageUrl),
+        ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
+        ...(clean ? { name: clean } : {}),
+        ...(folder ? { folder } : {}),
+        sort: !folder && sortEnabled,
+        stream: buildSelection(probe.kind, probe, variant, audioId),
+      });
+      if (mine !== token.current) return;
+      if (res.ok) {
+        haptic('commit');
+        // The button has become the bar: let it finish before the sheet closes.
+        await settleMorph();
+        if (mine !== token.current) return;
+        (onStarted ?? onClose)();
+        afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers }, 3000));
+        return;
+      }
+      if (res.code === 'DUPLICATE') {
+        (onStarted ?? onClose)();
+        afterSheetCloses(() => showNotice({ message: notices.addDownload.duplicate }));
+        return;
+      }
+      haptic('fail');
+      setMessage(res.debugMessage || notices.inline.startDownloadFailed);
+      startedRef.current = false;
+      setPhase('ready');
+    } catch {
+      // Any throw must leave Start usable again, unless the sheet moved on while it ran.
+      if (mine !== token.current) return;
+      haptic('fail');
+      setMessage(notices.inline.startDownloadFailed);
+      startedRef.current = false;
+      setPhase('ready');
     }
-    if (res.code === 'DUPLICATE') {
-      (onStarted ?? onClose)();
-      afterSheetCloses(() => showNotice({ message: notices.addDownload.duplicate }));
-      return;
-    }
-    haptic('fail');
-    setMessage(res.debugMessage || notices.inline.startDownloadFailed);
-    setPhase('ready');
   };
 
   return (

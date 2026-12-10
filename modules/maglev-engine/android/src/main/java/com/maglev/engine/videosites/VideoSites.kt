@@ -470,7 +470,8 @@ object VideoSites {
         if (com.maglev.engine.browser.LocalHost.isLanHost(host)) {
             throw VideoSitesException(LAN_ADDRESS, "Maglev doesn't read video from addresses on your own network.")
         }
-        return clean
+        // A VK video opened over a feed (`?z=video-1_2`) is not a page yt-dlp can read: it reads the video's own page.
+        return VideoHosts.vkVideoLink(clean)
     }
 
     /** [resolve]'s answer as the JSON text only, for callers that don't report how your account was used. */
@@ -496,6 +497,7 @@ object VideoSites {
         signIn: String? = null, queueId: String? = null,
     ): Answer {
         val clean = validateFor(holder, url)
+        val began = android.os.SystemClock.elapsedRealtime()
         val mode = modeOf(signIn)
         // The source `on` would read from, for the join key only. A failure here is the read's own to report.
         val startSource = if (mode == SIGN_IN_ON) {
@@ -543,17 +545,26 @@ object VideoSites {
             if (takeOver != null) cancel(takeOver)
             throw e
         }
-        if (hit != null) return hit
+        if (hit != null) {
+            logReadTime(clean, began, "cache")
+            return hit
+        }
         try {
             if (starts) run(context, read) else read.done.await()
             read.error?.let { throw it }
             return read.answer ?: throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         } finally {
+            logReadTime(clean, began, if (starts) (if (read.answer != null) "read" else "failed") else "joined")
             synchronized(readsLock) {
                 read.holders -= holder
                 if (readsByHolder[holder] === read) readsByHolder.remove(holder)
             }
         }
+    }
+
+    /** How long a read took, by host only (never the link, which can name a private video), to compare with the peek. */
+    private fun logReadTime(link: String, began: Long, how: String) {
+        Log.i(YouTubePeek.TIMING_TAG, "read ${VideoHosts.hostOf(link) ?: "?"} ${android.os.SystemClock.elapsedRealtime() - began} ms $how")
     }
 
     /** The read itself, on the caller's thread. Records the answer on [read] and wakes every holder. */
