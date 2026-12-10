@@ -105,9 +105,12 @@ class ListsUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val c = applicationContext
         // A cold process has never asked the WebView, and below Android 8 an unasked answer ends the run with
-        // WAITS_FOR_BROWSER every day. The first ask belongs on the main thread.
-        withContext(Dispatchers.Main) { runCatching { WebViewSupport.probe() } }
+        // WAITS_FOR_BROWSER every day. The first ask belongs on the main thread, and only a run that isn't held asks:
+        // a held run (Wi-Fi only, say) never touches the WebView.
         val hold = ListsUpdater.holdReason(c)
+        if (hold == null && WebViewSupport.unprobedLegacy()) {
+            withContext(Dispatchers.Main) { runCatching { WebViewSupport.probe() } }
+        }
         if (hold != null) {
             Log.i("MaglevLists", "background filter update waits: $hold")
             return@withContext if (hold == ListsUpdater.LOW_RAM_WAIT) Result.retry() else Result.success()

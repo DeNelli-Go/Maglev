@@ -1321,6 +1321,15 @@ object EngineHost {
         return null
     }
 
+    /**
+     * True when something runs that a process restart would cut off: a transfer, a download waiting on a rule (Wi-Fi
+     * only, say) or a video job. A download the user paused, and the service kept up for its notification, is not work.
+     */
+    fun hasRealWork(c: Context): Boolean {
+        val s = if (initialized) lastSummary else null
+        return (s != null && (s.busy > 0 || s.pausedByRules > 0)) || com.maglev.engine.videosites.VideoWork.busy(c)
+    }
+
     /** Summary for the Quick Settings tile, or null when the engine is not running. */
     fun tileSummary(): TransferSummary? = if (initialized) lastSummary else null
 
@@ -1573,7 +1582,7 @@ object EngineHost {
         serviceBlocked = true
     }
 
-    private fun stopService() {
+    fun stopService() {
         val c = ctx ?: return
         com.maglev.engine.debug.PrDebugHooks.stopLog(c, "stopService: service up=${MaglevTorrentService.instance != null}")
         try {

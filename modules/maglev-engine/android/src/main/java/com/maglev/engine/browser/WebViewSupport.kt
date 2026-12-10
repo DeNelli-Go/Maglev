@@ -47,6 +47,9 @@ object WebViewSupport {
     const val FALLBACK_USER_AGENT =
         "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36"
 
+    /** How long [loaded] waits below API 26 for the main thread to settle the probe (a slow cold start takes seconds). */
+    private const val LEGACY_WAIT_MS = 30_000L
+
     private const val CHROME = "com.android.chrome"
     private const val WEBVIEW = "com.google.android.webview"
     private const val AOSP_WEBVIEW = "com.android.webview"
@@ -83,6 +86,9 @@ object WebViewSupport {
         var webkit = false
         while (e != null && depth < 8) {
             if (e is ExceptionInInitializerError || e is NoClassDefFoundError) classError = true
+            // A class whose static setup failed, as a runtime words it when the error type was lost on the way.
+            val m = e.message
+            if (m != null && (m.contains("<clinit> failed") || m.contains("Could not initialize class"))) classError = true
             if (e.message?.contains("webkit", ignoreCase = true) == true) webkit = true
             if (e.stackTrace.any { it.className.startsWith("androidx.webkit.") || it.className.startsWith("android.webkit.") }) webkit = true
             e = e.cause
@@ -94,14 +100,16 @@ object WebViewSupport {
     /**
      * True only once the WebView itself loaded in this process (a `CookieManager` was made). The guard for every
      * androidx.webkit call outside a browser view that already has its WebView: those calls load the WebView inside a
-     * class's static setup, where a failure is permanent. Unknown on the main thread is settled with [probe]; off it,
-     * the probe is posted to the main thread and waited for up to 3 s (false if it doesn't answer in time). Never
-     * touches the WebView while Android names no provider.
+     * class's static setup, where a failure is permanent. Unknown on the main thread is settled with [probe]. Off it,
+     * on API 26+ (where Android names the provider, so the WebView is only touched once one is named) [probe] runs on
+     * the calling thread. Below API 26 nothing says whether a provider exists, so the probe is posted to the main thread
+     * and waited for up to [LEGACY_WAIT_MS]; only a main thread that stays stuck that long answers false, and that
+     * answer is never remembered. Never touches the WebView while Android names no provider.
      */
     fun loaded(): Boolean {
         known?.let { return it && !broken }
         if (!hasProvider()) return false
-        if (Looper.myLooper() == Looper.getMainLooper()) return probe()
+        if (Looper.myLooper() == Looper.getMainLooper() || Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) return probe() && !broken
         val done = CountDownLatch(1)
         Handler(Looper.getMainLooper()).post {
             try {
@@ -111,7 +119,7 @@ object WebViewSupport {
             done.countDown()
         }
         try {
-            done.await(3, TimeUnit.SECONDS)
+            done.await(LEGACY_WAIT_MS, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
@@ -140,24 +148,27 @@ object WebViewSupport {
 
     /**
      * What restarting Maglev would do for the browser: `none` (no restart needed), `ready` (a WebView class is broken for
-     * this process and nothing runs in the foreground service or as a video job, so the process can go now) or `busy`
-     * (broken, but downloads, seeding or a video job run; the screens ask the person to pause them first).
+     * this process and no transfer runs, wait for a rule, or video job runs, so the process can go now) or `busy`
+     * (broken, but real work runs; the screens ask the person to pause it first). The service staying up for a paused
+     * download's notification is not work: that hold alone never blocks a restart.
      */
     fun restartState(c: Context): String = when {
         !broken -> "none"
-        com.maglev.engine.service.MaglevTorrentService.instance != null -> "busy"
-        com.maglev.engine.videosites.VideoWork.busy(c) -> "busy"
+        com.maglev.engine.EngineHost.hasRealWork(c) -> "busy"
         else -> "ready"
     }
 
     /**
      * Main thread. Starts Maglev's launcher screen in a fresh task and ends this process, so the next one loads the
      * WebView from scratch. Refused (false) unless [restartState] is `ready`: with nothing running, ending the process
-     * loses nothing that a normal process death wouldn't keep (see handbook/architecture.md). Returns only on refusal.
+     * loses nothing that a normal process death wouldn't keep (see handbook/architecture.md). The foreground service
+     * (up only to keep a paused download's notification) is stopped first, so its notification doesn't outlive the
+     * process. Returns only on refusal.
      */
     fun restartApp(c: Context, activity: android.app.Activity?): Boolean {
         if (restartState(c) != "ready") return false
         val launch = c.packageManager.getLaunchIntentForPackage(c.packageName)?.component ?: return false
+        com.maglev.engine.EngineHost.stopService()
         val intent = Intent.makeRestartActivityTask(launch)
         (activity ?: c).startActivity(intent)
         activity?.finishAffinity()
@@ -220,6 +231,23 @@ object WebViewSupport {
         Log.w(TAG, "the browser couldn't make a WebView: ${t.javaClass.simpleName}")
         noteBroken(t)
         known = false
+    }
+
+    /**
+     * True when [t], thrown while a WebView is being made, says the WebView can't load at all: a native library that
+     * wouldn't link (`UnsatisfiedLinkError`), a missing resource (`Resources.NotFoundException`), Android's own loader
+     * (`AndroidRuntimeException`, [isLoadFailure]). Anything else (an `OutOfMemoryError`, say) fails only that one view
+     * and is not kept for the phone.
+     */
+    fun isConstructorLoadFailure(t: Throwable): Boolean {
+        var e: Throwable? = t
+        var depth = 0
+        while (e != null && depth < 8) {
+            if (e is UnsatisfiedLinkError || e is android.content.res.Resources.NotFoundException || e is android.util.AndroidRuntimeException) return true
+            e = e.cause
+            depth++
+        }
+        return isLoadFailure(t)
     }
 
     /**

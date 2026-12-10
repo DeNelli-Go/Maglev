@@ -187,7 +187,9 @@ export async function runListCheck(d: ListDeps, opts: { manual: boolean }): Prom
     }
     return true;
   }
-  d.dispatch({ type: 'sourcesResult', result: await checkSourcesHalf(d) });
+  const sources = await checkSourcesHalf(d);
+  d.dispatch({ type: 'sourcesResult', result: sources });
+  const sourcesDone = sources.kind === 'applied' || sources.kind === 'unchanged';
   if (adListAllowed(net, d.rules(), opts.manual)) {
     d.dispatch({ type: 'adStart' });
     let outcome: AdUpdateOutcome;
@@ -197,8 +199,9 @@ export async function runListCheck(d: ListDeps, opts: { manual: boolean }): Prom
       outcome = { ok: false, code: 'NETWORK' };
     }
     // A background run that only waited for the browser (a phone with little memory) checked nothing: the gate goes back,
-    // so the next time the app opens tries again instead of waiting 24 h.
-    if (outcome.waits && !outcome.ok) d.markChecked(before);
+    // so the next time the app opens tries again instead of waiting 24 h. Only when the sources half didn't finish
+    // either: once it did, a rolled-back gate would fetch the same sources file at every foreground.
+    if (outcome.waits && !outcome.ok && !sourcesDone) d.markChecked(before);
     const result = adResultOf(outcome);
     // A tap on Check now on a phone with no browser says why the ad lists weren't used; an automatic check stays quiet.
     d.dispatch({ type: 'adResult', result: result.kind === 'skipped' && opts.manual ? { kind: 'skipped', reason: 'noBrowser' } : result });

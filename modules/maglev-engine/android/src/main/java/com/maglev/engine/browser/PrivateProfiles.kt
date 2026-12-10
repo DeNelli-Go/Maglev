@@ -40,6 +40,18 @@ object PrivateProfiles {
         false
     }
 
+    /**
+     * Like [supported], for a view whose WebView is already made: the WebView loaded, so androidx.webkit is safe to
+     * ask directly. Not through [WebViewSupport.loaded], whose answer can still be unknown here: a private view would then
+     * fall back to the marker, which signs every cookie out when its last view closes.
+     */
+    fun supportedAfterBuild(): Boolean = try {
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+    } catch (t: Throwable) {
+        WebViewSupport.noteBroken(t)
+        false
+    }
+
     /** True for a name this object made. */
     fun isPrivateName(name: String?): Boolean = name != null && name.startsWith(PREFIX)
 

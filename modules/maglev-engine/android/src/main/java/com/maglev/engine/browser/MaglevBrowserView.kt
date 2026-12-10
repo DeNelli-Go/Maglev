@@ -587,7 +587,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 PrivateProfiles.viewClosed(kept)
                 profileName = null
             }
-        } else if (PrivateProfiles.supported()) {
+        } else if (PrivateProfiles.supportedAfterBuild()) {
             val name = PrivateProfiles.viewOpened()
             try {
                 WebViewCompat.setProfile(w, name)
@@ -1209,7 +1209,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** Called by React Native when the view is dropped (OnViewDestroys). */
     fun destroyBrowser() {
-        if (destroyed) return
+        if (destroyed) {
+            // A view with no WebView that React drops must not be filled again by a later load.
+            noWebView = false
+            return
+        }
         saveForWake()
         destroyed = true
         liveViews.remove(this)
@@ -1243,17 +1247,19 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /**
      * Makes and sets up a WebView, or returns null. Two steps, each in its own try: any throw while making the WebView
-     * is a load failure ([WebViewSupport.markFailed]); a throw while this view sets its WebView up says nothing about
+     * is a load failure only when it is of a kind that says the WebView can't load ([WebViewSupport.isConstructorLoadFailure],
+     * then [WebViewSupport.markFailed]); a throw while this view sets its WebView up says nothing about
      * the phone (unless Android's loader threw), so it changes no shared answer and the half-built WebView is torn down.
      */
     private fun buildWebView(): WebView? {
         val w = try {
             newWebView()
         } catch (t: Throwable) {
-            // Any throw from making the WebView is a load failure: a broken provider on Android 7 to 9 throws from the
-            // constructor with no WebViewFactory frame on the stack (UnsatisfiedLinkError, Resources.NotFoundException).
-            buildFailedToLoad = true
-            WebViewSupport.markFailed(t)
+            // A broken provider on Android 7 to 9 throws from the constructor with no WebViewFactory frame on the stack
+            // (UnsatisfiedLinkError, Resources.NotFoundException): that is a load failure. Anything else (an
+            // OutOfMemoryError, say) fails only this view and says nothing about the phone.
+            buildFailedToLoad = WebViewSupport.isConstructorLoadFailure(t)
+            if (buildFailedToLoad) WebViewSupport.markFailed(t) else Log.w(PRIVACY_TAG, "the WebView couldn't be made: ${t.javaClass.simpleName}")
             return null
         }
         return try {
@@ -2407,6 +2413,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             loading = false
             progress = 100
             loadedOnce = true
+            FilterStore.pageFinished()
             if (referrerSent) firstReferrer = null
             endTryIfCommitted(url)
             if (!firstLoadDone) {

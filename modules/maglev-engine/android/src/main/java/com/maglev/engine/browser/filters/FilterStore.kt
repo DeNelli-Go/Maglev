@@ -53,6 +53,9 @@ object FilterStore {
     /** ...unless its own host has served such a change for this long. */
     private const val CAP_GRACE_MS = 3 * 24 * 60 * 60 * 1000L
     private const val DAY_MS = 24 * 60 * 60 * 1000L
+
+    /** The longest [deferredUpdate] waits for a first page; with no browser page by then it goes on. */
+    private const val FIRST_PAGE_WAIT_MS = 60_000L
     /** The cap grows by this much for every day the copy in use is old. */
     private const val AGE_CAP_PER_DAY = 0.01
     private const val TAG = "MaglevFilters"
@@ -153,7 +156,13 @@ object FilterStore {
     // region Start (the model's Start and Load)
 
     /** Loads or compiles the first engine in the background, once per process. Safe from any thread. */
-    fun warm(context: Context) = prepare(context, load = true)
+    fun warm(context: Context) = prepare(context, load = true, deferred = true)
+
+    /** Counted down by the first page that finished loading in this process; the 2 GB phone's own update waits for it. */
+    private val firstPage = java.util.concurrent.CountDownLatch(1)
+
+    /** The browser's first page finished loading ([deferredUpdate] may start now). Safe from any thread, and repeatable. */
+    fun pageFinished() = firstPage.countDown()
 
     /**
      * What the app's start and its status calls use: reads the switches, and starts the engine as [warm] does except on
@@ -164,10 +173,11 @@ object FilterStore {
     fun warmAtStart(context: Context) {
         val c = context.applicationContext
         val load = com.maglev.engine.browser.WebViewSupport.available(c) && !com.maglev.engine.browser.WebViewSupport.lowMemory(c)
-        prepare(context, load)
+        prepare(context, load, deferred = true)
     }
 
-    private fun prepare(context: Context, load: Boolean) {
+    /** [deferred] is false when [update] itself asked for the load: that run is the update, so none is added to it. */
+    private fun prepare(context: Context, load: Boolean, deferred: Boolean) {
         synchronized(lock) {
             if (!started) {
                 started = true
@@ -185,6 +195,7 @@ object FilterStore {
                 Log.w(TAG, "start failed: ${t.message}")
                 synchronized(lock) { if (active == null && job == "idle") startCompileLocked("start", floor = true) }
             }
+            if (!deferred) return@execute
             try {
                 deferredUpdate()
             } catch (t: Throwable) {
@@ -197,16 +208,33 @@ object FilterStore {
      * A phone with little memory ends a background update with `WAITS_FOR_BROWSER` until the engine is loaded, and the
      * daily job rarely finds it loaded. So the first load in a process runs one update when the lists are over a day
      * old, "Update lists automatically" is on, the link isn't metered and no earlier run was lost to a kill. It runs on
-     * the load's own thread, once per process ([prepare]).
+     * the load's own thread, once per process ([prepare]), after the first page finished loading (a page that waits on
+     * the engine must not compete with a fetch and a compile), and never when an update asked for the load.
      */
     private fun deferredUpdate() {
         val c = app ?: return
         if (!com.maglev.engine.browser.WebViewSupport.lowMemory(c) || !ListsUpdater.autoOn(c)) return
+        try {
+            firstPage.await(FIRST_PAGE_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return
+        }
         val hold = ListsUpdater.holdReason(c)
         if (hold != null && hold != ListsUpdater.LOW_RAM_WAIT) return
-        val now = System.currentTimeMillis()
-        val newest = readCurrent(root(c))?.lists?.values?.mapNotNull { it.updatedAt }?.maxOrNull()
-        if (newest != null && newest <= now && now - newest < DAY_MS) return
+        // Freshness is read once nothing else is building or updating: an update that ran meanwhile has moved it.
+        val fresh = synchronized(lock) {
+            val deadline = System.currentTimeMillis() + 3 * BUDGET_MS
+            while (job != "idle") {
+                val left = deadline - System.currentTimeMillis()
+                if (left <= 0) return
+                lock.wait(left)
+            }
+            val now = System.currentTimeMillis()
+            val newest = readCurrent(root(c))?.lists?.values?.mapNotNull { it.updatedAt }?.maxOrNull()
+            newest != null && newest <= now && now - newest < DAY_MS
+        }
+        if (fresh) return
         val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
         if (cm == null || cm.isActiveNetworkMetered) return
         ListsUpdater.markRun(c, true)
@@ -862,7 +890,7 @@ object FilterStore {
         if (background && com.maglev.engine.browser.WebViewSupport.unprobedLegacy()) {
             return mapOf("ok" to false, "code" to "WAITS_FOR_BROWSER", "message" to "The lists load when the browser opens.")
         }
-        warm(context)
+        prepare(context, load = true, deferred = false)
         BrowserGovernance.blockedReason(context)?.let { return mapOf("ok" to false, "code" to "BLOCKED", "message" to it) }
         if (!NativeCore.loaded) return mapOf("ok" to false, "code" to "ENGINE_UNAVAILABLE", "message" to "The filter engine isn't available.")
         val (e, todo) = synchronized(lock) {
