@@ -1598,6 +1598,12 @@ export interface MaglevEngineApi {
    * once; a failure shows on the finished notice and never touches the video. `languages` are the site's own codes.
    */
   videoSitesSubtitles(url: string, languages: string[], downloadId: string, signIn?: 'auto' | 'off'): Promise<EngineResult<{}>>;
+  /**
+   * A YouTube video's title and channel from YouTube's oEmbed page, in about a second, for a screen to show while
+   * `videoSitesResolve` reads. Null for any other link, a private or removed video, or no answer within 3 s per step. Never
+   * qualities. Never throws.
+   */
+  videoSitesPeek(url: string): Promise<VideoSitePeek | null>;
   /** Kills the read `readId` holds (retried until it ends). `killed` is false when it holds none. */
   videoSitesCancel(readId: string): Promise<EngineResult<{ killed: boolean }>>;
   /** A YouTube playlist's entries as trimmed JSON text, 100 from `start` (1-based). Never throws. */
@@ -2024,6 +2030,15 @@ export interface VideoJob {
 /** How a read uses your account: `auto` (the list decides), `on` (this read, from a tap) or `off`. */
 export type SignInMode = 'auto' | 'on' | 'off';
 export type SignInSource = 'browser' | 'file';
+
+/** What `videoSitesPeek` knows about a YouTube video before the read. */
+export interface VideoSitePeek {
+  title: string;
+  /** The channel's name; null when YouTube gave none. */
+  channel: string | null;
+  /** An https picture on ytimg.com. */
+  thumbnail: string;
+}
 
 /** What a read's answer says about your account. */
 export interface SignInUse {
