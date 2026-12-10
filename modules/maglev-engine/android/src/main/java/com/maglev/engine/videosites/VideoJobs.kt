@@ -374,7 +374,10 @@ object VideoJobs {
         val list = EngineHost.call { NativeCore.nativeListTorrents() }
         val downloads = if (list["ok"] == true) Json.list(list["downloads"]) else emptyList()
         if (downloads.any { VideoWork.pageLinkMatches(it["page_url"] as? String, url) }) {
-            synchronized(VideoWork.lock) { VideoWork.delete(c, id) }
+            synchronized(VideoWork.lock) {
+                VideoWork.delete(c, id)
+                clearFailedFor(c, url, id, j.optString("quality") == "audio")
+            }
             return false
         }
         return step(c, id, "adding") { }
@@ -408,7 +411,7 @@ object VideoJobs {
         }
         // The engine's own duplicate check compares file links, and a video site's file links change on every read, so a
         // video already in Transfers is found by its page link and kind instead.
-        if (inTransfers(url, audio != null)) { alreadyIn(c, id); return false }
+        if (inTransfers(url, audio != null)) { alreadyIn(c, id, audio != null); return false }
         // The picture is fetched before the lock, so a slow thumbnail never holds what the lock protects.
         val cover = if (audio?.wantsCover == true) CoverFetch.fetch(c, info.thumbnail) else null
         try {
@@ -417,7 +420,7 @@ object VideoJobs {
                 if (fresh.optString("state") != "adding") return false
                 // Another job for this page link may have added it since the check above: one live job at a time is not
                 // enough when a failed job is retried beside a new share, so look again right before the add.
-                if (inTransfers(url, audio != null)) { alreadyIn(c, id); return false }
+                if (inTransfers(url, audio != null)) { alreadyIn(c, id, audio != null); return false }
                 val res = if (audio != null) {
                     AudioAdd.add(info, audio, url, null, cover)
                 } else {
@@ -427,10 +430,10 @@ object VideoJobs {
                 when {
                     res["ok"] == true -> {
                         VideoWork.delete(c, id)
-                        clearFailedFor(c, url, id)
+                        clearFailedFor(c, url, id, audio != null)
                         (res["id"] as? String)?.let { remember(id, it) }
                     }
-                    res["code"] == DUPLICATE -> alreadyIn(c, id)
+                    res["code"] == DUPLICATE -> alreadyIn(c, id, audio != null)
                     else -> {
                         val ended = (res["code"] as? String) ?: VideoSites.FAILED
                         markFailed(fresh, ended)
@@ -476,23 +479,26 @@ object VideoJobs {
      * The video is already in Transfers: that is an answer, not a failure. The job ends with the "Already in Maglev"
      * notice and leaves no failed line behind (a red "Couldn't add the video" that no later download would clear).
      */
-    private fun alreadyIn(c: Context, id: String) {
+    private fun alreadyIn(c: Context, id: String, audio: Boolean) {
         synchronized(VideoWork.lock) {
             val j = VideoWork.load(c, id) ?: return
             val url = j.optString("url")
             // Posted before the delete, under the lock Cancel deletes under, so a cancelled job gets no notice.
             notify(c, j, DUPLICATE, null)
             VideoWork.delete(c, id)
-            clearFailedFor(c, url, id)
+            clearFailedFor(c, url, id, audio)
         }
     }
 
-    /** A video that went in settles every earlier failed job for the same page link: its line and notice are stale. */
-    private fun clearFailedFor(c: Context, url: String, exceptId: String) {
+    /**
+     * A download that went in settles every earlier failed job for the same page link and kind (sound or picture): its
+     * line and notice are stale. A failed picture job stays when only the sound went in, since that failure is still true.
+     */
+    private fun clearFailedFor(c: Context, url: String, exceptId: String, audio: Boolean) {
         synchronized(VideoWork.lock) {
             VideoWork.all(c).filter {
                 it.optString("kind") == "job" && it.optString("state") == "failed" && it.optString("id") != exceptId &&
-                    VideoWork.pageLinkMatches(it.optString("url"), url)
+                    (it.optString("quality") == "audio") == audio && VideoWork.pageLinkMatches(it.optString("url"), url)
             }.forEach {
                 VideoWork.delete(c, it.optString("id"))
                 VideoNotices.cancel(c, it.optString("id"))
