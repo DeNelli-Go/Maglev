@@ -91,6 +91,17 @@ export function isVideoLink(url: string): boolean {
   return (PAGE_PATHS[host]?.test(pathOf(url)) ?? false) || (PAGE_QUERIES[host]?.test(queryOf(url)) ?? false);
 }
 
+const VK_PAGE_PATH = /^\/(video|clip)(-?\d+_\d+)(?:_[\w-]+)?\/?$/;
+const VK_Z = /(?:^|&)z=(video|clip)(-?\d+_\d+)/;
+
+/** A VK link to one video as the plain page yt-dlp reads (`vk.com/feed?z=video-1_2%2Fabc` -> `https://vk.com/video-1_2`). As `VideoHosts.vkVideoLink`. */
+export function vkVideoLink(url: string): string {
+  const host = hostOf(url).replace(/^(?:www\.|m\.)/, '');
+  if (host !== 'vk.com' && host !== 'vk.ru' && host !== 'vkvideo.ru') return url;
+  const m = VK_PAGE_PATH.exec(pathOf(url)) ?? VK_Z.exec(queryOf(url));
+  return m ? `https://vk.com/${m[1]}${m[2]}` : url;
+}
+
 /**
  * True for a link worth reading as a video site's page. Any link on a listed site counts, except on VK, whose pages are
  * also feeds, walls and chats: there only one video's own page counts.

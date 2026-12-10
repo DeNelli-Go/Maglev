@@ -151,6 +151,23 @@ object VideoHosts {
         return list.isNotEmpty() && (!list.startsWith("RD", ignoreCase = true) || list.startsWith("RDCLAK5uy"))
     }
 
+    private val VK_HOSTS = setOf("vk.com", "vk.ru", "vkvideo.ru")
+    private val VK_PATH = Regex("^/(video|clip)(-?\\d+_\\d+)(?:_[\\w-]+)?/?$")
+    private val VK_Z = Regex("(?:^|&)z=(video|clip)(-?\\d+_\\d+)")
+
+    /**
+     * A VK link to one video as the plain page yt-dlp reads: `vk.com/feed?z=video-1_2%2Fpl_cat` (the video opened over a
+     * feed, wall or chat) and `vk.com/video-1_2_hash` become `https://vk.com/video-1_2` (`clip…` stays a clip). Any other
+     * link comes back as it was. Mirrors `vkVideoLink` in utils/videoSites.ts.
+     */
+    fun vkVideoLink(url: String): String {
+        val h = hostOf(url)?.removePrefix("www.")?.removePrefix("m.") ?: return url
+        if (h !in VK_HOSTS) return url
+        val m = VK_PATH.find(pathOf(url)) ?: VK_Z.find(queryOf(url)) ?: return url
+        val plain = "https://vk.com/" + m.groupValues[1] + m.groupValues[2]
+        return plain
+    }
+
     /** True for instagram.com and its subdomains. */
     fun isInstagram(url: String?): Boolean {
         val h = hostOf(url) ?: return false
