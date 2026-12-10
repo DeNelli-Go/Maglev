@@ -1108,7 +1108,7 @@ export default function TorrentDetailScreen() {
 
       {/* In Compact the one speed and time line sits inside the card under the bar. */}
       <ProgressCard
-        badge={<StateBadge state={snap.state} label={snap.allSkipped ? ALL_SKIPPED_TEXT : undefined} pausedBy={snap.pausedBy} moveProgress={snap.moveProgress} resumesAt={resumesAt} resolving={resolving} blocks={blockCtx} />}
+        badge={<StateBadge state={snap.state} label={snap.allSkipped ? ALL_SKIPPED_TEXT : undefined} pausedBy={snap.pausedBy} moveProgress={snap.moveProgress} resumesAt={resumesAt} resolving={resolving} blocks={blockCtx} finished={snap.finished} />}
         percent={formatProgressPercent(frac)}
         percentLabel={`${(frac * 100).toFixed(1)} percent`}
         progress={frac}

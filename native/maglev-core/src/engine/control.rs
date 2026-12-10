@@ -130,7 +130,8 @@ impl MaglevEngine {
             }
         }
         // Read before the metadata lock: the two locks are never held one inside the other.
-        let stop_globally = self.config.lock().stop_when_done;
+        let sched = self.config.lock().scheduler();
+        let stop_globally = sched.stop_when_done;
         {
             let mut meta = self.meta.lock();
             if let Some(hh) = &h {
@@ -138,7 +139,11 @@ impl MaglevEngine {
                     meta.insert(&id, default_meta(hh, now_secs()));
                 }
             }
-            let finished_now = h.as_ref().map(|hh| real_finished(hh, &hh.stats())).unwrap_or(false);
+            let stats = h.as_ref().map(|hh| hh.stats());
+            let finished_now = match (&h, &stats) {
+                (Some(hh), Some(s)) => real_finished(hh, s),
+                _ => false,
+            };
             let found = meta
                 .update(&id, |m| {
                     m.last_error = None;
@@ -156,9 +161,17 @@ impl MaglevEngine {
                         m.allowed_anyway_seeding = finished_now;
                     }
                     // The waiver is for sharing past a limit; a torrent with something left to download has not
-                    // reached one, so its limits stay in force for when it finishes.
+                    // reached one, so its limits stay in force for when it finishes. The same `seed_limit` tag is
+                    // also "Stop when done", which stops a torrent at its finish whatever it has shared: one the
+                    // switch stopped and the user then let share has reached no limit, so it is waived only when
+                    // the ratio or the time limit is reached now.
                     if m.paused_by.as_deref() == Some(PAUSED_BY_SEED_LIMIT) && finished_now {
-                        m.limits_waived = true;
+                        let (progress, up_now) = stats.as_ref().map(|s| (s.progress_bytes, s.uploaded_bytes)).unwrap_or((0, 0));
+                        let (uploaded, _, _) = uploaded_total(m.uploaded_base, m.last_uploaded_seen, up_now);
+                        let ratio = if progress == 0 { 0.0 } else { uploaded as f64 / progress as f64 };
+                        if ratio_or_time_limit_reached(ratio, (m.seeding_ms / 1000) as i64, &sched) {
+                            m.limits_waived = true;
+                        }
                     }
                     m.paused_by = None;
                     // Released into the queue; the planner decides whether it starts now.

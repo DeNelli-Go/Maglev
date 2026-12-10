@@ -139,16 +139,25 @@ impl MaglevEngine {
         self.downloads.set_max_active(new.max_active_downloads);
         self.debrid.set_settings(debrid_settings(&new));
         self.downloads.set_sort_config(new.sort_by_type.clone());
-        *self.config.lock() = new.clone();
         {
-            let mut m = self.meta.lock();
-            m.data.config = Some(new);
-            m.mark_dirty();
+            // A pass copies the config once and then tells every torrent whether it may upload. Without the tick
+            // lock, a pass that copied the old config could undo the upload refusal set below, and finished
+            // torrents would share until the next pass. Lock order: tick lock, then config, then metadata, as in
+            // a pass. Should a pass hold it past the timeout, the settings still apply and the pass that follows
+            // sets every torrent right.
+            let _tick = self.run(OP_TIMEOUT, self.tick_lock.lock()).ok();
+            *self.config.lock() = new.clone();
+            {
+                let mut m = self.meta.lock();
+                m.data.config = Some(new);
+                m.mark_dirty();
+            }
+            for h in self.handles() {
+                self.apply_no_seed(&h.info_hash().as_string(), &h);
+            }
         }
+        // Saved, and the tags and pass below run, once the tick lock is let go: `set_health` and `tick_soon` take it.
         self.save_meta();
-        for h in self.handles() {
-            self.apply_no_seed(&h.info_hash().as_string(), &h);
-        }
         // Never: a torrent that gave up waiting for peers is released at once. Clearing
         // the tag the same way Keep trying does lets the planner resume it (or restarts a magnet's lookup).
         if peer_timeout_is_never(&self.config.lock()) {

@@ -362,9 +362,14 @@ fn seed_limit_hit(f: &TorrentFacts, cfg: &SchedulerConfig) -> bool {
     if f.limits_waived {
         return false;
     }
-    let by_ratio = cfg.seed_ratio_limit > 0.0 && f.ratio >= cfg.seed_ratio_limit;
-    let by_time = cfg.seed_time_limit_mins > 0
-        && f.seeding_secs >= i64::from(cfg.seed_time_limit_mins) * 60;
+    ratio_or_time_limit_reached(f.ratio, f.seeding_secs, cfg)
+}
+
+/// Has the torrent reached the ratio or the time limit in Settings? "Stop when done" is not a limit: a torrent it
+/// stopped may not have shared anything yet, so Resume waives the limits only when this holds.
+pub fn ratio_or_time_limit_reached(ratio: f64, seeding_secs: i64, cfg: &SchedulerConfig) -> bool {
+    let by_ratio = cfg.seed_ratio_limit > 0.0 && ratio >= cfg.seed_ratio_limit;
+    let by_time = cfg.seed_time_limit_mins > 0 && seeding_secs >= i64::from(cfg.seed_time_limit_mins) * 60;
     by_ratio || by_time
 }
 

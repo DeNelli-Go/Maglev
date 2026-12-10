@@ -177,21 +177,29 @@ object StorageManager {
      * instead of finding the files missing. Set before the free starts and taken back when nothing was freed; cleared
      * when the torrent is removed, and by Resume once the torrent has left that stop or its staged files are back.
      */
+    // Each write reads the set, changes it and writes it back. Two torrents freed at once (the poll, a copy finishing
+    // on the IO scope, a delete on the module thread) would otherwise lose one mark.
+    private val freedAtStopLock = Any()
+
     fun markFreedAtStop(context: Context, id: String) {
-        val p = prefs(context)
-        val next = HashSet(p.getStringSet(KEY_FREED_AT_STOP, emptySet()) ?: emptySet())
-        next.add(id)
-        p.edit().putStringSet(KEY_FREED_AT_STOP, next).apply()
+        synchronized(freedAtStopLock) {
+            val p = prefs(context)
+            val next = HashSet(p.getStringSet(KEY_FREED_AT_STOP, emptySet()) ?: emptySet())
+            next.add(id)
+            p.edit().putStringSet(KEY_FREED_AT_STOP, next).apply()
+        }
     }
 
     fun freedAtStop(context: Context, id: String): Boolean =
         prefs(context).getStringSet(KEY_FREED_AT_STOP, emptySet())?.contains(id) == true
 
     fun clearFreedAtStop(context: Context, id: String) {
-        val p = prefs(context)
-        val now = p.getStringSet(KEY_FREED_AT_STOP, emptySet()) ?: return
-        if (id !in now) return
-        p.edit().putStringSet(KEY_FREED_AT_STOP, HashSet(now).apply { remove(id) }).apply()
+        synchronized(freedAtStopLock) {
+            val p = prefs(context)
+            val now = p.getStringSet(KEY_FREED_AT_STOP, emptySet()) ?: return
+            if (id !in now) return
+            p.edit().putStringSet(KEY_FREED_AT_STOP, HashSet(now).apply { remove(id) }).apply()
+        }
     }
 
     private fun copiedKey(id: String, folder: String, tree: String) = "$id|$folder|$tree"

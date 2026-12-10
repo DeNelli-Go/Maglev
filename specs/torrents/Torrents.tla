@@ -20,8 +20,8 @@ EXTENDS FiniteSets, Naturals
 
 CONSTANTS
   DESIGN  \* "shipped", "queueFinished", "healthIgnored", "noLimitsWaived",
-          \* "waiverWins", "heldLeftRunning", "addFilesKeepsStop", "ownIgnored"
-          \* or "waiverKept"
+          \* "waiverWins", "heldLeftRunning", "addFilesKeepsStop", "ownIgnored",
+          \* "waiverKept" or "waiveAnyStop"
 
 Torrents == {"a", "b"}
 MaxActiveDownloads == 1
@@ -39,9 +39,11 @@ VARIABLES
   global,        \* BOOLEAN: "Stop when done" in Settings
   own,           \* [Torrents -> {"default", "on", "off"}] the torrent's own choice (Rust: Option<bool>)
   limitStop,     \* [Torrents -> BOOLEAN] history only: the last seed_limit stop came from the ratio or time limit
-  ownOverridden  \* [Torrents -> BOOLEAN] history only: the switch stopped this torrent while its own choice was "off"
+  ownOverridden, \* [Torrents -> BOOLEAN] history only: the switch stopped this torrent while its own choice was "off"
+  limitReached   \* [Torrents -> BOOLEAN] the ratio or time limit is reached (ratio and seeding time only grow)
 
-vars == <<finished, running, queued, pausedBy, health, limitsWaived, waiverUntilFinish, moving, global, own, limitStop>>
+vars == <<finished, running, queued, pausedBy, health, limitsWaived, waiverUntilFinish, moving, global, own, limitStop,
+          ownOverridden, limitReached>>
 
 \* scheduler.rs stops_when_done: the torrent's own choice wins; "default" follows Settings. The rejected design
 \* reads Settings only.
@@ -62,6 +64,7 @@ TypeOK ==
   /\ own \in [Torrents -> {"default", "on", "off"}]
   /\ limitStop \in [Torrents -> BOOLEAN]
   /\ ownOverridden \in [Torrents -> BOOLEAN]
+  /\ limitReached \in [Torrents -> BOOLEAN]
 
 \* scheduler.rs seed_limit_hit, the "Stop when done" half: a finished candidate with the switch on is stopped,
 \* whether or not the user waived the ratio and time limits. The rejected design lets the waiver win.
@@ -135,6 +138,7 @@ Init ==
   /\ own \in [Torrents -> {"default", "on", "off"}]
   /\ limitStop = [t \in Torrents |-> FALSE]
   /\ ownOverridden = [t \in Torrents |-> FALSE]
+  /\ limitReached = [t \in Torrents |-> FALSE]
 
 \* A running download finishes all selected pieces. A waiver a download answer gave ends here
 \* (tick.rs end_download_waiver): the seed limits apply to the finished torrent again.
@@ -171,14 +175,19 @@ YouPause(t) ==
   /\ UNCHANGED <<finished, health, limitsWaived, waiverUntilFinish, moving, global, own>>
 
 \* The user resumes a paused torrent (rejected while moving or while a health tag is set).
-\* Resuming a seed_limit-paused torrent sets limits_waived = TRUE. A finished torrent with "Stop when done"
-\* on is not let go at all: it keeps (or gets) the seed_limit tag and nothing is waived.
+\* Resuming a finished seed_limit-paused torrent sets limits_waived = TRUE when the ratio or time limit is reached
+\* (control.rs resume_with, ratio_or_time_limit_reached): the same tag is also the "Stop when done" stop, which a
+\* torrent can get having shared nothing, and letting that one share must keep its limits. The rejected design
+\* waives on any seed_limit stop. A finished torrent with "Stop when done" on is not let go at all: it keeps (or
+\* gets) the seed_limit tag and nothing is waived.
 YouResume(t) ==
   /\ ~moving[t]
   /\ health[t] = "none"
   /\ pausedBy[t] \in {"user", "seed_limit"}
   /\ LET keep == DESIGN /= "waiverWins" /\ finished[t] /\ stopWhenDone[t]
-         nextWaived == IF ~keep /\ pausedBy[t] = "seed_limit" /\ finished[t] THEN [limitsWaived EXCEPT ![t] = TRUE] ELSE limitsWaived
+         pastLimit == limitReached[t] \/ DESIGN = "waiveAnyStop"
+         nextWaived == IF ~keep /\ pausedBy[t] = "seed_limit" /\ finished[t] /\ pastLimit
+                       THEN [limitsWaived EXCEPT ![t] = TRUE] ELSE limitsWaived
          nextPb == [pausedBy EXCEPT ![t] = IF keep THEN "seed_limit" ELSE "none"]
          nextLs == IF keep THEN [limitStop EXCEPT ![t] = FALSE] ELSE limitStop
      IN /\ limitsWaived' = nextWaived
@@ -320,12 +329,13 @@ Step ==
        \/ EngineRestarts(t)
 
 \* History for OwnOffKeepsSharing: a new seed_limit stop that no ratio or time limit made, on a torrent whose own
-\* choice is "off".
+\* choice is "off". limitReached: a stop the ratio or time limit made means the limit is reached, and stays so.
 Next ==
   /\ Step
   /\ ownOverridden' = [x \in Torrents |->
         ownOverridden[x]
         \/ (pausedBy'[x] = "seed_limit" /\ pausedBy[x] /= "seed_limit" /\ ~limitStop'[x] /\ own'[x] = "off")]
+  /\ limitReached' = [x \in Torrents |-> limitReached[x] \/ (pausedBy'[x] = "seed_limit" /\ limitStop'[x])]
 
 Spec == Init /\ [][Next]_vars
 
@@ -355,6 +365,11 @@ UserPauseWins ==
 \* ("Stop when done" still can: that is a separate choice, made after.)
 WaivedNeverSeedLimited ==
   \A t \in Torrents : limitsWaived[t] => ~(pausedBy[t] = "seed_limit" /\ limitStop[t])
+
+\* The waiver lets a torrent share past a ratio or time limit, so only a torrent that reached one gets it from
+\* Resume. (A download answer's waiver, which ends at the finish, is the other way to it.)
+WaiverOnlyPastALimit ==
+  \A t \in Torrents : limitsWaived[t] => (limitReached[t] \/ waiverUntilFinish[t])
 
 \* A finished torrent with "Stop when done" on never seeds.
 NoSeedWhenStopWhenDone ==
