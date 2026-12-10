@@ -76,7 +76,8 @@ async function main() {
   check('download Storage full: same as the torrent', ds.lead === 'Storage full' && ds.pct === '38%' && ds.tone === 'danger' && /^\d.* of ~?\d/.test(ds.value) && !('sub' in ds), JSON.stringify(ds));
   const da = dcopy.downloadActions(dl)[0];
   const ta = model.torrentCardAction(tor);
-  check('download Storage full action is Free up space, like the torrent', da && da.kind === 'freeSpace' && da.label === 'Free up space' && ta.kind === 'freeSpace' && da.icon === ta.icon, JSON.stringify(da));
+  const dfree = dcopy.downloadActions(dl)[1];
+  check('Storage full offers Resume first on both, the download also Free up space', da.kind === 'resume' && ta.kind === 'resume' && da.icon === ta.icon && dfree && dfree.kind === 'freeSpace' && dfree.label === 'Free up space', JSON.stringify([da, dfree]));
   check('freeSpace routes to /free-space', dcopy.actionRoute('freeSpace') === '/free-space');
 
   // Screen-reader progress for a link download uses the known size.
