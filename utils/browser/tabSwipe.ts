@@ -1,6 +1,6 @@
 /**
  * Swiping the browser header to change tabs. Pure decisions only, so they can be tested without a device.
- * Positions are in dp, velocities in dp per second. Indexes are positions in the tab strip (TabSwitcher order).
+ * Positions are in dp, velocities in dp per second. Indexes are positions in the tab strip (`swipeStrip` order: oldest on the left, newest on the right).
  */
 
 /** A touch that starts this close to a screen edge belongs to the system back gesture. */

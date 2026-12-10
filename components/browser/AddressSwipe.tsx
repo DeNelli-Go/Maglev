@@ -12,7 +12,7 @@ import { decideSwipe, decideVertical, dragOffset, neighbourIndex, swipeStartsAtE
 import { titleOf } from './TabSwitcher';
 
 export interface AddressSwipeProps {
-  /** Tabs in strip order (the order TabSwitcher shows). */
+  /** Tabs in swipe order (oldest on the left, newest on the right), from swipeStrip. */
   strip: Tab[];
   activeId: string;
   /** Off while the address is being edited, or when the pref is off. Sideways swipes also need 2+ tabs. */
