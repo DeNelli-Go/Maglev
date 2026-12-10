@@ -43,7 +43,7 @@ impl Downloads {
             space_test: Mutex::new(None),
             admission: Mutex::new(()),
             target_free: std::sync::atomic::AtomicI64::new(-1),
-            torrents_need: std::sync::OnceLock::new(),
+            torrent_writers: std::sync::OnceLock::new(),
         });
         me.restore();
         me

@@ -63,24 +63,6 @@ impl Downloads {
                         self.dispatch(&f.id, Event::Transient { attempts: MAX_ATTEMPTS });
                     }
                 }
-                // Storage pauses clear on their own once the governance tag is gone and the space is back: the same room
-                // a resume asks for (`resume_fits_space`), not the engine's 200 MB floor, or the download would write
-                // into the band under the reserve until the guard paused it again.
-                // Under the resume admission's lock, counting the other writers, so one pass can't let several held
-                // downloads go that only fit one at a time, and a resume can't take the same room meanwhile.
-                State::Paused(PauseReason::Storage) => {
-                    let tagged = blocked.iter().any(|t| reason_for_tag(t) == PauseReason::Storage);
-                    if !tagged {
-                        let _admission = self.admission();
-                        let folder = Path::new(&f.folder);
-                        let others = self.others_need(folder, Some(&f.id));
-                        if self.state_of(&f.id) == Some(State::Paused(PauseReason::Storage))
-                            && resume_fits_space(f.size, f.held, others, self.admission_space(folder), false)
-                        {
-                            self.dispatch(&f.id, Event::GovClear(PauseReason::Storage));
-                        }
-                    }
-                }
                 State::Paused(r) if r != PauseReason::User && r != PauseReason::Storage => {
                     let mine = effective_blocked(f.allowed, &blocked);
                     let still = f.tag.as_ref().map(|t| mine.contains(t)).unwrap_or(false);
@@ -89,6 +71,31 @@ impl Downloads {
                     }
                 }
                 _ => {}
+            }
+        }
+
+        // Storage pauses clear on their own once the governance tag is gone and the space is back: the same room a
+        // resume asks for (`resume_fits_space`), not the engine's 200 MB floor, or the download would write into the
+        // band under the reserve until the guard paused it again. Under the resume admission's lock, counting the
+        // transfers writing now or next, so a resume can't take the same room meanwhile. The writers are read once
+        // for the pass (each torrent's stats and each folder's stat cost something), and each download let go joins
+        // them, so one pass can't let several go that only fit one at a time.
+        let tagged = blocked.iter().any(|t| reason_for_tag(t) == PauseReason::Storage);
+        let storage_held: Vec<&Fact> =
+            facts.iter().filter(|f| f.state == State::Paused(PauseReason::Storage)).collect();
+        if !tagged && !storage_held.is_empty() {
+            let _admission = self.admission();
+            let mut writers = self.writer_rows(None);
+            writers.extend(self.torrent_rows());
+            for f in storage_held {
+                let folder = Path::new(&f.folder);
+                let others = need_on_volume(&writers, folder);
+                if self.state_of(&f.id) == Some(State::Paused(PauseReason::Storage))
+                    && resume_fits_space(f.size, f.held, others, self.admission_space(folder), false)
+                {
+                    self.dispatch(&f.id, Event::GovClear(PauseReason::Storage));
+                    writers.push((folder.to_path_buf(), f.size.map(|s| s.saturating_sub(f.held)).unwrap_or(0)));
+                }
             }
         }
 

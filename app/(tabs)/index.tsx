@@ -478,7 +478,7 @@ export default function TransfersScreen() {
     (id: string) => {
       void maglevEngine.resumeAnyway(id).then((res) => {
         if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
-        else if (res.held) resumeHeldNotice();
+        else if (res.held) resumeHeldNotice(res.forOthers);
       });
     },
     [showNotice, resumeHeldNotice],

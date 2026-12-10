@@ -315,6 +315,30 @@ pub fn resume_fits_space(size: Option<u64>, held: u64, others: u64, space: Optio
     crate::storage_guard::resume_fits(need, s.free, s.total, guard_blocked)
 }
 
+/// What a resume did: `held` is true when the resume admission kept the transfer stopped as Storage full for room, so
+/// the app can say why it didn't start, and `for_others` when the transfer alone would have fit: the room is taken by
+/// the other transfers writing on its volume, so pausing one of them makes room as well as freeing space does
+/// (`{ok: true, held: true, for_others: true}` on the boundary, `forOthers` in JS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+pub struct Admitted {
+    pub held: bool,
+    pub for_others: bool,
+}
+
+impl Admitted {
+    /// Let go: nothing held.
+    pub const GO: Admitted = Admitted { held: false, for_others: false };
+}
+
+/// The resume admission's answer: [`resume_fits_space`], and when that says no, whether the transfer would have fit
+/// without `others`.
+pub fn resume_room(size: Option<u64>, held: u64, others: u64, space: Option<Space>, guard_blocked: bool) -> Admitted {
+    if resume_fits_space(size, held, others, space, guard_blocked) {
+        return Admitted::GO;
+    }
+    Admitted { held: true, for_others: others > 0 && resume_fits_space(size, held, 0, space, guard_blocked) }
+}
+
 fn v4_is_local(a: Ipv4Addr) -> bool {
     let o = a.octets();
     a.is_loopback()

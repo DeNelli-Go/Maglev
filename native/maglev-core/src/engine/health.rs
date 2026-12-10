@@ -399,8 +399,9 @@ impl MaglevEngine {
         let admission = clearing_full.then(|| self.downloads.admission());
         if clearing_full {
             if let Some(hh) = &h {
-                if !self.torrent_resume_has_room(&id, hh) {
-                    return Ok(Admitted { held: true });
+                let room = self.torrent_resume_room(&id, hh);
+                if room.held {
+                    return Ok(room);
                 }
             }
         }
@@ -410,6 +411,11 @@ impl MaglevEngine {
             .update(&id, |m| {
                 let before = m.health.take();
                 m.health = if tag.is_empty() { None } else { Some(tag.to_string()) };
+                // The room is back: whatever error the hold sat on must not keep the planner off the torrent now,
+                // or it would never start again. One that still applies comes back when it runs.
+                if tag.is_empty() && before.as_deref() == Some(HEALTH_STORAGE_FULL) {
+                    m.last_error = None;
+                }
                 // Keep trying (and any health change) starts the stall clock over.
                 m.stalled_since_ms = None;
                 before
@@ -449,7 +455,7 @@ impl MaglevEngine {
         // tick_soon takes the tick lock itself.
         drop(restart_lock);
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
-        Ok(Admitted { held: false })
+        Ok(Admitted::GO)
     }
 
     /// `nativeReleaseToHealth`: hands a user-paused torrent with a storage health tag (SD card gone, disk full)

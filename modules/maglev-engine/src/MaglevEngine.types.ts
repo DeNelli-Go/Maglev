@@ -367,12 +367,16 @@ export interface TakeOverStart {
 
 /**
  * What a resume answers. `held` is true when the engine kept the transfer paused as Storage full because the room for
- * what is left isn't there: the call worked, but nothing started.
+ * what is left isn't there: the call worked, but nothing started. `forOthers` is true when it alone would have fit:
+ * the transfers already writing on that storage take the room, so pausing one of them makes room too.
  */
-export type ResumeResult = EngineResult<{ held?: boolean }>;
+export type ResumeResult = EngineResult<{ held?: boolean; forOthers?: boolean }>;
 
-/** Resume all: `count` started, `held` were kept paused as Storage full for room (not in `count`). */
-export type ResumeAllResult = EngineResult<{ count?: number; held?: number }>;
+/**
+ * Resume all: `count` started, `held` were kept paused as Storage full for room (not in `count`), `heldForOthers` of
+ * those only because of the transfers already writing.
+ */
+export type ResumeAllResult = EngineResult<{ count?: number; held?: number; heldForOthers?: number }>;
 
 export type EngineResult<T = object> =
   | ({ ok: true } & T)

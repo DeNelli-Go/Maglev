@@ -90,7 +90,7 @@ export function useDownloadActions(): DownloadActions {
     (id: string) => {
       void maglevEngine.resumeDownloadAnyway(id).then((res) => {
         if (!res.ok) showNotice({ message: res.debugMessage || notices.common.retryFailed });
-        else if (res.held) resumeHeldNotice();
+        else if (res.held) resumeHeldNotice(res.forOthers);
       });
     },
     [showNotice, resumeHeldNotice],

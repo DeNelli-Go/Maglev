@@ -418,6 +418,8 @@ object EngineHost {
 
         startWarning = (res["config_warning"] as? String)?.takeIf { it.isNotEmpty() }
         initialized = true
+        // The resume admission reads the SAF target's free space; the new session has none until this.
+        com.maglev.engine.service.StorageHealthDriver.pushTargetFree()
         // Boost pushes its limit and handle again: the session is new.
         boost?.engineStarted()
         // "Hide from gallery": make sure the .nomedia in the active folder matches the setting.
@@ -1723,6 +1725,7 @@ object EngineHost {
         if (!isOk(list)) return list
         var n = 0
         var heldForRoom = 0
+        var heldForOthers = 0 // held only for the transfers already writing
         val torrentRows = Json.list(list["torrents"])
         val downloadRows = Json.list(list["downloads"])
         // From the notification or the tile, only what Pause all stopped starts. When none of that is still paused (the
@@ -1760,7 +1763,7 @@ object EngineHost {
                     call { NativeCore.nativeReleaseToHealth(id) }
                 } else {
                     val res = call { NativeCore.nativeResume(id) }
-                    if (isOk(res)) { if (res["held"] == true) heldForRoom++ else n++ }
+                    if (isOk(res)) { if (res["held"] != true) n++ else { heldForRoom++; if (res["for_others"] == true) heldForOthers++ } }
                 }
             }
         }
@@ -1769,13 +1772,13 @@ object EngineHost {
                 val id = d["id"] as? String ?: continue
                 if (only != null && DownloadNoticeModel.keyOfDownload(id) !in only) continue
                 val res = call { NativeCore.nativeResumeDownload(id) }
-                if (isOk(res)) { if (res["held"] == true) heldForRoom++ else n++ }
+                if (isOk(res)) { if (res["held"] != true) n++ else { heldForRoom++; if (res["for_others"] == true) heldForOthers++ } }
             }
         }
         // Pause all's set is used up either way: what it stopped has started, or was handed back to its rule.
         savePausedByAll(emptySet())
         pollNow()
-        return linkedMapOf("ok" to true, "count" to n, "held" to heldForRoom)
+        return linkedMapOf("ok" to true, "count" to n, "held" to heldForRoom, "held_for_others" to heldForOthers)
     }
 
     /** Turns an https .torrent URL into a local file path. Returns (source, failure). */

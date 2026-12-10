@@ -38,19 +38,19 @@ impl Downloads {
         tokio::task::block_in_place(|| self.space_of(&self.default_dir)).map(|s| s.total)
     }
 
-    /// Resume admission for one download (`rules::resume_fits_space`): what it still has to write, plus what the other
-    /// transfers on its volume will write on their own, must leave the storage guard's reserve free on its folder's
-    /// volume, the one the guard reads too. While the guard's `storage_full` tag holds, the guard's release level
-    /// counts instead, so the two agree. The caller holds `admission()` until it has written the outcome.
-    pub(super) fn resume_has_room(&self, id: &str) -> bool {
+    /// Resume admission for one download (`rules::resume_room`): what it still has to write, plus what the transfers
+    /// writing on its volume now or next still need (`others_need`), must leave the storage guard's reserve free on its
+    /// folder's volume, the one the guard reads too. While the guard's `storage_full` tag holds, the guard's release
+    /// level counts instead, so the two agree. The caller holds `admission()` until it has written the outcome.
+    pub(super) fn resume_admission(&self, id: &str) -> Admitted {
         let Some((folder, size, held)) =
             self.inner.lock().records.get(id).map(|r| (PathBuf::from(&r.folder), r.size, r.held))
         else {
-            return true;
+            return Admitted::GO;
         };
         let guard = self.blocked.lock().iter().any(|t| t == crate::scheduler::TAG_STORAGE_FULL);
         let others = self.others_need(&folder, Some(id));
-        resume_fits_space(size, held, others, self.admission_space(&folder), guard)
+        resume_room(size, held, others, self.admission_space(&folder), guard)
     }
 
     /// The resume admission's lock (see the `admission` field). Never taken while holding the download list's lock.
@@ -63,9 +63,9 @@ impl Downloads {
         self.target_free.store(bytes, Ordering::SeqCst);
     }
 
-    /// Lets the resume admission of a link download count what torrents still need (the engine sets it once).
-    pub fn set_torrents_need(&self, f: Box<dyn Fn(&Path) -> u64 + Send + Sync>) {
-        let _ = self.torrents_need.set(f);
+    /// Lets the resume admission of a link download count the torrents that will write soon (the engine sets it once).
+    pub fn set_torrent_writers(&self, f: Box<dyn Fn() -> Vec<(PathBuf, u64)> + Send + Sync>) {
+        let _ = self.torrent_writers.set(f);
     }
 
     /// Free space a resume on `folder` can count on: its volume's, and in staging mode for a folder under the download
@@ -80,27 +80,41 @@ impl Downloads {
         Some(s)
     }
 
-    /// What link downloads that write on their own (`writes_on_its_own`) still need on `folder`'s volume, leaving out
-    /// `exclude`. An unknown size counts as nothing, as in the admission of the download itself.
-    pub(crate) fn writers_need(&self, folder: &Path, exclude: Option<&str>) -> u64 {
-        let rows: Vec<(PathBuf, u64)> = self
-            .inner
-            .lock()
-            .records
-            .values()
-            .filter(|r| Some(r.id.as_str()) != exclude && writes_on_its_own(r.state))
-            .filter_map(|r| {
-                let need = r.size.map(|s| s.saturating_sub(r.held)).unwrap_or(0);
-                (need > 0).then(|| (PathBuf::from(&r.folder), need))
-            })
-            .collect();
-        rows.into_iter().filter(|(f, _)| same_volume(f, folder)).map(|(_, n)| n).sum()
+    /// The link downloads that will write soon, as `(folder, bytes still to write)`, leaving out `exclude`: the ones
+    /// writing now or retrying by themselves (`writes_on_its_own`), and the queued ones that take the slots free now,
+    /// oldest first, as the governance pass starts them. A queued one past the slot limit, and one a rule other than
+    /// storage holds (Wi-Fi only, a schedule, battery), write nothing until a slot frees or the rule clears, which may
+    /// be never: counting them would hold every resume on the volume back that long. When one starts later the
+    /// storage guard catches it. One paused by you or for storage goes through the resume admission itself. An
+    /// unknown size counts as nothing.
+    pub(crate) fn writer_rows(&self, exclude: Option<&str>) -> Vec<(PathBuf, u64)> {
+        let inner = self.inner.lock();
+        let need = |r: &DlRecord| (PathBuf::from(&r.folder), r.size.map(|s| s.saturating_sub(r.held)).unwrap_or(0));
+        let mut rows = Vec::new();
+        let mut queued: Vec<&DlRecord> = Vec::new();
+        for r in inner.records.values().filter(|r| Some(r.id.as_str()) != exclude) {
+            if writes_on_its_own(r.state, r.status) {
+                rows.push(need(r));
+            } else if r.state == State::Queued {
+                queued.push(r);
+            }
+        }
+        queued.sort_by(|a, b| (a.added_at, &a.id).cmp(&(b.added_at, &b.id)));
+        let max = self.max_active.load(Ordering::Relaxed);
+        let free = if max == 0 { usize::MAX } else { (max as usize).saturating_sub(Self::active_count(&inner)) };
+        rows.extend(queued.into_iter().take(free).map(need));
+        rows.retain(|(_, n)| *n > 0);
+        rows
     }
 
-    /// Every other writer on `folder`'s volume: link downloads and torrents.
+    /// The torrents that will write soon (`set_torrent_writers`), as rows like [`Self::writer_rows`].
+    pub(super) fn torrent_rows(&self) -> Vec<(PathBuf, u64)> {
+        self.torrent_writers.get().map(|f| f()).unwrap_or_default()
+    }
+
+    /// Every transfer writing on `folder`'s volume now or next: link downloads and torrents.
     pub(super) fn others_need(&self, folder: &Path, exclude: Option<&str>) -> u64 {
-        let torrents = self.torrents_need.get().map(|f| f(folder)).unwrap_or(0);
-        self.writers_need(folder, exclude).saturating_add(torrents)
+        need_on_volume(&self.writer_rows(exclude), folder).saturating_add(need_on_volume(&self.torrent_rows(), folder))
     }
 
     pub(super) fn is_offline(&self) -> bool {
@@ -320,15 +334,18 @@ impl Downloads {
     }
 }
 
-/// Will a link download in `state` write without anyone tapping anything? Queued, resolving and downloading ones will,
-/// so will one paused by a rule other than storage (it goes on when the rule clears) and one in an error the
-/// auto-retry retries. One paused by you, or held for storage, goes through the resume admission before it writes, so
-/// it holds no room; finished, verifying and other errors write nothing.
-pub(crate) fn writes_on_its_own(state: State) -> bool {
+/// HTTP statuses worth another try: the auto-retry (Kotlin `AutoRetry.RETRY_STATUSES`) tries a download that failed
+/// with one again by itself, and the app's own count (`utils/admission.ts`) takes the same set.
+pub(crate) const RETRY_STATUSES: [u16; 6] = [408, 429, 500, 502, 503, 504];
+
+/// Is a link download writing now, or about to by itself? Resolving and downloading ones are, and so is one in an error
+/// the auto-retry retries: a network error, a stall, or an HTTP status in [`RETRY_STATUSES`] (`status`). Queued ones
+/// count only for a free slot (`Downloads::writer_rows`); paused, finished, verifying and other errors write nothing.
+pub(crate) fn writes_on_its_own(state: State, status: Option<u16>) -> bool {
     match state {
-        State::Queued | State::Resolving | State::Downloading => true,
-        State::Paused(r) => r != PauseReason::User && r != PauseReason::Storage,
-        State::Error(e) => matches!(e, DlError::Network | DlError::Stalled),
+        State::Resolving | State::Downloading => true,
+        State::Error(DlError::Network | DlError::Stalled) => true,
+        State::Error(DlError::HttpStatus) => status.is_some_and(|s| RETRY_STATUSES.contains(&s)),
         _ => false,
     }
 }

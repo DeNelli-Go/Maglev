@@ -39,7 +39,7 @@ use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, M
 use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
-    resume_fits_space, Space, StallClock, SPEED_QUIET,
+    resume_fits_space, resume_room, Admitted, Space, StallClock, SPEED_QUIET,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};
@@ -470,6 +470,14 @@ pub fn same_volume(a: &Path, b: &Path) -> bool {
 #[cfg(not(unix))]
 pub fn same_volume(_a: &Path, _b: &Path) -> bool {
     true
+}
+
+/// What the rows `(folder, bytes still to write)` on `folder`'s volume add up to. Each row costs a stat, so callers
+/// build their rows once per pass.
+pub fn need_on_volume(rows: &[(PathBuf, u64)], folder: &Path) -> u64 {
+    rows.iter()
+        .filter(|(f, n)| *n > 0 && same_volume(f, folder))
+        .fold(0u64, |a, (_, n)| a.saturating_add(*n))
 }
 
 pub fn state_name(s: State) -> &'static str {
@@ -1540,9 +1548,9 @@ pub struct Downloads {
     /// -1 when not staging or unknown. Staged files are copied there on completion, so the smaller free space is what
     /// a resume can count on, the same the guard reads.
     target_free: std::sync::atomic::AtomicI64,
-    /// What unfinished torrents that write on their own still need on a folder's volume. Set by the engine once it
-    /// exists; unset (unit tests) counts nothing.
-    torrents_need: std::sync::OnceLock<Box<dyn Fn(&Path) -> u64 + Send + Sync>>,
+    /// The torrents that will write soon, as `(folder, bytes still to write)` (the engine's `torrent_writer_rows`). Set
+    /// by the engine once it exists; unset (unit tests) counts nothing.
+    torrent_writers: std::sync::OnceLock<Box<dyn Fn() -> Vec<(PathBuf, u64)> + Send + Sync>>,
 }
 
 impl Downloads {

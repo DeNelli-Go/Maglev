@@ -158,8 +158,11 @@ interface EngineContextType {
   resumeTorrent: (id: string, onFilesHold?: () => void) => Promise<boolean>;
   pauseAll: () => Promise<void>;
   resumeAll: () => Promise<void>;
-  /** Says a resume was held as Storage full for room, with Free up space. For screens that call resumeAnyway directly. */
-  resumeHeldNotice: () => void;
+  /**
+   * Says a resume was held as Storage full for room, with Free up space. `forOthers` (the result's `forOthers`): it
+   * alone would fit, the other downloads writing take the room. For screens that call resumeAnyway directly.
+   */
+  resumeHeldNotice: (forOthers?: boolean) => void;
   deleteTorrent: (id: string, deleteFiles: boolean) => Promise<boolean>;
   /**
    * Remove from the list and keep the files. The rows vanish at once; the engine delete runs after
@@ -907,9 +910,9 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
 
   /** One notice for a resume the engine held as Storage full: it says why and opens Free up space. */
-  const showHeldNotice = useCallback(() => {
+  const showHeldNotice = useCallback((forOthers?: boolean) => {
     showNotice({
-      message: notices.engine.resumeNoSpace,
+      message: forOthers ? notices.engine.resumeNoSpaceOthers : notices.engine.resumeNoSpace,
       actionLabel: spaceCheckCopy.freeUp,
       onAction: () => router.push('/free-space'),
     });
@@ -989,7 +992,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             : { message: failure.message },
         );
       }
-      if (res.ok && res.held) showHeldNotice();
+      if (res.ok && res.held) showHeldNotice(res.forOthers);
       return res.ok;
     },
     [nameOf, sendTap, showNotice, showHeldNotice]
@@ -1013,7 +1016,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // says why. A row that was already Storage full (pausedBy unchanged) would wait out the timeout, so drop all
       // overlays of this group when nothing else started.
       if (!res.count) updatePending((m) => dropGroup(m, group));
-      showHeldNotice();
+      showHeldNotice(res.heldForOthers === res.held);
     }
   }, [beginTap, endTap, updatePending, showHeldNotice]);
 
@@ -1328,7 +1331,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (label: string, call: () => Promise<ResumeResult>) => {
       const res = await call();
       if (!res.ok) showNotice({ message: res.debugMessage || notices.engine.downloadActionFailed(label), error: true });
-      else if (res.held) showHeldNotice();
+      else if (res.held) showHeldNotice(res.forOthers);
       return res.ok;
     },
     [showNotice, showHeldNotice]

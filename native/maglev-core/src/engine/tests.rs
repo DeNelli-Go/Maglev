@@ -1561,7 +1561,11 @@ fn a_resume_without_room_holds_the_torrent_as_storage_full() {
     m.paused_by = Some(PAUSED_BY_USER.to_string());
     m.queued = true;
     let gen = m.user_gen;
+    m.last_error = Some(crate::types::ErrorInfo { code: ErrorCode::Internal, message: "x".into() });
     control::hold_for_room(&mut m);
+    // Shown as Storage full, never as an error: an error would show first, keep Resume all off the row and keep the
+    // planner off it once the room is back.
+    assert!(m.last_error.is_none());
     // A health tag: the planner keeps the torrent stopped until Kotlin's poll finds the room and clears it.
     assert_eq!(m.health.as_deref(), Some(HEALTH_STORAGE_FULL));
     assert!(crate::scheduler::is_health_tag(HEALTH_STORAGE_FULL));
@@ -1570,4 +1574,28 @@ fn a_resume_without_room_holds_the_torrent_as_storage_full() {
     assert!(!m.queued);
     // A tick planned before the tap doesn't apply its old plan.
     assert_ne!(m.user_gen, gen);
+}
+
+// The free-space poll clearing a Storage full hold starts the torrent again: an error the hold sat on must not keep the
+// planner off it (the planner never starts a torrent with an error).
+#[test]
+fn clearing_a_storage_full_hold_drops_the_error_it_sat_on() {
+    let pieces: [Vec<u8>; 3] = std::array::from_fn(|n| vec![n as u8 + 1; 16_384]);
+    let files: Vec<(&str, Vec<u8>)> = ["a.bin", "b.bin", "c.bin"].into_iter().zip(pieces).collect();
+    let (engine, base, id, _dir) = add_over_existing("full-clear-error", &files);
+    engine.meta.lock().update(&id, |m| {
+        m.health = Some(HEALTH_STORAGE_FULL.to_string());
+        m.paused_by = Some(HEALTH_STORAGE_FULL.to_string());
+        m.last_error = Some(crate::types::ErrorInfo { code: ErrorCode::Internal, message: "x".into() });
+    });
+    let room = engine.set_health(&id, "").unwrap();
+    assert!(!room.held);
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.health, None);
+        assert!(m.last_error.is_none());
+    }
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
 }

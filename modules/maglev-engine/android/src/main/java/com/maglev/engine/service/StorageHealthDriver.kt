@@ -104,8 +104,12 @@ object StorageHealthDriver {
         }
         EngineHost.ioScope.launch {
             val fs = EngineHost.freeSpace()
-            if (fs["ok"] != true) return@launch
-            val own = (fs["freeBytes"] as? Number)?.toLong() ?: return@launch
+            val own = (fs["freeBytes"] as? Number)?.toLong()
+            if (fs["ok"] != true || own == null) {
+                // Unknown now: Rust must not keep admitting resumes against an old, larger target figure.
+                EngineHost.setTargetFree(-1L)
+                return@launch
+            }
             val total = (fs["totalBytes"] as? Number)?.toLong() ?: 0L
             // Staged copies need room on both volumes: the smaller free space is what writes can use.
             val target = stagingTargetFree(fs)
@@ -117,6 +121,17 @@ object StorageHealthDriver {
                 reserveBlocked = next
                 EngineHost.setStorageReserveBlocked(next)
             }
+        }
+    }
+
+    /**
+     * Sends the SAF target's free bytes to the engine once, right after it starts: the resume admission reads them,
+     * and the guard's next pass may be up to 15 s away. -1 when not staging or unknown.
+     */
+    fun pushTargetFree() {
+        EngineHost.ioScope.launch {
+            val fs = EngineHost.freeSpace()
+            EngineHost.setTargetFree(stagingTargetFree(fs) ?: -1L)
         }
     }
 

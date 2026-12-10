@@ -94,8 +94,9 @@ class StorageHealthTest {
             t("a", health = StorageHealth.FULL, folder = "/data/a"),
             t("b", health = StorageHealth.FULL, folder = "/data/a"),
         )
-        // 600 MB left each: either alone leaves 1.1 GB free, both together would leave 500 MB (under the reserve).
-        val free = mapOf("/data/a" to 1700 * mb)
+        // 600 MiB left each: either alone leaves 1050 MiB free, both together would leave 450 MiB, under the 500 MiB
+        // reserve. (Exactly the reserve left over still fits, as in the engine's resume_fits.)
+        val free = mapOf("/data/a" to 1650 * mb)
         assertEquals(listOf("a"), StorageHealth.recoveryTargets(list) { f -> free[f]?.let { it to small } })
     }
 

@@ -890,31 +890,83 @@ fn a_resume_in_the_band_under_the_reserve_stays_paused_as_storage_full_and_write
 }
 
 #[test]
-fn resume_all_of_two_paused_downloads_that_fit_one_at_a_time_starts_one_and_holds_the_other() {
+fn a_resume_counts_a_download_that_is_writing_and_is_held_for_it() {
     let (rt, dir) = (rt(), tmp("resume_two"));
-    // Wi-Fi only keeps whatever is let go from downloading, so the states stay put for the asserts.
-    let d = manager(&rt, &dir, &["wifi_only"]);
+    let d = manager(&rt, &dir, &[]);
     // 64 GiB volume: reserve 1 GiB. 3 GiB free: one 1.5 GiB download leaves 1.5 GiB, two leave nothing.
     *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
-    for id in ["dl_a", "dl_b"] {
-        put(&d, id, State::Paused(PauseReason::User), |r| {
-            r.paused_tag = Some("user".into());
-            r.size = Some(3 * GIB / 2);
-        });
-    }
-    // Resume all: one after the other against the same free space.
-    assert!(!d.resume("dl_a").unwrap(), "the first fits");
-    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Network)));
-    assert!(d.resume("dl_b").unwrap(), "the second counts the first and is held");
+    put(&d, "dl_a", State::Downloading, |r| r.size = Some(3 * GIB / 2));
+    put(&d, "dl_b", State::Paused(PauseReason::User), |r| {
+        r.paused_tag = Some("user".into());
+        r.size = Some(3 * GIB / 2);
+    });
+    let room = d.resume("dl_b").unwrap();
+    assert!(room.held, "the writing download's room is taken");
+    assert!(room.for_others, "alone it would fit: the notice says the other downloads are why");
     assert_eq!(d.state_of("dl_b"), Some(State::Paused(PauseReason::Storage)));
     assert_eq!(tag_of(&d, "dl_b").as_deref(), Some("storage_full"));
-    // The governance pass doesn't let it go while the first still needs its room.
-    d.set_blocked(&tags(&["wifi_only"]));
-    assert_eq!(d.state_of("dl_b"), Some(State::Paused(PauseReason::Storage)));
-    // Pausing the first gives its room back, and the pass lets the second go.
+    // Pausing the writer gives its room back, and the governance pass lets the held one go (Wi-Fi only then keeps it
+    // from downloading, so the state stays put for the assert).
     d.pause("dl_a").unwrap();
     d.set_blocked(&tags(&["wifi_only"]));
     assert_eq!(d.state_of("dl_b"), Some(State::Paused(PauseReason::Network)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_download_too_big_on_its_own_is_held_but_not_for_others() {
+    let (rt, dir) = (rt(), tmp("resume_alone"));
+    let d = manager(&rt, &dir, &[]);
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_a", State::Downloading, |r| r.size = Some(GIB));
+    put(&d, "dl_b", State::Paused(PauseReason::User), |r| r.size = Some(5 * GIB / 2));
+    let room = d.resume_admission("dl_b");
+    assert!(room.held);
+    assert!(!room.for_others, "it doesn't fit even alone: only freeing space helps");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_queued_download_past_the_slots_and_a_rule_held_one_never_hold_a_resume_back() {
+    let (rt, dir) = (rt(), tmp("resume_idle"));
+    let d = manager(&rt, &dir, &[]);
+    d.max_active.store(1, Ordering::Relaxed);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free: the running 1 GiB and the resumed 1 GiB leave exactly the reserve.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_run", State::Downloading, |r| r.size = Some(GIB));
+    // Waiting past the one slot, and waiting for Wi-Fi: neither writes now, and either may wait for ever.
+    put(&d, "dl_queued", State::Queued, |r| {
+        r.size = Some(50 * GIB);
+        r.added_at = 1;
+    });
+    put(&d, "dl_wifi", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(50 * GIB);
+    });
+    put(&d, "dl_x", State::Paused(PauseReason::User), |r| r.size = Some(GIB));
+    assert!(!d.resume_admission("dl_x").held);
+    // With a second slot the queued one starts next, so it counts.
+    d.max_active.store(2, Ordering::Relaxed);
+    let room = d.resume_admission("dl_x");
+    assert!(room.held && room.for_others);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_error_the_auto_retry_retries_counts_and_a_final_one_does_not() {
+    let (rt, dir) = (rt(), tmp("resume_retry"));
+    let d = manager(&rt, &dir, &[]);
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_x", State::Paused(PauseReason::User), |r| r.size = Some(GIB));
+    put(&d, "dl_e", State::Error(DlError::HttpStatus), |r| {
+        r.size = Some(50 * GIB);
+        r.status = Some(404);
+    });
+    assert!(!d.resume_admission("dl_x").held, "a 404 is not retried by itself");
+    for status in super::dispatch::RETRY_STATUSES {
+        d.update("dl_e", |r, _| r.status = Some(status));
+        assert!(d.resume_admission("dl_x").held, "{status} is retried, so it counts");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -943,9 +995,9 @@ fn while_the_guard_holds_a_resume_needs_the_guard_release_level() {
         r.paused_tag = Some("user".into());
         r.size = Some(400 * MIB);
     });
-    assert!(!d.resume_has_room("dl_a"));
+    assert!(d.resume_admission("dl_a").held);
     d.set_blocked(&[]);
-    assert!(d.resume_has_room("dl_a"));
+    assert!(!d.resume_admission("dl_a").held);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

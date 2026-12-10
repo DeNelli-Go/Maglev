@@ -719,7 +719,7 @@ export default function TorrentDetailScreen() {
     haptic('tap');
     const res = await maglevEngine.resumeAnyway(id);
     if (!res.ok) showNotice({ tone: 'danger', text: res.debugMessage || notices.detail.stateFailed });
-    else if (res.held) resumeHeldNotice();
+    else if (res.held) resumeHeldNotice(res.forOthers);
   }, [id, showNotice, resumeHeldNotice]);
 
   const handleScanFiles = useCallback(async () => {

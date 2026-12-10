@@ -1,6 +1,8 @@
 //! Pause, resume, recheck, delete, the included files and their priorities.
 
 use super::*;
+pub use crate::http_dl::rules::Admitted;
+use crate::http_dl::driver::need_on_volume;
 
 impl MaglevEngine {
     // ---- user actions ---------------------------------------------------------------------------
@@ -131,7 +133,7 @@ impl MaglevEngine {
         // their own, must leave the storage guard's reserve free. The check and the meta change it allows are one step
         // under the admission lock, so another resume or the free-space poll can't pass against the same reading.
         let admission = self.downloads.admission();
-        let room = h.as_ref().map(|hh| self.torrent_resume_has_room(&id, hh)).unwrap_or(true);
+        let room = h.as_ref().map(|hh| self.torrent_resume_room(&id, hh)).unwrap_or(Admitted::GO);
         {
             let mut meta = self.meta.lock();
             if let Some(hh) = &h {
@@ -146,7 +148,7 @@ impl MaglevEngine {
                         m.allowed_anyway = true;
                         m.allowed_anyway_seeding = finished_now;
                     }
-                    if !room {
+                    if room.held {
                         hold_for_room(m);
                         return;
                     }
@@ -169,7 +171,7 @@ impl MaglevEngine {
         }
         drop(admission);
         self.save_meta();
-        if !room {
+        if room.held {
             // Held, not started: no restart, nothing written. Kotlin's free-space poll clears the tag once the room is
             // back (StorageHealth.hasRoom, the same rule) and the planner starts it then.
             drop(restart_lock);
@@ -177,7 +179,7 @@ impl MaglevEngine {
                 self.run(OP_TIMEOUT, self.ensure_paused(hh))?;
             }
             let _ = self.run(OP_TIMEOUT, self.tick_soon());
-            return Ok(Admitted { held: true });
+            return Ok(room);
         }
         if let Some(h) = h {
             self.run(OP_TIMEOUT, async {
@@ -196,17 +198,17 @@ impl MaglevEngine {
             drop(restart_lock);
             self.run(OP_TIMEOUT, self.tick_soon())?;
         }
-        Ok(Admitted { held: false })
+        Ok(Admitted::GO)
     }
 
-    /// Resume admission for a torrent (`rules::resume_fits_space`): the bytes its included files still need, plus what
-    /// the other transfers on its volume will write on their own (`torrent_writers_need`, `Downloads::writers_need`),
-    /// must leave the storage guard's reserve free on its folder's volume (the smaller of it and the SAF target in
-    /// staging mode), with the guard's release level while the guard's `storage_full` tag holds. Skipped only when the
-    /// meta has no `paused_by` and no Storage full hold: nobody stopped that torrent, so the planner starts it whatever
-    /// this resume does. Not on librqbit's state: a torrent the tick is pausing for a rule still runs for a moment, and
-    /// its resume must be checked like any other. A finished torrent writes nothing. The caller holds the admission lock.
-    pub(super) fn torrent_resume_has_room(&self, id: &str, h: &Handle20) -> bool {
+    /// Resume admission for a torrent (`rules::resume_room`): the bytes its included files still need, plus what the
+    /// transfers writing on its volume now or next still need (`torrent_writer_rows`, `Downloads::writer_rows`), must
+    /// leave the storage guard's reserve free on its folder's volume (the smaller of it and the SAF target in staging
+    /// mode), with the guard's release level while the guard's `storage_full` tag holds. Skipped only when the meta
+    /// has no `paused_by` and no Storage full hold: nobody stopped that torrent, so the planner starts it whatever this
+    /// resume does. Not on librqbit's state: a torrent the tick is pausing for a rule still runs for a moment, and its
+    /// resume must be checked like any other. A finished torrent writes nothing. The caller holds the admission lock.
+    pub(super) fn torrent_resume_room(&self, id: &str, h: &Handle20) -> Admitted {
         let stopped = self
             .meta
             .lock()
@@ -214,53 +216,68 @@ impl MaglevEngine {
             .map(|m| m.paused_by.is_some() || m.health.as_deref() == Some(HEALTH_STORAGE_FULL))
             .unwrap_or(false);
         if !stopped {
-            return true;
+            return Admitted::GO;
         }
         let stats = h.stats();
         if real_finished(h, &stats) {
-            return true;
+            return Admitted::GO;
         }
         let need = torrent_remaining(h, &stats);
         let folder = h.output_folder().to_path_buf();
-        let others = self
-            .torrent_writers_need(&folder, Some(id))
-            .saturating_add(self.downloads.writers_need(&folder, None));
+        let others = need_on_volume(&self.torrent_writer_rows(Some(id)), &folder)
+            .saturating_add(need_on_volume(&self.downloads.writer_rows(None), &folder));
         let guard = self.blocked.lock().iter().any(|t| t == crate::scheduler::TAG_STORAGE_FULL);
-        crate::http_dl::rules::resume_fits_space(Some(need), 0, others, self.downloads.admission_space(&folder), guard)
+        crate::http_dl::rules::resume_room(Some(need), 0, others, self.downloads.admission_space(&folder), guard)
     }
 
-    /// What the unfinished torrents on `folder`'s volume that write on their own still need, leaving out `exclude`. A
-    /// torrent counts unless you paused it or a health tag holds it (Storage full from a resume or a full disk, missing
-    /// or changed files, no peers): those go through a check or your choice before they write. One a rule holds,
-    /// the storage guard included, counts: it goes on by itself when the rule clears.
-    pub(crate) fn torrent_writers_need(&self, folder: &Path, exclude: Option<&str>) -> u64 {
+    /// The torrents that will write soon, as `(folder, bytes still to write)`, leaving out `exclude`: the unfinished
+    /// ones in a download slot or next in line for one, in the planner's order (`added_at`, then id) and up to
+    /// `max_active_downloads` (`scheduler::download_slots`). A torrent is in that line when nobody stopped it (running
+    /// or queued) or the storage guard paused it (`paused_by` storage_full with no health tag): the guard lets it go
+    /// at the same free space a resume is checked against, and the planner then starts it without a check. Left out:
+    /// one you paused, one a health tag holds (Storage full from a resume or a full disk, missing or changed files,
+    /// no peers after the stall clock gave up), one in an error, and one held by another rule (Wi-Fi only, a schedule,
+    /// battery): those write nothing until a resume, a check or a rule that may never clear lets them, and counting
+    /// them would hold every resume on the volume back for as long as they wait. One that starts later on its own is
+    /// the storage guard's to catch. Stats are read only until the slots are full.
+    pub(crate) fn torrent_writer_rows(&self, exclude: Option<&str>) -> Vec<(PathBuf, u64)> {
+        let max = self.config.lock().scheduler().max_active_downloads;
         let handles = self.handles();
-        let writers: Vec<Handle20> = {
+        let mut line: Vec<(i64, String, Handle20)> = {
             let meta = self.meta.lock();
             handles
                 .into_iter()
-                .filter(|h| {
+                .filter_map(|h| {
                     let id = h.info_hash().as_string();
-                    Some(id.as_str()) != exclude
-                        && meta
-                            .get(&id)
-                            .map(|m| m.health.is_none() && m.paused_by.as_deref() != Some(PAUSED_BY_USER))
-                            .unwrap_or(true)
+                    if Some(id.as_str()) == exclude {
+                        return None;
+                    }
+                    let added_at = match meta.get(&id) {
+                        Some(m) => {
+                            let in_line = m.health.is_none()
+                                && m.last_error.is_none()
+                                && matches!(m.paused_by.as_deref(), None | Some(crate::scheduler::TAG_STORAGE_FULL));
+                            if !in_line {
+                                return None;
+                            }
+                            m.added_at
+                        }
+                        // Not in the meta yet: nobody paused it, so the planner treats it as the newest.
+                        None => i64::MAX,
+                    };
+                    Some((added_at, id, h))
                 })
                 .collect()
         };
-        writers
-            .iter()
-            .filter(|h| crate::http_dl::driver::same_volume(&h.output_folder(), folder))
-            .map(|h| {
-                let stats = h.stats();
-                if real_finished(h, &stats) {
-                    0
-                } else {
-                    torrent_remaining(h, &stats)
-                }
-            })
-            .fold(0u64, |a, b| a.saturating_add(b))
+        line.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        crate::scheduler::download_slots(line, max, |(_, _, h)| {
+            let stats = h.stats();
+            if real_finished(h, &stats) || rq_state(&stats) == RqState::Error {
+                None
+            } else {
+                Some((h.output_folder().to_path_buf(), torrent_remaining(h, &stats)))
+            }
+        })
     }
 
     /// Adds a torrent back (paused, reusing the files on disk) after a forget, and gives the new handle
@@ -719,12 +736,6 @@ impl MaglevEngine {
     }
 }
 
-/// What a resume did: `held` is true when the resume admission kept the transfer stopped as Storage full for room, so
-/// the app can say why it didn't start (`{ok: true, held: true}` on the boundary).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Admitted {
-    pub held: bool,
-}
 
 /// What a torrent's included files still need, counted per file as its snapshot counts them; librqbit's totals when
 /// the per-file progress isn't there yet.
@@ -756,8 +767,11 @@ pub(super) fn torrent_remaining(h: &Handle20, stats: &TorrentStats) -> u64 {
 pub(super) fn hold_for_room(m: &mut TorrentMeta) {
     m.health = Some(HEALTH_STORAGE_FULL.to_string());
     m.paused_by = Some(HEALTH_STORAGE_FULL.to_string());
-    // A real error the torrent already had (a write it couldn't make, a folder it lost) stays on the row: the hold
-    // only adds why it doesn't start now.
+    // The row shows Storage full, not an error: an error left here would show first (derive_state reads it before
+    // anything else), keep Resume all off the row and keep the planner off it after the free-space poll clears the
+    // hold, so it would never start again. A real error that still applies (a folder it lost) comes back when the
+    // torrent runs again.
+    m.last_error = None;
     m.queued = false;
     m.user_gen = m.user_gen.wrapping_add(1);
 }
