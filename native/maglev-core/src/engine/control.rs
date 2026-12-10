@@ -238,11 +238,15 @@ impl MaglevEngine {
     /// one you paused, one a health tag holds (Storage full from a resume or a full disk, missing or changed files,
     /// no peers after the stall clock gave up), one in an error, and one held by another rule (Wi-Fi only, a schedule,
     /// battery): those write nothing until a resume, a check or a rule that may never clear lets them, and counting
-    /// them would hold every resume on the volume back for as long as they wait. One that starts later on its own is
-    /// the storage guard's to catch. Stats are read only until the slots are full.
+    /// them would hold every resume on the volume back for as long as they wait. Also left out, as the tick leaves
+    /// them out of the plan: one whose files are moving, one whose check of files already on disk hasn't ended (a
+    /// non-empty `gate`) and one with no file ticked. Taking a slot here for one of those would push a real writer
+    /// past `max_active_downloads` and out of the count. One that starts later on its own is the storage guard's to
+    /// catch. Stats are read only until the slots are full.
     pub(crate) fn torrent_writer_rows(&self, exclude: Option<&str>) -> Vec<(PathBuf, u64)> {
         let max = self.config.lock().scheduler().max_active_downloads;
         let handles = self.handles();
+        let moving: HashSet<String> = self.moves.lock().keys().cloned().collect();
         let mut line: Vec<(i64, String, Handle20)> = {
             let meta = self.meta.lock();
             handles
@@ -252,19 +256,8 @@ impl MaglevEngine {
                     if Some(id.as_str()) == exclude {
                         return None;
                     }
-                    let added_at = match meta.get(&id) {
-                        Some(m) => {
-                            let in_line = m.health.is_none()
-                                && m.last_error.is_none()
-                                && matches!(m.paused_by.as_deref(), None | Some(crate::scheduler::TAG_STORAGE_FULL));
-                            if !in_line {
-                                return None;
-                            }
-                            m.added_at
-                        }
-                        // Not in the meta yet: nobody paused it, so the planner treats it as the newest.
-                        None => i64::MAX,
-                    };
+                    let planned = !moving.contains(&id) && !nothing_selected(&h);
+                    let added_at = writer_line_key(meta.get(&id), planned)?;
                     Some((added_at, id, h))
                 })
                 .collect()
@@ -764,6 +757,23 @@ pub(super) fn torrent_remaining(h: &Handle20, stats: &TorrentStats) -> u64 {
 /// A resume that found no room above the storage reserve: the torrent stays stopped as Storage full, held by its health
 /// tag (the planner never starts a torrent with one), and writes nothing. `user_gen` moves on, so a tick planned before
 /// this tap doesn't apply its old plan.
+/// A torrent's place in the planner's download line for `torrent_writer_rows`: its `added_at`, or `None` when it is not
+/// in the line. `planned` is false for a torrent the tick leaves out of the plan for something outside its meta (its
+/// files are moving, or no file is ticked). Out of the line too: one whose check of files already on disk hasn't ended
+/// (`gate`), one a health tag holds, one in an error, and one paused by you or by a rule other than the storage guard.
+/// A torrent not in the meta yet was paused by nobody, so the planner treats it as the newest.
+pub(crate) fn writer_line_key(m: Option<&TorrentMeta>, planned: bool) -> Option<i64> {
+    if !planned {
+        return None;
+    }
+    let Some(m) = m else { return Some(i64::MAX) };
+    let in_line = m.gate.is_empty()
+        && m.health.is_none()
+        && m.last_error.is_none()
+        && matches!(m.paused_by.as_deref(), None | Some(crate::scheduler::TAG_STORAGE_FULL));
+    in_line.then_some(m.added_at)
+}
+
 pub(super) fn hold_for_room(m: &mut TorrentMeta) {
     m.health = Some(HEALTH_STORAGE_FULL.to_string());
     m.paused_by = Some(HEALTH_STORAGE_FULL.to_string());

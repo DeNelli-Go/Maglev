@@ -1545,12 +1545,16 @@ pub struct Downloads {
     /// before the meta or download-list locks, never the other way round.
     admission: Mutex<()>,
     /// Free bytes of the SAF target in staging mode, as Kotlin's storage guard last read them (`nativeSetTargetFree`);
-    /// -1 when not staging or unknown. Staged files are copied there on completion, so the smaller free space is what
+    /// -1 when not staging. Staged files are copied there on completion, so the smaller free space is what
     /// a resume can count on, the same the guard reads.
     target_free: std::sync::atomic::AtomicI64,
     /// The torrents that will write soon, as `(folder, bytes still to write)` (the engine's `torrent_writer_rows`). Set
     /// by the engine once it exists; unset (unit tests) counts nothing.
     torrent_writers: std::sync::OnceLock<Box<dyn Fn() -> Vec<(PathBuf, u64)> + Send + Sync>>,
+    /// The downloads with an automatic retry scheduled right now, as Kotlin's AutoRetry last said (`nativeSetRetrying`).
+    /// Only those count as writers while in an error: the retry starts them with no check. Auto-retry off, or the
+    /// rounds used up, means no retry is coming, and counting the download would hold resumes back for ever.
+    retrying: Mutex<std::collections::HashSet<String>>,
 }
 
 impl Downloads {

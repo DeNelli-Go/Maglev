@@ -1599,3 +1599,52 @@ fn clearing_a_storage_full_hold_drops_the_error_it_sat_on() {
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn torrents_the_tick_leaves_out_take_no_writer_slot() {
+    use super::control::writer_line_key;
+    let meta = |added_at: i64| TorrentMeta { added_at, ..Default::default() };
+    // max_active_downloads = 3. The oldest torrent has no file ticked (the tick parks it), the next is moving, the
+    // next waits for the check of files already on disk; then three run.
+    let parked = meta(1);
+    let moving = meta(2);
+    let gated = TorrentMeta { gate: vec![0], ..meta(3) };
+    let (r1, r2, r3) = (meta(4), meta(5), meta(6));
+    let rows = [
+        ("parked", Some(&parked), false),
+        ("moving", Some(&moving), false),
+        ("gated", Some(&gated), true),
+        ("r1", Some(&r1), true),
+        ("r2", Some(&r2), true),
+        ("r3", Some(&r3), true),
+    ];
+    let mut line: Vec<(i64, &str)> =
+        rows.iter().filter_map(|(id, m, planned)| writer_line_key(*m, *planned).map(|k| (k, *id))).collect();
+    line.sort();
+    let slots = crate::scheduler::download_slots(line, 3, |(_, id)| Some(*id));
+    assert_eq!(slots, vec!["r1", "r2", "r3"], "every runner is counted");
+    // Not in the meta yet: the newest in line. Paused by you or by a rule, or held by a health tag: out.
+    assert_eq!(writer_line_key(None, true), Some(i64::MAX));
+    let user = TorrentMeta { paused_by: Some(PAUSED_BY_USER.into()), ..meta(1) };
+    let wifi = TorrentMeta { paused_by: Some("wifi_only".into()), ..meta(1) };
+    let guard = TorrentMeta { paused_by: Some(crate::scheduler::TAG_STORAGE_FULL.into()), ..meta(1) };
+    let held = TorrentMeta { health: Some(HEALTH_STORAGE_FULL.into()), ..guard.clone() };
+    assert_eq!(writer_line_key(Some(&user), true), None);
+    assert_eq!(writer_line_key(Some(&wifi), true), None);
+    assert_eq!(writer_line_key(Some(&guard), true), Some(1), "the guard lets it go at the room a resume checks");
+    assert_eq!(writer_line_key(Some(&held), true), None);
+}
+
+#[test]
+fn a_rule_lift_is_checked_but_the_startup_hold_is_not() {
+    use super::tick::lifts_rule;
+    let by = |t: Option<&str>| TorrentMeta { paused_by: t.map(str::to_string), ..Default::default() };
+    for t in ["wifi_only", "vpn_required", "schedule", "battery"] {
+        assert!(lifts_rule(&by(Some(t))), "{t}");
+    }
+    for t in [None, Some(PAUSED_BY_USER), Some(crate::scheduler::TAG_STORAGE_FULL), Some(STARTUP_HOLD)] {
+        assert!(!lifts_rule(&by(t)), "{t:?}");
+    }
+    let tagged = TorrentMeta { health: Some(HEALTH_FILES_MISSING.into()), ..by(Some("wifi_only")) };
+    assert!(!lifts_rule(&tagged), "a health tag holds it, not the rule");
+}

@@ -119,7 +119,10 @@ const row = (o = {}) => ({
   check('the ⋮ menu has no Resume row (the header button does it)', !/Resume|onTogglePause/.test(more));
   check('the detail page hides the header Resume when held', /MOVING' \|\| heldByFiles(?: \|\| snap\.allSkipped)? \? null/.test(read('app/torrent/[id].tsx')));
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
-  const ra = kt.slice(kt.indexOf('fun resumeAll('), kt.indexOf('fun resumeAll(') + 4000);
+  // The whole function, up to the next one at the same indent, so an edit inside it can't push a check out of a window.
+  const raAt = kt.indexOf('fun resumeAll(');
+  const raEnd = kt.slice(raAt + 1).search(/\n    (?:(?:private|internal|suspend|@\w+) )*fun /);
+  const ra = kt.slice(raAt, raEnd < 0 ? undefined : raAt + 1 + raEnd);
   check('Kotlin resumeAll (app and notification) skips file-health holds', /heldByFiles/.test(ra) && /files_changed/.test(ra) && /files_missing/.test(ra) && /files_foreign/.test(ra) && /files_mismatch/.test(ra) && /!heldByFiles/.test(ra));
   // Resume all on the notification starts only what Pause all stopped: a download paused by hand stays paused.
   const pa = kt.slice(kt.indexOf('fun pauseAll()'), kt.indexOf('fun pauseAll()') + 2400);

@@ -55,6 +55,8 @@ impl Downloads {
                 .collect()
         };
 
+        // Downloads whose rule (other than storage) no longer applies, with the reason they were paused for.
+        let mut lifted: Vec<(&Fact, PauseReason)> = Vec::new();
         for f in &facts {
             match f.state {
                 State::Downloading => {
@@ -67,7 +69,7 @@ impl Downloads {
                     let mine = effective_blocked(f.allowed, &blocked);
                     let still = f.tag.as_ref().map(|t| mine.contains(t)).unwrap_or(false);
                     if !still {
-                        self.dispatch(&f.id, Event::GovClear(r));
+                        lifted.push((f, r));
                     }
                 }
                 _ => {}
@@ -80,14 +82,37 @@ impl Downloads {
         // transfers writing now or next, so a resume can't take the same room meanwhile. The writers are read once
         // for the pass (each torrent's stats and each folder's stat cost something), and each download let go joins
         // them, so one pass can't let several go that only fit one at a time.
+        //
+        // A rule other than storage lifting (Wi-Fi is back, the schedule opens) lets a download write again with no tap,
+        // so it is admitted the same way, under the same lock, before it is let go: without the room it goes to
+        // Paused(Storage) and comes back by the clear below, like a resume that found no room. The engine's startup
+        // hold is left out: its lift puts back what was running before the engine started, not a new writer.
         let tagged = blocked.iter().any(|t| reason_for_tag(t) == PauseReason::Storage);
         let storage_held: Vec<&Fact> =
             facts.iter().filter(|f| f.state == State::Paused(PauseReason::Storage)).collect();
-        if !tagged && !storage_held.is_empty() {
+        let clears = !tagged && !storage_held.is_empty();
+        if !lifted.is_empty() || clears {
             let _admission = self.admission();
             let mut writers = self.writer_rows(None);
             writers.extend(self.torrent_rows());
-            for f in storage_held {
+            // Oldest first, as the queue starts them.
+            lifted.sort_by(|a, b| (a.0.added_at, &a.0.id).cmp(&(b.0.added_at, &b.0.id)));
+            for (f, r) in lifted {
+                let folder = Path::new(&f.folder);
+                let checked = f.tag.as_deref() != Some(crate::engine::STARTUP_HOLD);
+                let others = need_on_volume(&writers, folder);
+                if checked && !resume_fits_space(f.size, f.held, others, self.admission_space(folder), tagged) {
+                    self.dispatch_if(&f.id, Some(crate::scheduler::TAG_STORAGE_FULL), None, |rec, _| {
+                        (rec.state == State::Paused(r)).then_some(Event::UserResumeBlocked(PauseReason::Storage))
+                    });
+                    continue;
+                }
+                let (next, _) = self.dispatch(&f.id, Event::GovClear(r));
+                if next == State::Queued {
+                    writers.push((folder.to_path_buf(), f.size.map(|s| s.saturating_sub(f.held)).unwrap_or(0)));
+                }
+            }
+            for f in storage_held.into_iter().filter(|_| clears) {
                 let folder = Path::new(&f.folder);
                 let others = need_on_volume(&writers, folder);
                 if self.state_of(&f.id) == Some(State::Paused(PauseReason::Storage))

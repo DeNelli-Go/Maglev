@@ -104,18 +104,16 @@ object StorageHealthDriver {
         }
         EngineHost.ioScope.launch {
             val fs = EngineHost.freeSpace()
+            // Rust admits a resume against the same smaller figure, so it needs the target's free bytes too. A failed
+            // read sends nothing: the engine keeps the last figure, since -1 means "not staging" and would let a
+            // resume count the staging folder's free space alone.
+            targetFreeUpdate(fs)?.let { EngineHost.setTargetFree(it) }
             val own = (fs["freeBytes"] as? Number)?.toLong()
-            if (fs["ok"] != true || own == null) {
-                // Unknown now: Rust must not keep admitting resumes against an old, larger target figure.
-                EngineHost.setTargetFree(-1L)
-                return@launch
-            }
+            if (fs["ok"] != true || own == null) return@launch
             val total = (fs["totalBytes"] as? Number)?.toLong() ?: 0L
             // Staged copies need room on both volumes: the smaller free space is what writes can use.
             val target = stagingTargetFree(fs)
             val free = if (target != null) minOf(own, target) else own
-            // Rust admits a resume against the same smaller figure, so it needs the target's free bytes too.
-            EngineHost.setTargetFree(target ?: -1L)
             val next = StorageGuard.next(reserveBlocked, free, total)
             if (next != reserveBlocked) {
                 reserveBlocked = next
@@ -126,13 +124,22 @@ object StorageHealthDriver {
 
     /**
      * Sends the SAF target's free bytes to the engine once, right after it starts: the resume admission reads them,
-     * and the guard's next pass may be up to 15 s away. -1 when not staging or unknown.
+     * and the guard's next pass may be up to 15 s away. -1 when not staging; nothing when the read failed.
      */
     fun pushTargetFree() {
         EngineHost.ioScope.launch {
-            val fs = EngineHost.freeSpace()
-            EngineHost.setTargetFree(stagingTargetFree(fs) ?: -1L)
+            targetFreeUpdate(EngineHost.freeSpace())?.let { EngineHost.setTargetFree(it) }
         }
+    }
+
+    /**
+     * What to tell the engine about the SAF target after a read of [fs]: its free bytes in staging mode, -1 when the
+     * read worked and Maglev isn't staging, and null (send nothing) when the read failed or staging gave no figure.
+     */
+    private fun targetFreeUpdate(fs: Map<String, Any?>): Long? = when {
+        fs["ok"] != true -> null
+        fs["mode"] != "staging" -> -1L
+        else -> stagingTargetFree(fs)
     }
 
     /** One notification on the edge into ERROR while the app is not in front. */

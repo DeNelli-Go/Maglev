@@ -198,11 +198,31 @@ impl MaglevEngine {
                         });
                         return;
                     }
-                    let mut applied = false;
-                    self.meta.lock().update(&id, |m| {
-                        applied = apply_meta_action(m, expected, &a);
-                    });
+                    // A rule other than the storage guard's lifting (Wi-Fi is back, the schedule opens) lets the torrent
+                    // write again with no tap, so it is admitted like a resume, under the same lock, and held as Storage
+                    // full without the room; the free-space poll lets it go once the room is back. The startup hold is
+                    // left out: its lift puts back what was running before the engine started.
+                    let (applied, held) = {
+                        let _admission = self.downloads.admission();
+                        let lifts = self.meta.lock().get(&id).is_some_and(lifts_rule);
+                        let room = if lifts { self.torrent_resume_room(&id, h) } else { super::control::Admitted::GO };
+                        let mut applied = false;
+                        self.meta.lock().update(&id, |m| {
+                            if !room.held {
+                                applied = apply_meta_action(m, expected, &a);
+                            } else if m.user_gen == expected {
+                                super::control::hold_for_room(m);
+                                applied = true;
+                            }
+                        });
+                        (applied, room.held)
+                    };
                     if !applied {
+                        return;
+                    }
+                    if held {
+                        self.save_meta();
+                        self.ensure_paused(h).await;
                         return;
                     }
                     self.ensure_running(&id, h).await;
@@ -500,4 +520,13 @@ impl MaglevEngine {
             self.save_meta();
         }
     }
+}
+
+/// The planner is starting a torrent that a rule other than the storage guard's held (Wi-Fi only, VPN, a schedule,
+/// battery): its `paused_by` is that rule's tag, no health tag holds it, and the tag is not the engine's startup hold.
+pub(super) fn lifts_rule(m: &TorrentMeta) -> bool {
+    m.health.is_none()
+        && m.paused_by.as_deref().is_some_and(|t| {
+            t != PAUSED_BY_USER && t != crate::scheduler::TAG_STORAGE_FULL && t != super::STARTUP_HOLD
+        })
 }

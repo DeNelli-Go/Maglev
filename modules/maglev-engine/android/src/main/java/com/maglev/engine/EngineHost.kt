@@ -420,6 +420,8 @@ object EngineHost {
         initialized = true
         // The resume admission reads the SAF target's free space; the new session has none until this.
         com.maglev.engine.service.StorageHealthDriver.pushTargetFree()
+        // The resume admission counts an errored download only while a retry is scheduled; the new session knows none.
+        ioScope.launch { AutoRetry.pushRetrying(force = true) }
         // Boost pushes its limit and handle again: the session is new.
         boost?.engineStarted()
         // "Hide from gallery": make sure the .nomedia in the active folder matches the setting.
@@ -2104,10 +2106,19 @@ object EngineHost {
         if (setBlock("storage_full", blocked, null)) emitBlocks()
     }
 
-    /** Tells the engine the SAF target's free bytes (-1 when none or unknown). Does nothing before the engine is up. */
+    /** Tells the engine the SAF target's free bytes (-1 when not staging; a failed read sends nothing). Does nothing before the engine is up. */
     fun setTargetFree(bytes: Long) {
         if (!initialized) return
         call { NativeCore.nativeSetTargetFree(bytes) }
+    }
+
+    /**
+     * Tells the engine which link downloads have an automatic retry scheduled ([AutoRetry]), replacing the last list.
+     * False when the engine isn't up, so the caller sends it again later.
+     */
+    fun setRetrying(ids: Collection<String>): Boolean {
+        if (!initialized) return false
+        return isOk(call { NativeCore.nativeSetRetrying(org.json.JSONArray(ids).toString()) })
     }
 
     /** Kept so an engine restart or a forced governance pass sends the current state again. */

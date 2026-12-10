@@ -58,9 +58,15 @@ impl Downloads {
         self.admission.lock()
     }
 
-    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode, -1 when not staging or unknown.
+    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode, -1 when not staging. A failed read sends
+    /// nothing, so the last figure stays.
     pub fn set_target_free(&self, bytes: i64) {
         self.target_free.store(bytes, Ordering::SeqCst);
+    }
+
+    /// `nativeSetRetrying`: the ids of the downloads with an automatic retry scheduled now, replacing the last list.
+    pub fn set_retrying(&self, ids: impl IntoIterator<Item = String>) {
+        *self.retrying.lock() = ids.into_iter().collect();
     }
 
     /// Lets the resume admission of a link download count the torrents that will write soon (the engine sets it once).
@@ -81,19 +87,20 @@ impl Downloads {
     }
 
     /// The link downloads that will write soon, as `(folder, bytes still to write)`, leaving out `exclude`: the ones
-    /// writing now or retrying by themselves (`writes_on_its_own`), and the queued ones that take the slots free now,
+    /// writing now or with an automatic retry scheduled (`writes_on_its_own`, `nativeSetRetrying`), and the queued ones that take the slots free now,
     /// oldest first, as the governance pass starts them. A queued one past the slot limit, and one a rule other than
     /// storage holds (Wi-Fi only, a schedule, battery), write nothing until a slot frees or the rule clears, which may
     /// be never: counting them would hold every resume on the volume back that long. When one starts later the
     /// storage guard catches it. One paused by you or for storage goes through the resume admission itself. An
     /// unknown size counts as nothing.
     pub(crate) fn writer_rows(&self, exclude: Option<&str>) -> Vec<(PathBuf, u64)> {
+        let retrying = self.retrying.lock().clone();
         let inner = self.inner.lock();
         let need = |r: &DlRecord| (PathBuf::from(&r.folder), r.size.map(|s| s.saturating_sub(r.held)).unwrap_or(0));
         let mut rows = Vec::new();
         let mut queued: Vec<&DlRecord> = Vec::new();
         for r in inner.records.values().filter(|r| Some(r.id.as_str()) != exclude) {
-            if writes_on_its_own(r.state, r.status) {
+            if writes_on_its_own(r.state, r.status, retrying.contains(&r.id)) {
                 rows.push(need(r));
             } else if r.state == State::Queued {
                 queued.push(r);
@@ -339,13 +346,15 @@ impl Downloads {
 pub(crate) const RETRY_STATUSES: [u16; 6] = [408, 429, 500, 502, 503, 504];
 
 /// Is a link download writing now, or about to by itself? Resolving and downloading ones are, and so is one in an error
-/// the auto-retry retries: a network error, a stall, or an HTTP status in [`RETRY_STATUSES`] (`status`). Queued ones
-/// count only for a free slot (`Downloads::writer_rows`); paused, finished, verifying and other errors write nothing.
-pub(crate) fn writes_on_its_own(state: State, status: Option<u16>) -> bool {
+/// the auto-retry retries (a network error, a stall, or an HTTP status in [`RETRY_STATUSES`] (`status`)) while a retry
+/// is really scheduled (`retrying`: Kotlin's AutoRetry named it in `nativeSetRetrying`). With auto-retry off, or its
+/// rounds used up, nothing will start it until a tap. Queued ones count only for a free slot
+/// (`Downloads::writer_rows`); paused, finished, verifying and other errors write nothing.
+pub(crate) fn writes_on_its_own(state: State, status: Option<u16>, retrying: bool) -> bool {
     match state {
         State::Resolving | State::Downloading => true,
-        State::Error(DlError::Network | DlError::Stalled) => true,
-        State::Error(DlError::HttpStatus) => status.is_some_and(|s| RETRY_STATUSES.contains(&s)),
+        State::Error(DlError::Network | DlError::Stalled) => retrying,
+        State::Error(DlError::HttpStatus) => retrying && status.is_some_and(|s| RETRY_STATUSES.contains(&s)),
         _ => false,
     }
 }

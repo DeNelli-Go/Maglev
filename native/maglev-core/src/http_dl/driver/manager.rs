@@ -44,6 +44,7 @@ impl Downloads {
             admission: Mutex::new(()),
             target_free: std::sync::atomic::AtomicI64::new(-1),
             torrent_writers: std::sync::OnceLock::new(),
+            retrying: Mutex::new(std::collections::HashSet::new()),
         });
         me.restore();
         me

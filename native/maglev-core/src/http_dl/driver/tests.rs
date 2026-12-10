@@ -953,7 +953,7 @@ fn a_queued_download_past_the_slots_and_a_rule_held_one_never_hold_a_resume_back
 }
 
 #[test]
-fn an_error_the_auto_retry_retries_counts_and_a_final_one_does_not() {
+fn an_error_counts_only_while_a_retry_is_scheduled() {
     let (rt, dir) = (rt(), tmp("resume_retry"));
     let d = manager(&rt, &dir, &[]);
     *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
@@ -962,11 +962,62 @@ fn an_error_the_auto_retry_retries_counts_and_a_final_one_does_not() {
         r.size = Some(50 * GIB);
         r.status = Some(404);
     });
-    assert!(!d.resume_admission("dl_x").held, "a 404 is not retried by itself");
+    d.set_retrying(["dl_e".to_string()]);
+    assert!(!d.resume_admission("dl_x").held, "a 404 is never retried by itself");
     for status in super::dispatch::RETRY_STATUSES {
         d.update("dl_e", |r, _| r.status = Some(status));
-        assert!(d.resume_admission("dl_x").held, "{status} is retried, so it counts");
+        assert!(d.resume_admission("dl_x").held, "{status} with a retry scheduled counts");
     }
+    // Auto-retry off, or its rounds used up: Kotlin names no retry, and nothing will start it until a tap.
+    d.set_retrying(Vec::new());
+    assert!(!d.resume_admission("dl_x").held, "no retry is coming, so it holds nothing back");
+    d.update("dl_e", |r, _| {
+        r.state = State::Error(DlError::Network);
+        r.status = None;
+    });
+    assert!(!d.resume_admission("dl_x").held, "a network error with no retry scheduled holds nothing back");
+    d.set_retrying(["dl_e".to_string()]);
+    assert!(d.resume_admission("dl_x").held);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_rule_lift_is_admitted_like_a_resume() {
+    let (rt, dir) = (rt(), tmp("rule_lift"));
+    // The schedule stays on through the test, so a download let go goes back to waiting and nothing downloads.
+    let d = manager(&rt, &dir, &["wifi_only", "schedule"]);
+    // 64 GiB volume: reserve 1 GiB. 3 GiB free and 1.5 GiB being written: 0.5 GiB of room is left.
+    *d.space_test.lock() = Some(Space { free: 3 * GIB, total: 64 * GIB });
+    put(&d, "dl_w", State::Resolving, |r| r.size = Some(3 * GIB / 2));
+    put(&d, "dl_big", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB);
+        r.added_at = 1;
+    });
+    put(&d, "dl_small", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB / 4);
+        r.added_at = 2;
+    });
+    put(&d, "dl_small2", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some("wifi_only".into());
+        r.size = Some(GIB / 2);
+        r.added_at = 3;
+    });
+    // A download paused by the engine's startup hold was running before: its lift is not an admission.
+    put(&d, "dl_boot", State::Paused(PauseReason::Network), |r| {
+        r.paused_tag = Some(crate::engine::STARTUP_HOLD.into());
+        r.size = Some(50 * GIB);
+        r.added_at = 4;
+    });
+    d.set_blocked(&tags(&["schedule"]));
+    assert_eq!(d.state_of("dl_big"), Some(State::Paused(PauseReason::Storage)), "1 GiB doesn't fit next to the writer");
+    assert_eq!(tag_of(&d, "dl_big").as_deref(), Some("storage_full"));
+    // The small one fits and is let go (the schedule then holds it); the next one would have fit alone, but the
+    // pass counts the one it just let go.
+    assert_eq!(d.state_of("dl_small"), Some(State::Paused(PauseReason::Schedule)));
+    assert_eq!(d.state_of("dl_small2"), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(d.state_of("dl_boot"), Some(State::Paused(PauseReason::Schedule)));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

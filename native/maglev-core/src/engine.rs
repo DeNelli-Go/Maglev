@@ -1302,10 +1302,16 @@ impl MaglevEngine {
         self.downloads.resume(id)
     }
 
-    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode (-1 when not staging or unknown), so the
+    /// `nativeSetTargetFree`: the SAF target's free bytes in staging mode (-1 when not staging), so the
     /// resume admission reads the same smaller free space as Kotlin's storage guard.
     pub fn set_target_free(&self, bytes: i64) {
         self.downloads.set_target_free(bytes);
+    }
+
+    /// `nativeSetRetrying`: the link downloads Kotlin's AutoRetry has a retry scheduled for, so the resume admission
+    /// counts an errored download only while a retry will really start it.
+    pub fn set_retrying(&self, ids: Vec<String>) {
+        self.downloads.set_retrying(ids);
     }
 
     /// The answer for a download that waits on a file already in its folder (Keep file, Download again, Continue, Start over).
