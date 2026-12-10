@@ -36,9 +36,11 @@ object SignInCookies {
      * with no working WebView has none either (`WebViewSupport`), and then the cookies file is the only source.
      */
     fun browserSupported(): Boolean = try {
-        com.maglev.engine.browser.WebViewSupport.usable() &&
+        // loaded(), not usable(): WebViewFeature loads the WebView in a static setup, and a failure there lasts the process.
+        com.maglev.engine.browser.WebViewSupport.loaded() &&
             WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        com.maglev.engine.browser.WebViewSupport.noteBroken(t)
         false
     }
 

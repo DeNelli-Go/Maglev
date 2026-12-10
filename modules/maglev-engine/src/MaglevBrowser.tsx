@@ -388,6 +388,37 @@ export function useWebViewAvailable(): boolean {
   return ok;
 }
 
+/**
+ * Whether only a new process can bring the browser back: `none` (no), `ready` (yes, and Maglev can restart now) or
+ * `busy` (yes, but downloads, seeding or a video job are running, so Maglev won't restart itself). A WebView class that
+ * broke while no WebView was turned on stays broken until the process ends. `none` where there is no answer.
+ */
+export type WebViewRestartState = 'none' | 'ready' | 'busy';
+
+export function webViewRestartState(): WebViewRestartState {
+  try {
+    if (typeof Native?.webViewRestartState !== 'function') return 'none';
+    const s = Native.webViewRestartState();
+    return s === 'ready' || s === 'busy' ? s : 'none';
+  } catch {
+    return 'none';
+  }
+}
+
+/**
+ * Ends Maglev's process and opens it again, only while nothing is running. Resolves only on refusal: `BUSY` when
+ * downloads started meanwhile, `FAILED` when the restart couldn't start. Never throws.
+ */
+export async function restartMaglev(): Promise<{ ok: boolean; code?: 'BUSY' | 'FAILED' }> {
+  try {
+    if (typeof Native?.restartMaglev !== 'function') return { ok: false, code: 'FAILED' };
+    const r = await Native.restartMaglev();
+    return r?.code === 'BUSY' ? { ok: false, code: 'BUSY' } : { ok: false, code: 'FAILED' };
+  } catch {
+    return { ok: false, code: 'FAILED' };
+  }
+}
+
 /** Opens the system page of Chrome or Android System WebView (whichever is installed), else the list of apps. */
 export async function openWebViewSettings(): Promise<boolean> {
   try {

@@ -456,6 +456,14 @@ export const noWebView = {
     "Maglev's browser needs Android System WebView or Chrome. Turn one of them on in app settings, then come back. If the browser still doesn't open, close Maglev from your recent apps and open it again. Downloads, torrents and video links still work.",
   openSettings: 'Open app settings',
   back: 'Back',
+  /** A WebView part broke while no WebView was on: only a new start of Maglev brings the browser back. */
+  restartBody:
+    "Maglev's browser needs Android System WebView or Chrome. Turn one of them on in app settings, then restart Maglev so the browser can use it. Downloads, torrents and video links still work.",
+  /** The same, while downloads run: Maglev restarts itself only when nothing would be cut off. */
+  restartBusyBody:
+    "Maglev's browser needs Android System WebView or Chrome. Turn one of them on in app settings. Then Maglev has to restart, and it can only do that while nothing is downloading or seeding. Pause your downloads, then come back here.",
+  restart: 'Restart Maglev',
+  restartFailed: "Maglev couldn't restart. Close it from your recent apps and open it again.",
   solver:
     "This check needs Android System WebView or Chrome. Turn one of them on, then come back. If it still doesn't open, close Maglev from your recent apps and open it again.",
 };

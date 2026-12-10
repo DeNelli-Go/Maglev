@@ -749,7 +749,39 @@ class MaglevEngineModule : Module() {
         // on and returning to Maglev brings the browser back without closing the app. Resolves the fresh answer.
         AsyncFunction("recheckWebView") { promise: Promise ->
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                promise.resolve(try { WebViewSupport.recheck() } catch (_: Throwable) { false })
+                val ok = try {
+                    val was = WebViewSupport.loadedNow()
+                    WebViewSupport.recheck().also { now ->
+                        // The start skipped the private-profile sweep while the WebView didn't load. No browser view could
+                        // exist until now, so the profiles of earlier sessions can go before the first one is made.
+                        if (now && !was) PrivateProfiles.sweep()
+                    }
+                } catch (_: Throwable) {
+                    false
+                }
+                promise.resolve(ok)
+            }
+        }
+
+        // "none", "ready" or "busy": whether only a new process can bring the browser back, and whether one can start now.
+        Function("webViewRestartState") { context?.let { WebViewSupport.restartState(it) } ?: "none" }
+
+        // Ends this process and opens Maglev again, only while nothing runs (WebViewSupport.restartApp). Resolves
+        // {ok: false, code: "BUSY"} when downloads run, {ok: false, code: "FAILED"} when the restart couldn't start.
+        AsyncFunction("restartMaglev") { promise: Promise ->
+            val c = context
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (c != null && WebViewSupport.restartState(c) == "busy") {
+                    promise.resolve(mapOf("ok" to false, "code" to "BUSY"))
+                } else {
+                    val started = c != null && try {
+                        WebViewSupport.restartApp(c, appContext.currentActivity)
+                    } catch (t: Throwable) {
+                        android.util.Log.w("MaglevWebView", "restart failed: ${t.javaClass.simpleName}")
+                        false
+                    }
+                    if (!started) promise.resolve(mapOf("ok" to false, "code" to "FAILED"))
+                }
             }
         }
 

@@ -1261,7 +1261,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             buildFailedToLoad = false
             w
         } catch (t: Throwable) {
-            buildFailedToLoad = WebViewSupport.isLoadFailure(t)
+            // A WebView class broken for the process (androidx.webkit's static setup failed earlier) is a load failure too:
+            // no later try in this process can set a WebView up.
+            buildFailedToLoad = WebViewSupport.isBrokenClass(t) || WebViewSupport.isLoadFailure(t)
             if (buildFailedToLoad) WebViewSupport.markFailed(t) else Log.w(PRIVACY_TAG, "the WebView couldn't be set up: ${t.javaClass.simpleName}")
             tearDown(w)
             null

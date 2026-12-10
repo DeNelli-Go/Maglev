@@ -6,12 +6,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Whether this phone has a WebView Maglev can use, and safe ways to reach the WebView's cookie jar and user agent.
@@ -26,6 +29,13 @@ import android.webkit.WebView
  * broken provider again; [recheck] asks again each time Maglev comes back to the front, so turning Chrome or Android
  * System WebView back on brings the browser back without closing Maglev. "Android names no provider" is never
  * remembered: nothing was loaded, so it is asked again every time.
+ *
+ * One failure can't be undone without a new process: a class whose static setup threw (`ExceptionInInitializerError`,
+ * then `NoClassDefFoundError` on every later use) stays broken for the life of the process. androidx.webkit's
+ * `WebViewFeature` and `ProfileStore` load the WebView in such a setup, so calling them while Android names no
+ * provider breaks them for good, and a later WebView then can't be set up even after the person turns the provider
+ * back on. So nothing touches androidx.webkit before [loaded] says the WebView itself loaded, and a broken class seen
+ * anyway is kept in [needsRestart]: [recheck] then stays false and the screens offer to restart Maglev.
  */
 object WebViewSupport {
     private const val TAG = "MaglevWebView"
@@ -44,6 +54,70 @@ object WebViewSupport {
     /** null until known; true once the WebView loaded; false once it failed to load in this process. */
     @Volatile private var known: Boolean? = null
 
+    /** True once a WebView class was seen broken for the life of this process (see the class comment). Never cleared. */
+    @Volatile private var broken = false
+
+    /** True when the WebView already loaded in this process. Asks nothing. */
+    fun loadedNow(): Boolean = known == true && !broken
+
+    /** True when only a new process can bring the browser back: [recheck] can't, whatever the person turns on. */
+    fun needsRestart(): Boolean = broken
+
+    /**
+     * Notes [t] if it shows a WebView class broken for this process: an `ExceptionInInitializerError` or
+     * `NoClassDefFoundError` from android.webkit or androidx.webkit code. Then the answer is false for good.
+     * Returns whether it did.
+     */
+    fun noteBroken(t: Throwable): Boolean {
+        if (!isBrokenClass(t)) return false
+        if (!broken) Log.w(TAG, "a WebView class is broken until Maglev restarts: ${t.javaClass.simpleName}")
+        broken = true
+        known = false
+        return true
+    }
+
+    internal fun isBrokenClass(t: Throwable): Boolean {
+        var e: Throwable? = t
+        var depth = 0
+        var classError = false
+        var webkit = false
+        while (e != null && depth < 8) {
+            if (e is ExceptionInInitializerError || e is NoClassDefFoundError) classError = true
+            if (e.message?.contains("webkit", ignoreCase = true) == true) webkit = true
+            if (e.stackTrace.any { it.className.startsWith("androidx.webkit.") || it.className.startsWith("android.webkit.") }) webkit = true
+            e = e.cause
+            depth++
+        }
+        return classError && webkit
+    }
+
+    /**
+     * True only once the WebView itself loaded in this process (a `CookieManager` was made). The guard for every
+     * androidx.webkit call outside a browser view that already has its WebView: those calls load the WebView inside a
+     * class's static setup, where a failure is permanent. Unknown on the main thread is settled with [probe]; off it,
+     * the probe is posted to the main thread and waited for up to 3 s (false if it doesn't answer in time). Never
+     * touches the WebView while Android names no provider.
+     */
+    fun loaded(): Boolean {
+        known?.let { return it && !broken }
+        if (!hasProvider()) return false
+        if (Looper.myLooper() == Looper.getMainLooper()) return probe()
+        val done = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            try {
+                probe()
+            } catch (_: Throwable) {
+            }
+            done.countDown()
+        }
+        try {
+            done.await(3, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        return known == true && !broken
+    }
+
     /**
      * True when the WebView can be used. On the main thread, an unknown answer is settled at once with [probe]. Off it,
      * only Android's provider name is checked (a first `CookieManager` call off the main thread can wait on it), and
@@ -51,6 +125,7 @@ object WebViewSupport {
      * engine's start). Below API 26 that open answer is true, so the browser view guards its own WebView too.
      */
     fun available(c: Context?): Boolean {
+        if (broken) return false
         known?.let { return it }
         // Not kept: the person may turn the WebView's app on and come back.
         if (!hasProvider()) return false
@@ -63,8 +138,35 @@ object WebViewSupport {
      */
     fun unprobedLegacy(): Boolean = known == null && Build.VERSION.SDK_INT < Build.VERSION_CODES.O
 
+    /**
+     * What restarting Maglev would do for the browser: `none` (no restart needed), `ready` (a WebView class is broken for
+     * this process and nothing runs in the foreground service or as a video job, so the process can go now) or `busy`
+     * (broken, but downloads, seeding or a video job run; the screens ask the person to pause them first).
+     */
+    fun restartState(c: Context): String = when {
+        !broken -> "none"
+        com.maglev.engine.service.MaglevTorrentService.instance != null -> "busy"
+        com.maglev.engine.videosites.VideoWork.busy(c) -> "busy"
+        else -> "ready"
+    }
+
+    /**
+     * Main thread. Starts Maglev's launcher screen in a fresh task and ends this process, so the next one loads the
+     * WebView from scratch. Refused (false) unless [restartState] is `ready`: with nothing running, ending the process
+     * loses nothing that a normal process death wouldn't keep (see handbook/architecture.md). Returns only on refusal.
+     */
+    fun restartApp(c: Context, activity: android.app.Activity?): Boolean {
+        if (restartState(c) != "ready") return false
+        val launch = c.packageManager.getLaunchIntentForPackage(c.packageName)?.component ?: return false
+        val intent = Intent.makeRestartActivityTask(launch)
+        (activity ?: c).startActivity(intent)
+        activity?.finishAffinity()
+        Runtime.getRuntime().exit(0)
+        return true
+    }
+
     /** False once Maglev knows there is no working WebView, or while Android names no provider. Never loads it. */
-    fun usable(): Boolean = known ?: hasProvider()
+    fun usable(): Boolean = !broken && (known ?: hasProvider())
 
     /**
      * Main thread. Creates `CookieManager` once (so a later read on a worker thread never needs the main thread to start
@@ -81,6 +183,7 @@ object WebViewSupport {
             true
         } catch (t: Throwable) {
             Log.w(TAG, "WebView didn't load: ${t.javaClass.simpleName}")
+            noteBroken(t)
             known = false
             false
         }
@@ -90,9 +193,11 @@ object WebViewSupport {
      * Main thread, when the app comes back to the front. Asks again even after a remembered load failure: the person may
      * have turned the WebView's app back on without closing Maglev, and a fresh `CookieManager.getInstance()` then
      * works. The answer changes once, at the end, so a thread that reads it meanwhile never sees "unknown". A try that
-     * still fails leaves the failure in place. Never throws.
+     * still fails leaves the failure in place. A WebView class broken for this process ([needsRestart]) keeps the answer
+     * false: the cookie jar may load again, but a browser view still couldn't be set up. Never throws.
      */
     fun recheck(): Boolean {
+        if (broken) return false
         if (known == true) return true
         if (!hasProvider()) return false
         return try {
@@ -101,6 +206,7 @@ object WebViewSupport {
             true
         } catch (t: Throwable) {
             Log.w(TAG, "WebView still doesn't load: ${t.javaClass.simpleName}")
+            noteBroken(t)
             known = false
             false
         }
@@ -112,6 +218,7 @@ object WebViewSupport {
      */
     fun markFailed(t: Throwable) {
         Log.w(TAG, "the browser couldn't make a WebView: ${t.javaClass.simpleName}")
+        noteBroken(t)
         known = false
     }
 
@@ -155,6 +262,7 @@ object WebViewSupport {
             CookieManager.getInstance().also { known = true }
         } catch (t: Throwable) {
             // Like [probe]: any throw here is the provider failing to load.
+            noteBroken(t)
             known = false
             null
         }
@@ -173,7 +281,7 @@ object WebViewSupport {
         return try {
             WebSettings.getDefaultUserAgent(c).ifEmpty { FALLBACK_USER_AGENT }
         } catch (t: Throwable) {
-            if (isLoadFailure(t)) known = false
+            if (!noteBroken(t) && isLoadFailure(t)) known = false
             FALLBACK_USER_AGENT
         }
     }

@@ -28,10 +28,15 @@ object PrivateProfiles {
     private var open = 0
     private var session = 0
 
-    /** True when private views can get their own profile. */
+    /**
+     * True when private views can get their own profile. Asks androidx.webkit only once the WebView itself loaded
+     * ([WebViewSupport.loaded]): `WebViewFeature` loads the WebView in a class's static setup, and a failure there
+     * (no provider yet) would break the browser until Maglev restarts.
+     */
     fun supported(): Boolean = try {
-        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
-    } catch (_: Throwable) {
+        WebViewSupport.loaded() && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+    } catch (t: Throwable) {
+        WebViewSupport.noteBroken(t)
         false
     }
 
@@ -100,7 +105,8 @@ object PrivateProfiles {
     }
 
     /**
-     * `ProfileDelete`, at `EngineHost`'s start before any WebView exists in the process: deletes every profile whose name
+     * `ProfileDelete`, at `EngineHost`'s start before any WebView exists in the process (and only when the WebView loads:
+     * with none there are no profiles to delete, and asking would break androidx.webkit): deletes every profile whose name
      * starts with [PREFIX] (the sessions of earlier processes). Runs on the main thread (posts there from another); holds
      * no lock. A throw (a living WebView uses the profile, or it was loaded) leaves that profile for the next start.
      */
