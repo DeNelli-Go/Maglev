@@ -1,7 +1,6 @@
 package com.maglev.engine.videosites.signin
 
 import android.content.Context
-import android.webkit.CookieManager
 import androidx.webkit.CookieManagerCompat
 import androidx.webkit.WebViewFeature
 import java.text.SimpleDateFormat
@@ -32,10 +31,16 @@ object SignInCookies {
     const val MAX_COOKIES = 500
     private const val HEADER_HTTPONLY = "#HttpOnly_"
 
-    /** True when this WebView can hand out cookies with their attributes. Without it there is no browser source. */
+    /**
+     * True when this WebView can hand out cookies with their attributes. Without it there is no browser source. A phone
+     * with no working WebView has none either (`WebViewSupport`), and then the cookies file is the only source.
+     */
     fun browserSupported(): Boolean = try {
-        WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)
-    } catch (_: Throwable) {
+        // loaded(), not usable(): WebViewFeature loads the WebView in a static setup, and a failure there lasts the process.
+        com.maglev.engine.browser.WebViewSupport.loaded() &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)
+    } catch (t: Throwable) {
+        com.maglev.engine.browser.WebViewSupport.noteBroken(t)
         false
     }
 
@@ -136,6 +141,22 @@ object SignInCookies {
         return "LOGIN_INFO" in mine && listOf("SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID").any { it in mine }
     }
 
+    /** True when [cookies] hold the site's login cookie ([SignInSites.loginCookieName]) with a value, on the site or a subdomain. */
+    fun hasLoginCookie(cookies: List<Cookie>, site: String): Boolean {
+        val name = SignInSites.loginCookieName(site) ?: return false
+        return cookies.any { it.name == name && it.value.isNotEmpty() && SignInSites.covers(site, it.domain) }
+    }
+
+    /**
+     * A direct "signed in" answer from the jar alone: YouTube's auth-cookie check, or the login cookie of a site that has
+     * one. Null for any other site, which needs the sign-in tab's record.
+     */
+    fun signedInDirect(cookies: List<Cookie>, site: String): Boolean? = when {
+        site == SignInSites.YOUTUBE -> hasYoutubeAuth(cookies)
+        SignInSites.loginCookieName(site) != null -> hasLoginCookie(cookies, site)
+        else -> null
+    }
+
     // ---- The browser's jar ----
 
     /** The URLs asked for cookies: the page (scheme, host and path only, when it belongs to [site]), the site's home pages, its extras. */
@@ -160,7 +181,8 @@ object SignInCookies {
     fun jar(site: String, pageUrl: String? = null): List<Cookie> {
         if (!browserSupported()) throw SignInException(SignInCodes.BROWSER_UNSUPPORTED, site, SignInSource.BROWSER)
         try {
-            val cm = CookieManager.getInstance()
+            val cm = com.maglev.engine.browser.WebViewSupport.cookieManager()
+                ?: throw SignInException(SignInCodes.BROWSER_UNSUPPORTED, site, SignInSource.BROWSER)
             cm.flush()
             val all = ArrayList<Cookie>()
             for (u in urlsFor(site, pageUrl)) {
@@ -192,26 +214,54 @@ object SignInCookies {
     /** True when the jar has at least one cookie for [site] (never means signed in). False without `GET_COOKIE_INFO`. */
     fun found(site: String): Boolean = try { jar(site).isNotEmpty() } catch (_: Throwable) { false }
 
-    private fun noteKey(c: Cookie): String = c.domain + "\t" + c.name
-
-    /** The (domain, name) of every cookie the jar holds for [site], for the sign-in tab's note. */
-    fun noteNames(site: String): Set<String> = jar(site).map { noteKey(it) }.toSet()
+    /** The note's key for one cookie: its domain and name. A cookie the note has no key for is new. */
+    internal fun noteKey(c: Cookie): String = c.domain + "\t" + c.name
 
     /**
-     * True when [now] holds a sign-in cookie that [before] (the note's keys) didn't. A site with known auth cookie names
-     * counts only those. Otherwise a login page's own CSRF or consent cookie must not count, so only a new cookie that
-     * outlives the session (has an expiry) and is Secure or HttpOnly does.
+     * A short hash of a cookie's value, kept in memory with the note so a sign-in that rewrites a cookie the browser
+     * already had (a new value under the same name) can be told from a visit. Never stored or logged; the value itself
+     * is never kept.
      */
-    fun signedInSince(before: Set<String>, now: List<Cookie>, site: String): Boolean {
+    internal fun valueHash(c: Cookie): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(c.value.toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    /** The note for [cookies]: each cookie's key mapped to its value hash. */
+    internal fun noteOf(cookies: List<Cookie>): Map<String, String> = cookies.associate { noteKey(it) to valueHash(it) }
+
+    /** The note of every cookie the jar holds for [site], for the sign-in tab. */
+    fun noteNames(site: String): Map<String, String> = noteOf(jar(site))
+
+    /**
+     * True when [now] holds a sign-in cookie that [before] (the note) didn't. A site with known auth cookie names counts
+     * only those, and for them a changed value counts too (the sign-in rewrote a cookie that was already there). Any other
+     * cookie's value change is a routine refresh (a bot-check or session-tracker cookie) and never counts. A site with no
+     * auth names counts only a new cookie that outlives the session (has an expiry) and is Secure or HttpOnly, so a
+     * login page's own CSRF or consent cookie doesn't.
+     */
+    fun signedInSince(before: Map<String, String>, now: List<Cookie>, site: String): Boolean {
         val auth = SignInSites.authCookieNames(site)
         return now.any { c ->
-            noteKey(c) !in before &&
-                if (auth.isNotEmpty()) c.name in auth else c.expires != 0L && (c.secure || c.httpOnly)
+            val old = before[noteKey(c)]
+            if (auth.isNotEmpty()) c.name in auth && (old == null || old != valueHash(c))
+            else old == null && c.expires != 0L && (c.secure || c.httpOnly)
+        }
+    }
+
+    /**
+     * True when the site's login cookie ([SignInSites.loginCookieName]) is in [now] with a value that [before] (the note)
+     * didn't have: new, or rewritten. A cookie that is merely still there, with the value it had, is the old session.
+     */
+    fun loginCookieChanged(before: Map<String, String>, now: List<Cookie>, site: String): Boolean {
+        val name = SignInSites.loginCookieName(site) ?: return false
+        return now.any { c ->
+            c.name == name && c.value.isNotEmpty() && SignInSites.covers(site, c.domain) && before[noteKey(c)] != valueHash(c)
         }
     }
 
     /** [signedInSince] against the jar as it is now. */
-    fun signedInSince(before: Set<String>, site: String): Boolean = signedInSince(before, jar(site), site)
+    fun signedInSince(before: Map<String, String>, site: String): Boolean = signedInSince(before, jar(site), site)
 
     /**
      * Expires the cookies of each of [domains] (a site, its subdomains) in the Default jar: every cookie `getCookieInfo`
@@ -223,7 +273,7 @@ object SignInCookies {
         val names = HashSet<String>()
         val touched = LinkedHashSet<String>()
         try {
-            val cm = CookieManager.getInstance()
+            val cm = com.maglev.engine.browser.WebViewSupport.cookieManager() ?: throw IllegalStateException("no WebView")
             val supported = browserSupported()
             for (d in domains.map { it.trim().trimStart('.').lowercase() }.filter { it.isNotEmpty() }) {
                 touched.add(SignInSites.siteOf(d) ?: d)
@@ -250,6 +300,7 @@ object SignInCookies {
             cm.flush()
         } catch (_: Throwable) { }
         SignInStore.dropHere(c, touched)
+        SignInStore.clearLoginStale(c, touched)
         return names.size
     }
 }

@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { maglevEngine, type DetailFile, type PausedBy, type TorrentState } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
-import { Banner, Button, ListRow, Sheet } from '../ui';
+import { Banner, Button, ButtonPair, ListRow, Sheet } from '../ui';
+import { openLabel } from '../../utils/fileKind';
+import { openWithHelp } from '../../utils/openFile';
 import { fileName, isStreamable, streamReadiness } from './torrentLabels';
 import { banners, notices } from '../../constants/copy';
 import { entrySubtitle, type EntryMode } from '../subtitles/flow';
@@ -61,8 +63,10 @@ export function RemoveFilesSheet({ visible, count, bytes, busy, error, onClose, 
         {`Deletes ${formatBytes(bytes)} from your phone and stops downloading ${count === 1 ? 'it' : 'them'}. Other files keep going.`}
       </Text>
       <View style={styles.stack}>
-        <Button label="Remove" icon="trash" variant="danger" fullWidth loading={busy} onPress={onConfirm} />
-        <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
+        <ButtonPair>
+          <Button label="Remove" icon="trash" variant="danger" fullWidth loading={busy} onPress={onConfirm} />
+          <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
+        </ButtonPair>
       </View>
     </Sheet>
   );
@@ -100,8 +104,10 @@ export function SavedTorrentSheet({ saved, onClose }: SavedTorrentSheetProps) {
       {error ? <Banner tone="danger" title={banners.detail.shareFailed.title} body={error} /> : null}
       <Text style={styles.hint}>The file keeps this torrent's current trackers.</Text>
       <View style={styles.stack}>
-        <Button label="Share" icon="share" variant="secondary" fullWidth onPress={share} />
-        <Button label="Done" variant="ghost" fullWidth onPress={onClose} />
+        <ButtonPair>
+          <Button label="Share" icon="share" variant="secondary" fullWidth onPress={share} />
+          <Button label="Done" variant="ghost" fullWidth onPress={onClose} />
+        </ButtonPair>
       </View>
     </Sheet>
   );
@@ -128,10 +134,16 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [error, setError] = useState<string | null>(null);
+  // The button under the error, when Open can say what to do next (Show folder, Pick folder again).
+  const [errorAction, setErrorAction] = useState<{ label: string; run: () => void } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Open can take a while (the installer, a slow provider). Only close if the same file is still the open sheet then.
+  const openIndex = useRef<number | null>(null);
+  openIndex.current = file ? file.index : null;
 
   useEffect(() => {
     setError(null);
+    setErrorAction(null);
     setBusy(false);
   }, [file]);
 
@@ -191,10 +203,17 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
 
   return (
     <Sheet visible={!!file} onClose={onClose} title={file ? fileName(file.path) : 'File'}>
-      {error ? <Banner tone="danger" title={banners.detail.actionFailed.title} body={error} /> : null}
+      {error ? <Banner tone="danger" title={banners.detail.actionFailed.title} body={error} actionLabel={errorAction?.label} onAction={errorAction?.run} /> : null}
       {file && done ? (
         <>
-          <ListRow title="Open" icon="file" onPress={() => run(maglevEngine.openFile(id, file.index), 'No app can open this file.')} />
+          <ListRow
+            title={openLabel(file.path)}
+            icon={openLabel(file.path) === 'Install' ? 'file-app' : 'file'}
+            onPress={() => void openWithHelp(() => maglevEngine.openFile(id, file.index), { showNotice: (n) => {
+                  setError(n.message);
+                  setErrorAction(n.actionLabel && n.onAction ? { label: n.actionLabel, run: n.onAction } : null);
+                }, showFolder: () => maglevEngine.openFolder(id) }).then((ok) => ok && openIndex.current === file.index && onClose())}
+          />
           <ListRow title="Share" icon="share" onPress={() => run(maglevEngine.shareFile(id, file.index), 'Sharing failed.')} />
         </>
       ) : null}

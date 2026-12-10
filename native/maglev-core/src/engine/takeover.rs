@@ -228,7 +228,7 @@ impl MaglevEngine {
         }
         // Another torrent, or a file link, may be taking over one of these very files: one run per file, or each
         // would delete what the other still needs.
-        let paths: Vec<String> = foreign.iter().map(|i| plan.dir.join(&plan.layout.files[*i].rel).to_string_lossy().into_owned()).collect();
+        let paths: Vec<String> = foreign.iter().map(|i| crate::takeover::claim_key(&plan.dir.join(&plan.layout.files[*i].rel))).collect();
         let Some(_claim) = claim(paths) else {
             return Err(EngineError::new(ErrorCode::InvalidState, "These files are already being checked."));
         };

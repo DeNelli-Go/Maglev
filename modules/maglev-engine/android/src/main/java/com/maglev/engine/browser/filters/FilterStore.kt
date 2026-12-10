@@ -53,6 +53,9 @@ object FilterStore {
     /** ...unless its own host has served such a change for this long. */
     private const val CAP_GRACE_MS = 3 * 24 * 60 * 60 * 1000L
     private const val DAY_MS = 24 * 60 * 60 * 1000L
+
+    /** The longest [deferredUpdate] waits for a first page; with no browser page by then it goes on. */
+    private const val FIRST_PAGE_WAIT_MS = 60_000L
     /** The cap grows by this much for every day the copy in use is old. */
     private const val AGE_CAP_PER_DAY = 0.01
     private const val TAG = "MaglevFilters"
@@ -107,6 +110,8 @@ object FilterStore {
     private val lock = java.lang.Object()
     private var app: Context? = null
     private var started = false
+    /** The first engine's load or compile has been started (see [warmAtStart]). */
+    private var loadStarted = false
     private var epoch = 0L
     private var active: Gen? = null
 
@@ -151,12 +156,36 @@ object FilterStore {
     // region Start (the model's Start and Load)
 
     /** Loads or compiles the first engine in the background, once per process. Safe from any thread. */
-    fun warm(context: Context) {
+    fun warm(context: Context) = prepare(context, load = true, deferred = true)
+
+    /** Counted down by the first page that finished loading in this process; the 2 GB phone's own update waits for it. */
+    private val firstPage = java.util.concurrent.CountDownLatch(1)
+
+    /** The browser's first page finished loading ([deferredUpdate] may start now). Safe from any thread, and repeatable. */
+    fun pageFinished() = firstPage.countDown()
+
+    /**
+     * What the app's start and its status calls use: reads the switches, and starts the engine as [warm] does except on
+     * a phone with no working WebView (there is no browser to block for) or with little memory
+     * (`WebViewSupport.lowMemory`). There the engine, with every list it holds, comes into memory only when the browser
+     * first opens ([warm] from the browser view and [awaitPage]), not at every start.
+     */
+    fun warmAtStart(context: Context) {
+        val c = context.applicationContext
+        val load = com.maglev.engine.browser.WebViewSupport.available(c) && !com.maglev.engine.browser.WebViewSupport.lowMemory(c)
+        prepare(context, load, deferred = true)
+    }
+
+    /** [deferred] is false when [update] itself asked for the load: that run is the update, so none is added to it. */
+    private fun prepare(context: Context, load: Boolean, deferred: Boolean) {
         synchronized(lock) {
-            if (started) return
-            started = true
-            app = context.applicationContext
-            readPrefs(context.applicationContext)
+            if (!started) {
+                started = true
+                app = context.applicationContext
+                readPrefs(context.applicationContext)
+            }
+            if (!load || loadStarted) return
+            loadStarted = true
         }
         if (!NativeCore.loaded) return
         pool.execute {
@@ -166,6 +195,53 @@ object FilterStore {
                 Log.w(TAG, "start failed: ${t.message}")
                 synchronized(lock) { if (active == null && job == "idle") startCompileLocked("start", floor = true) }
             }
+            if (!deferred) return@execute
+            try {
+                deferredUpdate()
+            } catch (t: Throwable) {
+                Log.w(TAG, "deferred list update skipped: ${t.message}")
+            }
+        }
+    }
+
+    /**
+     * A phone with little memory ends a background update with `WAITS_FOR_BROWSER` until the engine is loaded, and the
+     * daily job rarely finds it loaded. So the first load in a process runs one update when the lists are over a day
+     * old, "Update lists automatically" is on, the link isn't metered and no earlier run was lost to a kill. It runs on
+     * the load's own thread, once per process ([prepare]), after the first page finished loading (a page that waits on
+     * the engine must not compete with a fetch and a compile), and never when an update asked for the load.
+     */
+    private fun deferredUpdate() {
+        val c = app ?: return
+        if (!com.maglev.engine.browser.WebViewSupport.lowMemory(c) || !ListsUpdater.autoOn(c)) return
+        try {
+            firstPage.await(FIRST_PAGE_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return
+        }
+        val hold = ListsUpdater.holdReason(c)
+        if (hold != null && hold != ListsUpdater.LOW_RAM_WAIT) return
+        // Freshness is read once nothing else is building or updating: an update that ran meanwhile has moved it.
+        val fresh = synchronized(lock) {
+            val deadline = System.currentTimeMillis() + 3 * BUDGET_MS
+            while (job != "idle") {
+                val left = deadline - System.currentTimeMillis()
+                if (left <= 0) return
+                lock.wait(left)
+            }
+            val now = System.currentTimeMillis()
+            val newest = readCurrent(root(c))?.lists?.values?.mapNotNull { it.updatedAt }?.maxOrNull()
+            newest != null && newest <= now && now - newest < DAY_MS
+        }
+        if (fresh) return
+        val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        if (cm == null || cm.isActiveNetworkMetered) return
+        ListsUpdater.markRun(c, true)
+        try {
+            update(c, background = true)
+        } finally {
+            ListsUpdater.markRun(c, false)
         }
     }
 
@@ -407,7 +483,7 @@ object FilterStore {
         catalogLists: Map<String, Pair<String, String>> = emptyMap(),
         quietIds: Collection<String> = emptyList(),
     ) {
-        warm(context)
+        warmAtStart(context)
         synchronized(lock) {
             custom = customLists.filter { (_, u) -> u.startsWith("https://", ignoreCase = true) }
             // Only an entry that FilterCatalog accepts (its id of the catalog's shape, https, a known format) counts.
@@ -799,8 +875,22 @@ object FilterStore {
      * Update now, or the daily job: every list that is on, with conditional requests, the checks, one compile and the
      * canaries. Blocking. Answers the `UpdateResult` of the boundary page, or a failure envelope.
      */
-    fun update(context: Context): Map<String, Any?> {
-        warm(context)
+    fun update(context: Context, background: Boolean = false): Map<String, Any?> {
+        val c = context.applicationContext
+        // No working WebView: there is no browser to block for, so nothing is loaded or fetched.
+        if (!com.maglev.engine.browser.WebViewSupport.available(c)) {
+            return mapOf("ok" to false, "code" to "NO_WEBVIEW", "message" to "The browser can't open on this phone.")
+        }
+        // The daily job on a phone with little memory: the engine comes into memory only when the browser opens, and a
+        // daily run must not load it. It runs only when the browser already did; Update now always runs.
+        if (background && com.maglev.engine.browser.WebViewSupport.lowMemory(c) && !synchronized(lock) { loadStarted }) {
+            return mapOf("ok" to false, "code" to "WAITS_FOR_BROWSER", "message" to "The lists load when the browser opens.")
+        }
+        // Below Android 8 the WebView can't be checked without loading it: a run nobody asked for waits for an answer.
+        if (background && com.maglev.engine.browser.WebViewSupport.unprobedLegacy()) {
+            return mapOf("ok" to false, "code" to "WAITS_FOR_BROWSER", "message" to "The lists load when the browser opens.")
+        }
+        prepare(context, load = true, deferred = false)
         BrowserGovernance.blockedReason(context)?.let { return mapOf("ok" to false, "code" to "BLOCKED", "message" to it) }
         if (!NativeCore.loaded) return mapOf("ok" to false, "code" to "ENGINE_UNAVAILABLE", "message" to "The filter engine isn't available.")
         val (e, todo) = synchronized(lock) {
@@ -1174,6 +1264,9 @@ object FilterStore {
             "reverted" to reverted,
             "revertCount" to revertCount,
             "lastUpdate" to lastUpdate,
+            // No engine was started: on a phone without a working WebView or with little memory it loads when the
+            // browser first opens (warmAtStart).
+            "loadsWithBrowser" to (a == null && started && !loadStarted),
         )
     }
 

@@ -93,6 +93,42 @@ object SubtitleStaging {
         }
     }
 
+    /** True when subtitles were asked for with download [id] and are still staged (fetching, fetched or failed). */
+    fun isStaged(context: Context, id: String): Boolean = id.matches(SAFE_ID) && dir(context, id).isDirectory
+
+    /**
+     * The fetched subtitle files of download [id], for putting into the video while it is joined (see VideoEmbed). A
+     * fetch still running in this process is waited for, at most [waitMs] and only while [stillWanted] (false once the
+     * download is removed; then none are given). The files stay staged: they are still written
+     * next to the video when it finishes, since players differ in which they show. See [embeddable] for which count.
+     */
+    fun filesForEmbed(context: Context, id: String, waitMs: Long, stillWanted: () -> Boolean): List<Pair<File, String>> {
+        if (!isStaged(context, id)) return emptyList()
+        val until = System.currentTimeMillis() + waitMs
+        while (stillWanted() && synchronized(lock) { id in fetching } && System.currentTimeMillis() < until) {
+            Thread.sleep(250)
+        }
+        if (!stillWanted()) return emptyList()
+        return synchronized(lock) { embeddable(dir(context, id)) }
+    }
+
+    /**
+     * The subtitle files of the staged [folder] that may go inside the video, each with yt-dlp's language code from its
+     * name (`sub.<code>.<ext>`). Only a fetch that ended with every language asked for counts: while `.fetching` is
+     * there a file can still be half written (a fetch that outlived the wait, or died with the app), and after `.partial`
+     * or `.failed` the files are not the whole set. Such a folder gives none; its files are still written next to the
+     * video, where a later fetch can't leave a track cut short inside it.
+     */
+    internal fun embeddable(folder: File): List<Pair<File, String>> {
+        if (File(folder, FETCHING).exists() || File(folder, PARTIAL).exists() || File(folder, FAILED).exists()) return emptyList()
+        return File(folder, FILES).listFiles().orEmpty()
+            .filter { it.isFile && it.name.startsWith("sub.") && (it.name.endsWith(".vtt") || it.name.endsWith(".srt")) }
+            .sortedBy { it.name }
+            .map { it to it.name.removePrefix("sub.").substringBeforeLast('.') }
+    }
+
+    private val SAFE_ID = Regex("[A-Za-z0-9_-]+")
+
     private fun placedPrefs(context: Context) = context.getSharedPreferences("subtitle-placed", Context.MODE_PRIVATE)
 
     /**

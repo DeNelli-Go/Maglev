@@ -4,6 +4,7 @@ import {
   DEFAULT_BOOST,
   DEFAULT_PEER_TIMEOUT_MINS,
   PEER_TIMEOUT_OPTIONS,
+  DEFAULT_LISTEN_PORT,
   DEFAULT_SETTINGS,
   SETTINGS_SCHEMA_VERSION,
   type AccentName,
@@ -47,6 +48,31 @@ function loadKv(): SyncKv {
     // fall through to memory
   }
   return inMemoryKv;
+}
+
+/**
+ * This build's default incoming port: `extra.defaultListenPort` from the app config, which only the pull request build
+ * sets (plugins/withPrBuild.js), else 6881. 6881 too where expo-constants can't load (Node test runners).
+ */
+function loadBuildListenPort(): number {
+  try {
+    if (typeof require === 'function') {
+      const mod = require('expo-constants');
+      const v = (mod?.default ?? mod)?.expoConfig?.extra?.defaultListenPort;
+      if (Number.isInteger(v) && v > 0 && v < 65536) return v;
+    }
+  } catch {
+    // fall through to the shared default
+  }
+  return DEFAULT_LISTEN_PORT;
+}
+
+/** A fresh copy of the defaults, with this build's incoming port. */
+export function defaultSettings(listenPort: number = DEFAULT_LISTEN_PORT): MaglevSettings {
+  const d: MaglevSettings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+  d.network.listeningPort = listenPort;
+  d.network.mappedPort = listenPort;
+  return d;
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -135,20 +161,30 @@ function sanitizeBoost(v: unknown): MaglevSettings['network']['boost'] {
 /** Every accent the app knows; anything else saved falls back to lime. */
 const ACCENT_NAMES: readonly AccentName[] = ['lime', 'cyan', 'pink', 'orange', 'violet', 'blue', 'amber', 'mint'];
 
-/** Upgrades any persisted payload (any version, or none) to the current schema with defaults for missing fields. */
-export function migrateSettings(raw: unknown): MaglevSettings {
-  const defaults: MaglevSettings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+/**
+ * Upgrades any persisted payload (any version, or none) to the current schema with defaults for missing fields.
+ * `listenPort` is this build's default incoming port (see `loadBuildListenPort`).
+ */
+export function migrateSettings(raw: unknown, listenPort: number = DEFAULT_LISTEN_PORT): MaglevSettings {
+  const defaults = defaultSettings(listenPort);
   const body = isPlainObject(raw) && isPlainObject(raw.settings) ? raw.settings : raw;
   const merged = mergeWithDefaults(defaults, body);
   // Schema 4 raised the connection default from 40 to 60: a third of the slots now stay free for incoming peers, and
   // the rest drain dead addresses faster. A saved 40 from before is the old default, not a choice, so it moves too.
   const version = isPlainObject(raw) && typeof raw.version === 'number' ? raw.version : 0;
   if (version < 4 && merged.bandwidth.maxConnectionsPerTorrent === 40) merged.bandwidth.maxConnectionsPerTorrent = 60;
+  // Schema 5 gave a build its own default port. Before it every build saved 6881, so in a build whose default differs
+  // a saved 6881 is the old shared default, not a choice: it moves, once. A port chosen after this stays.
+  if (version < 5 && listenPort !== DEFAULT_LISTEN_PORT && merged.network.listeningPort === DEFAULT_LISTEN_PORT) {
+    merged.network.listeningPort = listenPort;
+    merged.network.mappedPort = listenPort;
+  }
   if (!ACCENT_NAMES.includes(merged.appearance.accent)) merged.appearance.accent = 'lime';
   if (!['clean', 'retro', 'mono'].includes(merged.appearance.fontStyle)) merged.appearance.fontStyle = 'clean';
   if (merged.appearance.showSpeedTotals !== true) merged.appearance.showSpeedTotals = false;
   if (merged.appearance.swipeActions !== false) merged.appearance.swipeActions = true;
   if (merged.appearance.showFileIcons !== false) merged.appearance.showFileIcons = true;
+  if (merged.appearance.vibration !== false) merged.appearance.vibration = true;
   if (merged.bandwidth.autoRetry !== 'off' && merged.bandwidth.autoRetry !== 'after') merged.bandwidth.autoRetry = 'after';
   if (!AUTO_RETRY_DELAYS.includes(merged.bandwidth.autoRetryDelayMin)) merged.bandwidth.autoRetryDelayMin = 5;
   if (!PEER_TIMEOUT_OPTIONS.includes(merged.bandwidth.peerTimeoutMins)) merged.bandwidth.peerTimeoutMins = DEFAULT_PEER_TIMEOUT_MINS;
@@ -178,9 +214,11 @@ export class MaglevSettingsStore {
   private listeners: Set<SettingsListener> = new Set();
   private kv: SyncKv;
   private storageKey = 'maglev_settings';
+  private listenPort: number;
 
   private constructor() {
     this.kv = loadKv();
+    this.listenPort = loadBuildListenPort();
     this.settings = this.load();
   }
 
@@ -246,7 +284,7 @@ export class MaglevSettingsStore {
    * Reset settings to canonical defaults.
    */
   public resetToDefaults(): MaglevSettings {
-    this.settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+    this.settings = defaultSettings(this.listenPort);
     this.notifyListeners();
     this.persist();
     return this.settings;
@@ -277,11 +315,11 @@ export class MaglevSettingsStore {
   private load(): MaglevSettings {
     try {
       const raw = this.kv.getItemSync(this.storageKey);
-      if (raw) return migrateSettings(JSON.parse(raw));
+      if (raw) return migrateSettings(JSON.parse(raw), this.listenPort);
     } catch {
       // corrupt payload: start from defaults
     }
-    return JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+    return defaultSettings(this.listenPort);
   }
 
   private persist(): void {

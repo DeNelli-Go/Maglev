@@ -2,10 +2,12 @@
 (* Models the torrent lifecycle and scheduler planner across librqbit and Rust:
      - native/maglev-core/src/scheduler.rs (plan, derive_state, Action)
      - native/maglev-core/src/engine.rs (pause, resume, move_storage, tick)
+     - native/maglev-core/src/file_health.rs (release_for_download, end_download_waiver)
 
    Two torrents ("a" added before "b") compete for 1 active download slot and
    1 active seed slot while finishing, hitting seed limits, getting paused or
-   resumed by the user, triggering health tags, or moving storage.
+   resumed by the user, triggering health tags, answering missing files with a
+   download (Recheck or Use same folder), or moving storage.
 
    "Stop when done" (a switch in Settings, and per torrent): a finished torrent
    with the switch on stops instead of seeding, shown as COMPLETED with the same
@@ -18,7 +20,8 @@ EXTENDS FiniteSets, Naturals
 
 CONSTANTS
   DESIGN  \* "shipped", "queueFinished", "healthIgnored", "noLimitsWaived",
-          \* "waiverWins", "heldLeftRunning", "addFilesKeepsStop" or "ownIgnored"
+          \* "waiverWins", "heldLeftRunning", "addFilesKeepsStop", "ownIgnored"
+          \* or "waiverKept"
 
 Torrents == {"a", "b"}
 MaxActiveDownloads == 1
@@ -31,13 +34,14 @@ VARIABLES
   pausedBy,      \* [Torrents -> {"none", "user", "seed_limit", "health"}]
   health,        \* [Torrents -> {"none", "files_missing"}]
   limitsWaived,  \* [Torrents -> BOOLEAN] resumed after hitting a seed limit
+  waiverUntilFinish, \* [Torrents -> BOOLEAN] the waiver came from a download answer and ends at finished
   moving,        \* [Torrents -> BOOLEAN] files being moved; planner skips it
   global,        \* BOOLEAN: "Stop when done" in Settings
   own,           \* [Torrents -> {"default", "on", "off"}] the torrent's own choice (Rust: Option<bool>)
   limitStop,     \* [Torrents -> BOOLEAN] history only: the last seed_limit stop came from the ratio or time limit
   ownOverridden  \* [Torrents -> BOOLEAN] history only: the switch stopped this torrent while its own choice was "off"
 
-vars == <<finished, running, queued, pausedBy, health, limitsWaived, moving, global, own, limitStop>>
+vars == <<finished, running, queued, pausedBy, health, limitsWaived, waiverUntilFinish, moving, global, own, limitStop>>
 
 \* scheduler.rs stops_when_done: the torrent's own choice wins; "default" follows Settings. The rejected design
 \* reads Settings only.
@@ -52,6 +56,7 @@ TypeOK ==
   /\ pausedBy \in [Torrents -> {"none", "user", "seed_limit", "health"}]
   /\ health \in [Torrents -> {"none", "files_missing"}]
   /\ limitsWaived \in [Torrents -> BOOLEAN]
+  /\ waiverUntilFinish \in [Torrents -> BOOLEAN]
   /\ moving \in [Torrents -> BOOLEAN]
   /\ global \in BOOLEAN
   /\ own \in [Torrents -> {"default", "on", "off"}]
@@ -124,21 +129,27 @@ Init ==
   /\ pausedBy = [t \in Torrents |-> "none"]
   /\ health = [t \in Torrents |-> "none"]
   /\ limitsWaived = [t \in Torrents |-> FALSE]
+  /\ waiverUntilFinish = [t \in Torrents |-> FALSE]
   /\ moving = [t \in Torrents |-> FALSE]
   /\ global \in BOOLEAN
   /\ own \in [Torrents -> {"default", "on", "off"}]
   /\ limitStop = [t \in Torrents |-> FALSE]
   /\ ownOverridden = [t \in Torrents |-> FALSE]
 
-\* A running download finishes all selected pieces.
+\* A running download finishes all selected pieces. A waiver a download answer gave ends here
+\* (tick.rs end_download_waiver): the seed limits apply to the finished torrent again.
 DownloadFinishes(t) ==
   /\ ~finished[t]
   /\ running[t]
   /\ ~moving[t]
   /\ LET nextFin == [finished EXCEPT ![t] = TRUE]
+         ends == waiverUntilFinish[t] /\ DESIGN /= "waiverKept"
+         nextWaived == IF ends THEN [limitsWaived EXCEPT ![t] = FALSE] ELSE limitsWaived
      IN /\ finished' = nextFin
-        /\ Plan(nextFin, pausedBy, health, moving, stopWhenDone, limitsWaived, running, queued, limitStop)
-  /\ UNCHANGED <<health, limitsWaived, moving, global, own>>
+        /\ limitsWaived' = nextWaived
+        /\ waiverUntilFinish' = IF ends THEN [waiverUntilFinish EXCEPT ![t] = FALSE] ELSE waiverUntilFinish
+        /\ Plan(nextFin, pausedBy, health, moving, stopWhenDone, nextWaived, running, queued, limitStop)
+  /\ UNCHANGED <<health, moving, global, own>>
 
 \* A seeding torrent hits its ratio or time limit (unless waived, in the shipped design).
 SeedLimitHits(t) ==
@@ -149,7 +160,7 @@ SeedLimitHits(t) ==
   /\ LET nextPb == [pausedBy EXCEPT ![t] = "seed_limit"]
      IN Plan(finished, nextPb, health, moving, stopWhenDone, limitsWaived, running, queued,
              [limitStop EXCEPT ![t] = TRUE])
-  /\ UNCHANGED <<finished, health, limitsWaived, moving, global, own>>
+  /\ UNCHANGED <<finished, health, limitsWaived, waiverUntilFinish, moving, global, own>>
 
 \* The user pauses a torrent (rejected while moving).
 YouPause(t) ==
@@ -157,7 +168,7 @@ YouPause(t) ==
   /\ pausedBy[t] /= "user"
   /\ LET nextPb == [pausedBy EXCEPT ![t] = "user"]
      IN Plan(finished, nextPb, health, moving, stopWhenDone, limitsWaived, running, queued, limitStop)
-  /\ UNCHANGED <<finished, health, limitsWaived, moving, global, own>>
+  /\ UNCHANGED <<finished, health, limitsWaived, waiverUntilFinish, moving, global, own>>
 
 \* The user resumes a paused torrent (rejected while moving or while a health tag is set).
 \* Resuming a seed_limit-paused torrent sets limits_waived = TRUE. A finished torrent with "Stop when done"
@@ -172,7 +183,7 @@ YouResume(t) ==
          nextLs == IF keep THEN [limitStop EXCEPT ![t] = FALSE] ELSE limitStop
      IN /\ limitsWaived' = nextWaived
         /\ Plan(finished, nextPb, health, moving, stopWhenDone, nextWaived, running, queued, nextLs)
-  /\ UNCHANGED <<finished, health, moving, global, own>>
+  /\ UNCHANGED <<finished, health, waiverUntilFinish, moving, global, own>>
 
 \* File health check detects missing files on disk.
 HealthTriggers(t) ==
@@ -181,7 +192,7 @@ HealthTriggers(t) ==
   /\ LET nextHl == [health EXCEPT ![t] = "files_missing"]
      IN /\ health' = nextHl
         /\ Plan(finished, pausedBy, nextHl, moving, stopWhenDone, limitsWaived, running, queued, limitStop)
-  /\ UNCHANGED <<finished, limitsWaived, moving, global, own>>
+  /\ UNCHANGED <<finished, limitsWaived, waiverUntilFinish, moving, global, own>>
 
 \* User rechecks or relocates files, clearing the health tag. A seed_limit stop that kept its tag through it and
 \* has something to download is released by the engine's next pass (`release_seed_stops` runs every pass, not
@@ -194,7 +205,27 @@ HealthClears(t) ==
          nextPb == IF pausedBy[t] = "health" \/ released THEN [pausedBy EXCEPT ![t] = "none"] ELSE pausedBy
      IN /\ health' = nextHl
         /\ Plan(finished, nextPb, nextHl, moving, stopWhenDone, limitsWaived, running, queued, limitStop)
-  /\ UNCHANGED <<finished, limitsWaived, moving, global, own>>
+  /\ UNCHANGED <<finished, limitsWaived, waiverUntilFinish, moving, global, own>>
+
+\* You answer missing files with a download: Recheck (control.rs recheck_async with the user's flag,
+\* file_health.rs start_missing_recheck) or Use same folder (add.rs resolve_files "again"). Both run
+\* file_health.rs release_for_download in the same step that clears the tag: the missing pieces make the
+\* torrent unfinished, the pause the tag left and a seed-limit stop go (the seed limit is waived until
+\* finished), and a pause by you stays.
+YouRedownload(t) ==
+  /\ ~moving[t]
+  /\ health[t] = "files_missing"
+  /\ LET nextHl == [health EXCEPT ![t] = "none"]
+         nextFin == [finished EXCEPT ![t] = FALSE]
+         waive == pausedBy[t] = "seed_limit"
+         nextWaived == IF waive THEN [limitsWaived EXCEPT ![t] = TRUE] ELSE limitsWaived
+         nextPb == IF pausedBy[t] \in {"health", "seed_limit"} THEN [pausedBy EXCEPT ![t] = "none"] ELSE pausedBy
+     IN /\ health' = nextHl
+        /\ finished' = nextFin
+        /\ limitsWaived' = nextWaived
+        /\ waiverUntilFinish' = IF waive THEN [waiverUntilFinish EXCEPT ![t] = TRUE] ELSE waiverUntilFinish
+        /\ Plan(nextFin, nextPb, nextHl, moving, stopWhenDone, nextWaived, running, queued, limitStop)
+  /\ UNCHANGED <<moving, global, own>>
 
 \* Storage move starts: pauses the torrent and hides it from the planner until done.
 MoveStarts(t) ==
@@ -203,7 +234,7 @@ MoveStarts(t) ==
      IN /\ moving' = nextMv
         /\ Plan(finished, pausedBy, health, nextMv, stopWhenDone, limitsWaived,
                 [running EXCEPT ![t] = FALSE], [queued EXCEPT ![t] = FALSE], limitStop)
-  /\ UNCHANGED <<finished, health, limitsWaived, global, own>>
+  /\ UNCHANGED <<finished, health, limitsWaived, waiverUntilFinish, global, own>>
 
 \* Storage move completes: torrent returns to the planner.
 MoveFinishes(t) ==
@@ -211,21 +242,21 @@ MoveFinishes(t) ==
   /\ LET nextMv == [moving EXCEPT ![t] = FALSE]
      IN /\ moving' = nextMv
         /\ Plan(finished, pausedBy, health, nextMv, stopWhenDone, limitsWaived, running, queued, limitStop)
-  /\ UNCHANGED <<finished, health, limitsWaived, global, own>>
+  /\ UNCHANGED <<finished, health, limitsWaived, waiverUntilFinish, global, own>>
 
 \* The user turns "Stop when done" on or off in Settings, or sets a torrent's own choice. Turning it off never
 \* starts a stopped torrent: it stays COMPLETED until the user resumes it.
 YouSwitchSettings ==
   /\ global' = ~global
   /\ Plan(finished, pausedBy, health, moving, SwdOf(~global, own), limitsWaived, running, queued, limitStop)
-  /\ UNCHANGED <<finished, health, limitsWaived, moving, own>>
+  /\ UNCHANGED <<finished, health, limitsWaived, waiverUntilFinish, moving, own>>
 
 YouSetOwn(t, v) ==
   /\ own[t] /= v
   /\ LET nextOwn == [own EXCEPT ![t] = v]
      IN /\ own' = nextOwn
         /\ Plan(finished, pausedBy, health, moving, SwdOf(global, nextOwn), limitsWaived, running, queued, limitStop)
-  /\ UNCHANGED <<finished, health, limitsWaived, moving, global>>
+  /\ UNCHANGED <<finished, health, limitsWaived, waiverUntilFinish, moving, global>>
 
 \* The user ticks another file of a finished torrent: it has something to download again. A seed_limit stop is
 \* released into the queue (engine tick, `releases_seed_stop`), so it downloads the file and stops again when
@@ -247,7 +278,7 @@ YouAddFiles(t) ==
      IN /\ finished' = nextFin
         /\ health' = nextHl
         /\ Plan(nextFin, nextPb, nextHl, moving, stopWhenDone, limitsWaived, running, queued, limitStop)
-  /\ UNCHANGED <<limitsWaived, moving, global, own>>
+  /\ UNCHANGED <<limitsWaived, waiverUntilFinish, moving, global, own>>
 
 \* An engine step that has to start librqbit's torrent for a moment: restarting it out of librqbit's error
 \* state, or after a full disk has space again. A held torrent (user or seed_limit) is stopped again in the same
@@ -262,14 +293,14 @@ EngineRestarts(t) ==
           /\ UNCHANGED <<queued, pausedBy, limitStop>>
      ELSE Plan(finished, pausedBy, health, moving, stopWhenDone, limitsWaived,
                [running EXCEPT ![t] = pausedBy[t] \notin {"user", "seed_limit"}], queued, limitStop)
-  /\ UNCHANGED <<finished, health, limitsWaived, moving, global, own>>
+  /\ UNCHANGED <<finished, health, limitsWaived, waiverUntilFinish, moving, global, own>>
 
 \* Android closes Maglev and it starts again. librqbit forgets nothing it persisted, but the engine's first
 \* pass decides again what runs; the seed_limit tag is in maglev_meta.json.
 AppRestarts ==
   /\ Plan(finished, pausedBy, health, moving, stopWhenDone, limitsWaived,
           [x \in Torrents |-> FALSE], queued, limitStop)
-  /\ UNCHANGED <<finished, health, limitsWaived, moving, global, own>>
+  /\ UNCHANGED <<finished, health, limitsWaived, waiverUntilFinish, moving, global, own>>
 
 Step ==
   \/ AppRestarts
@@ -281,6 +312,7 @@ Step ==
        \/ YouResume(t)
        \/ HealthTriggers(t)
        \/ HealthClears(t)
+       \/ YouRedownload(t)
        \/ MoveStarts(t)
        \/ MoveFinishes(t)
        \/ \E v \in {"default", "on", "off"} : YouSetOwn(t, v)
@@ -345,4 +377,14 @@ SeedLimitOnlyFinished ==
 \* (within the seed slots and the ratio and time limits).
 OwnOffKeepsSharing ==
   \A t \in Torrents : ~ownOverridden[t]
+
+\* A torrent a health tag holds is never released: it keeps a pause, is not queued and does not run.
+\* A download answer clears the tag in the same step as it lets the torrent go.
+NeverReleasedWhileTagged ==
+  \A t \in Torrents : health[t] /= "none" => (pausedBy[t] /= "none" /\ ~queued[t] /\ ~running[t])
+
+\* The waiver a download answer gave lasts only while the torrent is unfinished: once it is finished
+\* again the seed limits apply as before.
+WaiverEndsAtFinish ==
+  \A t \in Torrents : waiverUntilFinish[t] => (~finished[t] /\ limitsWaived[t])
 =============================================================================

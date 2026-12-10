@@ -11,7 +11,7 @@ import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { hostOf } from '../../utils/browserUrl';
 import { buildDownloadHeaders } from './downloadHeaders';
-import { Banner, Button, TextField } from '../ui';
+import { Banner, Button, ButtonPair, TextField } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
 import { SaveToChoice, useSaveRoot } from './SaveToChoice';
@@ -265,10 +265,10 @@ export function FoundDownloadSheet({
           {choice != null ? (
             <RelinkChoice message={choice} link={t.url} busy={relinking} onKeep={keepOld} onStartOver={() => void applyFoundLink(true)} />
           ) : (
-            <>
-              <Button label={RELINK.useForThis} icon="link" fullWidth loading={relinking} onPress={() => void applyFoundLink(false)} />
+            <ButtonPair>
+              <Button label={RELINK.useForThis} accessibilityLabel={RELINK.useForThisLabel} icon="link" fullWidth loading={relinking} onPress={() => void applyFoundLink(false)} />
               <Button label="Cancel" variant="ghost" fullWidth disabled={relinking} onPress={dismiss} />
-            </>
+            </ButtonPair>
           )}
         </View>
       </FloatingSheet>

@@ -1,6 +1,13 @@
 # Continue a download from files already in the folder
 
-Issue: #525. Not built yet. This page is the design the code will follow. Where it says "must", a pull request that breaks it will not be merged. The screens wait for the owner's approval of the mockups before any UI is built.
+Issue: #525. Built: W1 in #530, W2, W4 and W8 in #622, W5 and W6 in #620, W3 and the rest of W5 in #630, W7 and one sheet for every case in #632, with fixes in #633, #637, #638 and #645. Where it says "must", a pull request that breaks it will not be merged.
+
+Where the code differs from this page:
+
+- A finished MP4's length and picture height are read in Rust from the file's own boxes, not with `MediaMetadataRetriever`. Other containers read as "can't check", so their sheet leads with Download again.
+- A file counts as matching when most of its checked pieces match; pieces of only zeros don't count.
+- Two transfers on one folder: a take-over claims each file it reads and an add claims its files until librqbit has opened them; whichever comes second is refused with "Another transfer is using these files." (a magnet's or a debrid add waits and tries again). There is no wider folder registry.
+- A playlist counts the videos it skipped because their file was already there with the ones already in Maglev ("Already in Maglev"), not as a separate "3 already here".
 
 Mockups: [continue-existing-files.html](continue-existing-files.html) (open it in a browser; Dark and Light buttons at the top). Screen 3 comes in two variants, A (file list) and B (season grid, shown for a season and for 3 unrelated files); the owner picks one. The owner's decisions are under [Open questions for the owner](#open-questions-for-the-owner), each with the recommended answer, and the work units under [Work split](#work-split).
 
@@ -160,9 +167,9 @@ The flows and their sheets:
 | Own finished file, same length and quality | "Already downloaded" | ✓ "1080p · 9:56" | **Keep file** · Download again |
 | Another app's file, same name (7B) | "Same name already here" | info icon, "Big Buck Bunny.mp4 · 412 MB"; Details: "Another app saved it, so Maglev can't check it. Download again saves Big Buck Bunny (2).mp4." | **Download again** · Keep file |
 | Own parts, picture done, sound part way (7A) | "Part already here" | two rows: Picture ✓, Sound with a bar and "40%" | **Continue** · Start over |
-| Own stream track part way | "Part already here" | one bar, "212 of 530 parts" | **Continue** · Start over |
+| Own stream track part way | "Part already here" | one bar per track, "212 of 530 parts" | **Continue** · Start over |
 | Parts of a different quality | no sheet: new name; the old parts stay | | |
-| A playlist | no sheet per video: finished ones are skipped and counted on the playlist card ("3 already here"); parts continue | | |
+| A playlist | no sheet per video: finished ones are skipped and counted with the ones already in Maglev ("Already in Maglev"); parts continue | | |
 
 The Quick card's one-tap Download and Download right away (share) never wait on a dialog: they add the video, and the Transfers row says "Already here · choose", which opens the same sheet.
 

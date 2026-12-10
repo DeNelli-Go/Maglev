@@ -12,6 +12,7 @@
 #   link    the card is on screen and found the link (a file or page card)
 #   nolink  the card is on screen saying "No link in what you shared", with Copy details: nothing usable was sent
 #   closed  the card closed without showing anything; allowed only for a maglev:// route Maglev can't read
+#   app     the card handed the link to Maglev itself (Open with on a page: it opens in Maglev's browser)
 #
 # Exit codes: 0 pass, 1 a row failed, 2 usage or adb problem.
 set -euo pipefail
@@ -46,13 +47,18 @@ card_on_screen() {
   "${ADB[@]}" shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -q 'QuickShareActivity'
 }
 
-# row <name> <expected: link|nolink|closed> <am start arguments...>
+app_on_screen() {
+  "${ADB[@]}" shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' | grep -qE "$PKG/[A-Za-z.]*MainActivity"
+}
+
+# row <name> <expected: link|nolink|closed|app> <am start arguments...>
+# ROW_TARGET (default the card) names the component, so a row can go through the Open with alias.
 row() {
   local name="$1" expect="$2"
   shift 2
   local since
   since="$(on_phone date '+%m-%d %H:%M:%S.000' | tr -d '\r')"
-  on_phone am start -W -n "$CARD" "$@" >/dev/null 2>&1 || true
+  on_phone am start -W -n "${ROW_TARGET:-$CARD}" "$@" >/dev/null 2>&1 || true
   sleep 2
   local log
   log="$("${ADB[@]}" logcat -d -T "$since" -s 'MaglevShare:*' 2>/dev/null | grep -v '^-' || true)"
@@ -60,6 +66,8 @@ row() {
   if card_on_screen; then
     # The card logs "No link in a hand-off" when it found nothing; otherwise it found the link.
     if echo "$log" | grep -q 'No link in a hand-off'; then got="nolink"; else got="link"; fi
+  elif app_on_screen; then
+    got="app"
   fi
   if [ "$got" = "$expect" ]; then
     echo "PASS  $name ($got)"
@@ -68,7 +76,9 @@ row() {
     [ -n "$log" ] && echo "$log" | tail -n 6 | sed 's/^/        /'
     FAILED=$((FAILED + 1))
   fi
-  [ "$got" != "closed" ] && on_phone input keyevent KEYCODE_BACK
+  # Home and a force-stop between rows, so a card or a read left over from this row never answers the next one.
+  on_phone input keyevent KEYCODE_HOME
+  on_phone am force-stop "$PKG" >/dev/null 2>&1 || true
   sleep 1
 }
 
@@ -86,7 +96,36 @@ row "Share, text"                  link -a android.intent.action.SEND -t text/pl
 # Text-selection menu: Download with Maglev.
 row "Text selection"               link -a android.intent.action.PROCESS_TEXT -t text/plain --es android.intent.extra.PROCESS_TEXT "https://example.com/file.zip"
 # Nothing usable: the "No link" card with Copy details, never a silent close.
+# Cloud share links: the card reads them to the file behind (a file card). A folder, a private or a deleted file shows the
+# engine's words (as Add a link does) with Paste another link and Close, never "Couldn't check" or a video read.
+row "Drive app, share link"         link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://drive.google.com/file/d/1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb/view?usp=sharing"
+row "Drive, large file VIEW"        link -a android.intent.action.VIEW -d "https://drive.google.com/uc?id=1l_5RK28JRL19wpT22B-DY9We3TVXnnQQ"
+row "Drive folder, share"           link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl?usp=sharing"
+row "MediaFire, share"              link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://www.mediafire.com/file/k4makp2pk726bmb/Fonts.zip/file"
+row "OneDrive app, 1drv.ms"         link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://1drv.ms/u/s!AkSxI62eEcpbiHLweuem6riY6lVK"
+row "OneDrive folder, 1drv.ms/f"    link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://1drv.ms/f/s!AkSxI62eEcpbgQB3Zx9d4yXQnOqR"
+row "OneDrive, onedrive.live.com"   link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://onedrive.live.com/?cid=5BCA119EADB1A44B&resid=5BCA119EADB1A44B%21114&authkey=!AKy"
+row "MediaFire folder, share"       link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://www.mediafire.com/folder/abc123def4567/Fonts"
+row "Drive folder, VIEW"            link -a android.intent.action.VIEW -d "https://drive.google.com/drive/folders/15uNXeRBIhVvZJIhL4yTw4IsStMhUaaxl"
+row "SharePoint, share"             link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://ucsdcloud-my.sharepoint.com/:u:/g/personal/h3dong_ucsd_edu/EZLHzG70AUlLrq3dOPLno3YBORq8ISaJf4UOCbdnKS_CgA?e=fxDPVK"
 row "No action, no data"           nolink
+# A page on a site that isn't on the video list: the card asks the server, then looks for a video with yt-dlp.
+row "Share, page on an unlisted site" link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://www.dailymotion.com/video/x8j3n0a"
+# Music sites: the card opens on Audio; an album or set offers Choose videos.
+row "Share, SoundCloud track"       link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy?si=abc&utm_source=clipboard"
+row "Share, SoundCloud short link"  link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://on.soundcloud.com/AbCd123"
+row "Share, YouTube Music song"     link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://music.youtube.com/watch?v=MgNrAu2pzNs&si=x"
+row "Share, YouTube Music album"    link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://music.youtube.com/browse/MPREb_gTAcphH99wE"
+# Open with (the browser alias): a song waits on the card for a tap; any other page opens in Maglev's browser, no card.
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, SoundCloud track" link -a android.intent.action.VIEW -d "https://soundcloud.com/ethmusic/lostin-powers-she-so-heavy"
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, unlisted page"    app -a android.intent.action.VIEW -d "https://www.dailymotion.com/video/x8j3n0a"
+# A cloud share link through Open with (chat and mail apps): the card asks the engine (a file card or the host's words),
+# never Maglev's browser. A tapped link from a web page (BROWSABLE) shows the page card and sends nothing until a tap.
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, Drive share link"  link -a android.intent.action.VIEW -d "https://drive.google.com/file/d/1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb/view?usp=sharing"
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, MediaFire"         link -a android.intent.action.VIEW -d "https://www.mediafire.com/file/k4makp2pk726bmb/Fonts.zip/file"
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, OneDrive folder"   link -a android.intent.action.VIEW -d "https://1drv.ms/f/s!AkSxI62eEcpbgQB3Zx9d4yXQnOqR"
+row "Drive share link, BROWSABLE VIEW" link -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "https://drive.google.com/file/d/1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb/view?usp=sharing"
+row "OneDrive link, BROWSABLE VIEW"    link -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "https://1drv.ms/u/s!AkSxI62eEcpbiHLweuem6riY6lVK"
 # A maglev:// route Maglev can't read: the only hand-off allowed to close silently.
 row "Unreadable maglev:// route"   closed -d "maglev://not-a-route"
 

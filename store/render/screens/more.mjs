@@ -1,25 +1,26 @@
-// Screens for features added since the first store set: the browser's ad blocker, debrid on Add torrent,
-// Boost, photo choice for posts, share and download at once, and streams saved as MP4.
-import { copy, format, debrid, boost as boostUtils, downloadOptions, icon, inline, asset, colors, flowColors } from '../lib/app.mjs';
+// Screens for features added since the first store set: the browser's ad blocker and Boost, plus photo choice
+// for posts and share and download at once (website only).
+import { copy, boost as boostUtils, downloadOptions, icon, inline, asset, colors, flowColors } from '../lib/app.mjs';
 import { statusBar, gesture, tabs, header, esc, alpha } from '../lib/page.mjs';
 import { CARD_CSS, card, brandHeader, filterRow, BROWSER_BAR_CSS, browserBar, WEB_CSS, webPage } from './core.mjs';
-
-const { formatBytes, formatSpeed, formatCompactAmount } = format;
 
 export function adblockScreen(D) {
   const a = D.adblock;
   const S = copy.siteSheetCopy;
-  const F = 'components/browser/SiteSettingsSheet.tsx';
-  const radios = [['bell', S.ask, S.askHint, true], ['check', S.allow, S.allowHint, false], ['close', S.block, S.blockHint, false]];
+  // components/browser/SiteSettingsSheet.tsx: the first pop-up choice follows Browser settings.
+  const R = inline('constants/browserSettingsCopy.ts', 'Use browser default');
+  const RH = inline('constants/browserSettingsCopy.ts', 'Uses the pop-up choice in Browser settings.');
+  const radios = [['bell', R, RH, true], ['check', S.allow, S.allowHint, false], ['close', S.block, S.blockHint, false]];
   return {
     css: `${BROWSER_BAR_CSS}${WEB_CSS}
 .shead{display:flex;align-items:center;gap:12px;padding:0 16px 8px}.stile{width:40px;height:40px;border:1px solid var(--border);border-radius:10px;background:var(--surface);display:flex;align-items:center;justify-content:center;color:var(--accent-text)}
-.shost{font-weight:500;font-size:13px}.ssec{font-size:12px;color:var(--muted);margin-top:2px}
+.shost{font-weight:500;font-size:13px}.ssec{font-size:12px;color:var(--muted)}
 .sect{font:700 12px Inter;color:var(--muted);padding:12px 16px 4px;display:flex;justify-content:space-between;align-items:baseline}.sect span{font:400 12px Inter}
 .adrow{min-height:56px;display:flex;align-items:center;gap:12px;padding:8px 16px;border-radius:10px;background:var(--surface)}
 .ltile{width:32px;height:32px;border-radius:10px;background:var(--raised);display:flex;align-items:center;justify-content:center;color:var(--muted)}
 .lt{flex:1}.lt .t{font-size:15px}.lt .s{font-size:12px;color:var(--muted);margin-top:2px}
-.rcs{display:flex;flex-direction:column;gap:8px;padding:0 16px 8px}.clr{padding:8px 16px}.sbody{margin-top:16px}`,
+.rcs{display:flex;flex-direction:column;gap:8px;padding:0 16px 8px}
+.rdrow{min-height:56px;display:flex;align-items:center;gap:12px;padding:8px 16px}.rdrow .lt .s{line-height:15px}.clr{padding:8px 16px}.sbody{margin-top:16px}`,
     body: `${statusBar()}${browserBar(a.host, 3)}<div class=pbody>${webPage(D.browser)}</div>
 <div class=dim></div><div class=sheet><div class=grab></div><div class=st>${S.title}</div><div class=sbody>
 <div class=shead><div class=stile>${icon('lock', 20)}</div><div><div class=shost>${esc(a.host)}</div><div class=ssec>${S.secure}</div></div></div>
@@ -27,41 +28,8 @@ export function adblockScreen(D) {
 <div class=adrow><div class=ltile>${icon('shield', 16)}</div><div class=lt><div class=t>${S.adsToggle}</div><div class=s>${S.blockedOnPage(a.blocked)}</div></div><div class="tg on"></div></div>
 <div class=sect>${S.popupsSection}<span>${S.blockedOnPage(a.popups)}</span></div>
 <div class=rcs>${radios.map(([ic, t, h, on]) => `<div class="rc${on ? ' on' : ''}"><div class=ibox>${icon(ic, 20)}</div><div class=main><div class=rt>${t}</div><div class=rd>${h}</div></div><div class=radio></div></div>`).join('')}</div>
+<div class=rdrow><div class=lt><div class=t>${S.redirectToggle}</div><div class=s>${S.redirectHint}</div></div><div class=tg></div></div>
 <div class=clr><div class="btn danger">${S.clear}</div></div></div>${gesture()}</div>`,
-  };
-}
-
-export function debridScreen(D) {
-  const d = D.debrid;
-  const C = debrid.debridAddCopy;
-  const F = 'app/add-torrent.tsx';
-  const total = d.files.reduce((s, f) => s + f[2], 0);
-  const sp = copy.addTorrentSpaceCopy;
-  return {
-    css: `.alist{padding:0 16px;flex:1;overflow:hidden;display:flex;flex-direction:column;gap:8px}
-.seg{height:44px;padding:3px;display:flex;gap:3px;border-radius:10px;border:1px solid var(--border);background:var(--surface)}
-.sg{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;border-radius:7px;font-weight:600;font-size:13px;color:var(--muted)}
-.sg.on{background:var(--accent);color:var(--on-accent);flex:1.6}.sg .chev{width:44px;display:flex;justify-content:center;margin-right:-10px}
-.cap{font-size:13px;color:var(--muted)}.ready{display:flex;align-items:center;gap:4px;font-size:13px;color:var(--accent-text)}
-.tname{font-weight:500;font-size:15px;line-height:21px;margin-top:4px}.tmeta{font-weight:500;font-size:12px;color:var(--muted)}
-.selc{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:0 8px 12px 16px;display:flex;flex-direction:column;gap:4px}
-.selr{display:flex;align-items:center;justify-content:space-between}.selr .tmeta{padding-top:8px}.ghosts{display:flex}.ghosts .btn{padding:4px 12px}
-.verd{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}.verd i{color:var(--accent-text)}
-.frow{min-height:56px;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:6px 12px 6px 4px}
-.cbx{width:44px;height:44px;display:flex;align-items:center;justify-content:center}.cbx b{width:20px;height:20px;border-radius:6px;background:var(--accent);color:var(--on-accent);display:flex;align-items:center;justify-content:center}
-.fic{color:var(--muted);display:flex}.fp{flex:1;min-width:0}.fp .p{font-weight:500;font-size:13px}.fp .z{font-weight:500;font-size:11px;color:var(--muted);margin-top:2px}
-.save{display:flex;align-items:center;gap:12px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px}.save .t{flex:1}.save .p{font-weight:500;font-size:13px;margin-top:2px}
-.bottom{padding:12px 16px 12px;border-top:1px solid var(--border);background:var(--bg);flex-shrink:0}`,
-    body: `${statusBar()}${header(inline(F, 'Add torrent'))}<div class=alist>
-<div class=seg><div class=sg>${C.directLabel}</div><div class="sg on">${icon('cloud', 20)}${C.debridLabel(d.service)}<span class=chev>${icon('chevron-down', 24)}</span></div></div>
-<div class=cap>${C.debridCaption(d.service)}</div>
-<div class=ready>${icon('check', 16)}${C.ready(d.service)}</div>
-<div class=tname>${esc(d.name)}</div><div class=tmeta>${formatBytes(total)} · ${d.files.length} files</div>
-<div class=selc><div class=selr><span class=tmeta>${sp.selected(d.files.length, d.files.length)}</span><div class=ghosts><div class="btn ghost">${inline(F, 'All')}</div><div class="btn ghost">${inline(F, 'None')}</div></div></div>
-<div class=verd>${icon('check', 20)}${sp.fits(formatBytes(d.free - total))}</div></div>
-${d.files.map(([p, ic, z]) => `<div class=frow><div class=cbx><b>${icon('check', 16)}</b></div><span class=fic>${icon(ic, 20)}</span><div class=fp><div class="p ell">${esc(p)}</div><div class=z>${formatBytes(z)}</div></div></div>`).join('')}
-<div class=save><div class=t><div class=tmeta>${inline(F, 'Save to')}</div><div class=p>${esc(d.path)}</div></div><div class="btn sec">${inline(F, 'Change')}</div></div>
-</div><div class=bottom><div class="btn lg pri">${C.startDownload(formatBytes(total))}</div></div>${gesture()}`,
   };
 }
 
@@ -73,24 +41,22 @@ export function boostScreen(D) {
   // components/ui/FlowChevrons.tsx: 16 dp tiles of 2 dp cells, Wi-Fi chevrons in the download colour, mobile ones violet.
   const tile = (x, c) => `<path d='M${x} 0h2v2h-2zM${x + 2} 2h2v2h-2zM${x} 4h2v2h-2z' fill='${c}'/>`;
   const chev = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='16' height='6' shape-rendering='crispEdges'>${tile(0, colors.download)}${tile(8, mobile)}</svg>`)}")`;
-  const bar = (t) => {
-    const w = (t.done / t.total) * 100;
+  const bar = (m) => {
+    const w = m.pct;
     return `<div class=fbar><div class=bar><b class=flow style="width:${w.toFixed(1)}%"></b></div><span class=bolt style="left:calc(${w.toFixed(1)}% - ${(w / 100) * 14}px + 2px)">${icon('boost', 12)}</span></div>`;
   };
   const bolt = `<span class=sbolt>${icon('boost', 12)}</span>`;
-  const active = b.cards.filter((c) => c.speed).length;
   return {
-    css: `${CARD_CSS}
+    css: `${CARD_CSS}body{--lines:2}
 .boostw{padding:8px 16px 0;flex-shrink:0}.boost{display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 8px 8px 16px;background:var(--surface);border:1px solid var(--border);border-radius:14px}
 .boost .z{color:var(--accent-text);display:flex}.boost .tx{flex:1;min-width:0}.boost .t{font-weight:600;font-size:14px}
 .boost .l{font-weight:500;font-size:12px;line-height:17px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}.boost .l b{font-weight:500;color:var(--download)}
-.boost .btn{padding:4px 12px;font-size:14px}
 .fbar{position:relative;padding-right:14px}.fbar .bar b.flow{background:${alpha(colors.download, 0.22)} ${chev} 0 0/16px 6px repeat-x}
 .bolt{position:absolute;top:-3px;width:12px;height:12px;color:var(--warning);display:flex}.sbolt{color:var(--warning);display:flex;margin-right:4px}`,
     body: `${statusBar()}${brandHeader()}
 <div class=boostw><div class=boost><span class=z>${icon('boost', 20)}</span><div class=tx><div class=t>${strip.title}</div><div class=l><b>${strip.speed}</b> ${strip.line}</div></div><div class="btn ghost">${copy.networkCopy.boost.stop}</div></div></div>
-${filterRow({ all: b.cards.length, downloading: active, seeding: 0 })}
-<div class=list>${b.cards.map((t) => card(t, { bar, slotPre: bolt })).join('')}</div>
+${filterRow(b.cards)}
+<div class=list>${b.cards.map((t) => card(t, { bar, bolt })).join('')}</div>
 <div class=fab>${icon('plus', 24)}</div>${tabs('index')}${gesture()}`,
   };
 }
@@ -163,13 +129,3 @@ export function shareScreen(D) {
 <div class=qwrap><div class=qbar><div class=qtile>${icon('file-video', 20)}</div><div class=qtx><div class=qt>${copy.quickShareCopy.video.addingToMaglev}</div><div class=ql>${esc(s.site)} · ${esc(s.quality)}</div></div><div class=qb>${Q.undo}</div><div class=qb>${Q.open}</div></div></div></div>${gesture()}`,
   };
 }
-
-export function mp4Screen(D) {
-  const cards = D.mp4.cards.map((c) => ({ ...c, finishingLabel: inline('utils/downloadCopy.ts', 'Finishing') }));
-  return {
-    css: CARD_CSS,
-    body: `${statusBar()}${brandHeader()}${filterRow({ all: cards.length, downloading: 1, seeding: 0 })}<div class=list>${cards.map((t) => card(t)).join('')}</div>
-<div class=fab>${icon('plus', 24)}</div>${tabs('index')}${gesture()}`,
-  };
-}
-

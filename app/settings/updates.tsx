@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
+import { maglevEngine } from 'maglev-engine';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { Button, Dialog, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
+import { Button, ButtonPair, Dialog, ListRow, RadioCard, SectionHeader, Sheet, Toggle } from '../../components/ui';
 import { Caption, Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { highlightCopy, listsCopy, updateCopy } from '../../constants/copy';
@@ -69,7 +70,10 @@ function sourcesResult(st: SourcesState): string | null {
   }
 }
 
-/** The result line under the "Ad block list" row, or null before any check or when the automatic check skipped it. */
+/**
+ * The result line under the "Filter lists" row, or null before any check or when the automatic check skipped it. A
+ * Check now that found no browser to block for (Downloading, then Skipped with a reason) says why nothing was updated.
+ */
 function adResult(st: AdState): string | null {
   switch (st.kind) {
     case 'downloading':
@@ -80,6 +84,8 @@ function adResult(st: AdState): string | null {
       return listsCopy.values.updated;
     case 'failed':
       return st.why === 'blocked' ? listsCopy.hints.blocked : st.why === 'invalid' ? listsCopy.hints.rejected : listsCopy.values.failed;
+    case 'skipped':
+      return st.reason === 'noBrowser' ? listsCopy.hints.noBrowser : null;
     default:
       return null;
   }
@@ -144,7 +150,9 @@ export default function UpdatesSettings() {
     : listPrefs.appliedSerial > 0 && sourcesStamp
       ? listsCopy.sources.updated(relativeTime(sourcesStamp))
       : listsCopy.sources.builtIn;
-  const lines = (...parts: (string | null)[]) => parts.filter(Boolean).join('\n');
+  // A bare "Updated" result under a line that already starts with "Updated 3 h ago" says the same thing twice.
+  const lines = (...parts: (string | null)[]) =>
+    parts.filter((part, i) => part && !(i > 0 && part === listsCopy.values.updated && parts[0]?.startsWith(listsCopy.values.updated))).join('\n');
 
   const checking = update.kind === 'checking' || managedCheck.status === 'checking';
 
@@ -342,10 +350,10 @@ export default function UpdatesSettings() {
         onClose={() => setUnsignedAsk(false)}
         title={updateCopy.unsigned.dialogTitle}
         actions={
-          <>
+          <ButtonPair>
             <Button label={updateCopy.unsigned.confirm} fullWidth onPress={runUnsignedCheck} />
             <Button label={updateCopy.unsigned.cancel} variant="secondary" fullWidth onPress={() => setUnsignedAsk(false)} />
-          </>
+          </ButtonPair>
         }
       >
         <Text style={s.dialogBody}>{updateCopy.unsigned.dialogBody}</Text>
@@ -361,6 +369,20 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
   const c = updateCopy.card;
   const rechecking = useRechecking();
   const [recheckNote, setRecheckNote] = useState<string | null>(null);
+  // The "tap the notice" line is true only where the install notice shows and can be tapped: Android 10+ with
+  // notifications allowed. Anywhere else it would promise a way back that isn't there, so it is left out.
+  const [noticeTappable, setNoticeTappable] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== 'android' || Number(Platform.Version) < 29) return;
+    let alive = true;
+    maglevEngine.getPermissionStatus().then(
+      (p) => alive && setNoticeTappable(p.notifications === 'granted'),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
   const router = useRouter();
   // The rule holding a download: a failure for VPN only, or the wait for Wi-Fi that Wi-Fi only put it in.
   const blockedBy =
@@ -431,7 +453,7 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
       </ScrollView>
       {status ? <Text style={[s.status, failed && { color: colors.danger }]}>{status}</Text> : null}
       {failed && (state.code === 'UPDATE_INVALID' || state.code === 'CANT_INSTALL_HERE') && refusalLine ? <Caption>{refusalLine}</Caption> : null}
-      {canInstall || state.kind === 'installing' ? <Caption>{updateCopy.notices.restartWarning}</Caption> : null}
+      {(canInstall || state.kind === 'installing') && noticeTappable ? <Caption>{updateCopy.notices.restartWarning}</Caption> : null}
       {canInstall && firstUpdateAsks() ? <Caption>{updateCopy.hints.firstUpdate}</Caption> : null}
       {info && !signed ? <Caption>{c.unsigned}</Caption> : null}
       {recheckNote && canRecheck ? <Caption>{recheckNote}</Caption> : null}

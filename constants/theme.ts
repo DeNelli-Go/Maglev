@@ -62,7 +62,29 @@ export interface ThemeColors {
   firstBorder: string;
   selBg: string;
   selBorder: string;
+  /** Browser tab group colours, by name (see `groupColors`). Only ever a dot next to the group's name or count. */
+  groups: Record<GroupColorName, string>;
 }
+
+/** The nine browser tab group colours, in Chrome's picker order. */
+export type GroupColorName = 'blue' | 'purple' | 'pink' | 'red' | 'orange' | 'yellow' | 'green' | 'cyan' | 'grey';
+
+/**
+ * Tab group dots: a dark-theme and a light-theme value each. Every value is at least 3:1 against the page, the cards
+ * and the raised surface of its themes (a non-text mark; scripts/test-accents.js checks it). Red keeps 20 degrees of
+ * hue from danger so a red group never reads as an error; cyan is a shade off the downloading cyan; green is not
+ * `success`. Grey is the theme's own `textMuted`. Lime is not a group colour: it is the active and done colour.
+ */
+export const groupColors: Record<Exclude<GroupColorName, 'grey'>, { dark: string; light: string }> = {
+  blue: { dark: '#5B8CFF', light: '#1D4ED8' },
+  purple: { dark: '#A78BFA', light: '#6D28D9' },
+  pink: { dark: '#F864C8', light: '#A8137F' },
+  red: { dark: '#FF6B57', light: '#B42A12' },
+  orange: { dark: '#FF9F1C', light: '#9A4F00' },
+  yellow: { dark: '#FFC83D', light: '#8A6100' },
+  green: { dark: '#52F0B8', light: '#0A7452' },
+  cyan: { dark: '#22D3EE', light: '#0E7490' },
+};
 
 /** WCAG relative luminance of a #RRGGBB color. */
 export function luminance(hex: string): number {
@@ -226,6 +248,10 @@ export function buildColors(mode: ThemeMode, accent: AccentName, pureBlack = fal
     firstBorder: accentFill,
     selBg: dark || accent !== 'lime' ? alpha(accentFill, 0.08) : '#F4FCE3',
     selBorder: accentFill,
+    groups: {
+      ...(Object.fromEntries(Object.entries(groupColors).map(([k, v]) => [k, dark ? v.dark : v.light])) as Record<Exclude<GroupColorName, 'grey'>, string>),
+      grey: p.textMuted,
+    },
   };
 }
 

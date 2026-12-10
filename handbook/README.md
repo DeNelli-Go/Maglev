@@ -17,6 +17,7 @@ How Maglev works and how to change it. Start with the page that matches what you
 | Build debrid support (TorBox; AllDebrid, Real-Debrid and Offcloud are experimental) | [designs/debrid.md](designs/debrid.md) |
 | Know what a label on an issue means | [labels.md](labels.md) |
 | Build sort by type (#225), from its approved design | [designs/download-subfolders.md](designs/download-subfolders.md) |
+| Build browser tab groups, from their design | [designs/tab-groups.md](designs/tab-groups.md) |
 
 ## The short version
 

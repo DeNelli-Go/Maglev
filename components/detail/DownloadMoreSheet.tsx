@@ -25,17 +25,19 @@ interface Props {
   onFindSubtitles?: () => void;
   /** Show in notifications: left out unless the download is unfinished. */
   follow?: { on: boolean; onChange: (on: boolean) => void };
+  /** The ⋮ button that opened this sheet: TalkBack focus goes back to it on close. */
+  returnFocusRef?: React.RefObject<any>;
 }
 
 /** The link download's overflow menu, laid out like the torrent's: four quick actions, then the settings-like rows. */
-export function DownloadMoreSheet({ visible, onClose, title, onOpenFolder, onShare, onCopyLink, onDelete, onChangeLink, limitText, onSpeedLimit, subtitles = 'hidden', onFindSubtitles, follow }: Props) {
+export function DownloadMoreSheet({ visible, onClose, title, onOpenFolder, onShare, onCopyLink, onDelete, onChangeLink, limitText, onSpeedLimit, subtitles = 'hidden', onFindSubtitles, follow, returnFocusRef }: Props) {
   const actions: IconAction[] = [];
   if (onOpenFolder) actions.push({ key: 'folder', icon: 'folder', label: 'Folder', onPress: onOpenFolder });
   if (onShare) actions.push({ key: 'share', icon: 'share', label: 'Share', onPress: onShare });
   actions.push({ key: 'copy', icon: 'link', label: RELINK.copyLink, onPress: onCopyLink });
   actions.push({ key: 'delete', icon: 'trash', label: 'Delete', destructive: true, onPress: onDelete });
   return (
-    <Sheet visible={visible} onClose={onClose} title={title}>
+    <Sheet visible={visible} onClose={onClose} title={title} returnFocusRef={returnFocusRef}>
       <IconActionRow actions={actions} />
       {onChangeLink ? <ListRow title="Change link…" icon="link" onPress={onChangeLink} /> : null}
       <ListRow title="Speed limit" value={limitText} icon="speed-limit" onPress={onSpeedLimit} accessibilityLabel={`Speed limit, ${limitText}. Opens the speed limit options.`} />

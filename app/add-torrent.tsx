@@ -88,7 +88,7 @@ export default function AddTorrentScreen() {
   // Edge-to-edge Android does not resize for the keyboard, so lift the action bar by what the keyboard covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
   const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string; multiple?: string; from?: string }>();
-  const { telemetry, downloads, defaultStoragePath, storageStatus, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const { telemetry, downloads, defaultStoragePath, storageStatus, startDownload, addTorrent, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   const risky = useMemo(() => (params.risky ? riskyNotice(params.risky, providerMap(getSearchPrefs())) : null), [params.risky]);
 
@@ -721,7 +721,7 @@ export default function AddTorrentScreen() {
         ? categoryIdForFolder(settings.storage.sortByType.folders, previewFolder)
         : null;
     try {
-      res = await maglevEngine.addTorrent(sourceRef.current, {
+      res = await addTorrent(sourceRef.current, {
         onlyFiles,
         filePriorities,
         paused,
@@ -771,7 +771,7 @@ export default function AddTorrentScreen() {
     token.current++; // the pending resolveMetadata result (CANCELLED) is ignored
     let res;
     try {
-      res = await maglevEngine.addTorrent(source, {
+      res = await addTorrent(source, {
         onlyFiles: null,
         filePriorities: null,
         outputFolder: folder?.uri ?? null,
@@ -1055,7 +1055,7 @@ export default function AddTorrentScreen() {
         {sendError}
         {addError && !debridView ? (
           addStopped ? (
-            <Banner tone="danger" title={empty.engineStopped.title} body={addError} actionLabel={START_ENGINE_LABEL} onAction={() => void startEngineAndRetry()} />
+            <Banner tone="danger" title={empty.engineStopped.title} body={addError} actionLabel={START_ENGINE_LABEL} onAction={() => void startEngineAndRetry()} actionBeside />
           ) : (
             <Banner tone="danger" title={banners.addTorrent.addFailed.title} body={addError} />
           )

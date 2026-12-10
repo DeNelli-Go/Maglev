@@ -206,7 +206,7 @@ pub struct ManagedTorrentShared {
     // Read when the torrent goes live; None means "use `options.ratelimits`".
     pub(crate) ratelimits_override: parking_lot::Mutex<Option<LimitsConfig>>,
 
-    // MAGLEV PATCH (hunk 32, "Stop when done"): once every selected piece is in, no piece data is sent to any peer.
+    // MAGLEV PATCH (hunk 33, "Stop when done"): once every selected piece is in, no piece data is sent to any peer.
     // Read on every chunk the writer sends, so it holds from the finishing piece on, whatever the embedder's
     // own planning loop is doing.
     pub(crate) maglev_no_seed: std::sync::atomic::AtomicBool,
@@ -304,13 +304,13 @@ impl ManagedTorrent {
         }
     }
 
-    /// MAGLEV PATCH (hunk 32): `true` stops all upload of this torrent once it is finished: no peer is unchoked
+    /// MAGLEV PATCH (hunk 33): `true` stops all upload of this torrent once it is finished: no peer is unchoked
     /// after that, piece requests are dropped, and chunks already queued are not written. Downloading is untouched.
     pub fn set_maglev_no_seed(&self, on: bool) {
         self.shared.maglev_no_seed.store(on, Ordering::Release);
     }
 
-    /// MAGLEV PATCH (hunk 32): the value `set_maglev_no_seed` last stored.
+    /// MAGLEV PATCH (hunk 33): the value `set_maglev_no_seed` last stored.
     pub fn maglev_no_seed(&self) -> bool {
         self.shared.maglev_no_seed.load(Ordering::Acquire)
     }

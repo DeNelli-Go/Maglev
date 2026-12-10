@@ -14,6 +14,7 @@ import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
 import com.maglev.engine.browser.StreamLinkRefresh
 import com.maglev.engine.browser.TabStates
+import com.maglev.engine.browser.WebViewSupport
 import com.maglev.engine.debrid.debridFunctions
 import com.maglev.engine.feeds.FeedScheduler
 import com.maglev.engine.network.NetworkWatcher
@@ -236,8 +237,19 @@ class MaglevEngineModule : Module() {
                 com.maglev.engine.storage.ViewPng.clean(it)
             }
             EngineHost.emitter = { name, body -> sendEvent(name, body) }
+            // Learn early whether this phone has a working WebView, on the main thread (the only place a first WebView
+            // load is safe), so the browser screen usually knows before it mounts a view that would need one.
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                try {
+                    WebViewSupport.probe()
+                } catch (t: Throwable) {
+                    android.util.Log.w("MaglevWebView", "early WebView check skipped: ${t.javaClass.simpleName}")
+                }
+            }
             FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
-            context?.let { FilterStore.warm(it) }
+            // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
+            // browser first opens.
+            context?.let { FilterStore.warmAtStart(it) }
         }
 
         OnDestroy {
@@ -431,7 +443,7 @@ class MaglevEngineModule : Module() {
             engine(promise) { EngineHost.resumeAnyway(id) }
         }
         AsyncFunction("recheck") { id: String, promise: Promise ->
-            io(promise) { EngineHost.call { NativeCore.nativeRecheck(id) } }
+            io(promise) { EngineHost.call { NativeCore.nativeRecheck(id, true) } }
         }
         AsyncFunction("pauseAll") { promise: Promise ->
             engine(promise) { EngineHost.pauseAll() }
@@ -673,12 +685,40 @@ class MaglevEngineModule : Module() {
             val err = if (c == null) "Module is not attached" else PermissionHelper.openLiveUpdateSettings(c)
             promise.resolve(if (err == null) mapOf("ok" to true) else Json.failure("INTERNAL", err))
         }
+        // From Transfers: while it is on screen, notifications don't repeat what it shows (service/NoticeGate.kt).
+        AsyncFunction("setTransfersOnScreen") { onScreen: Boolean, promise: Promise ->
+            context?.let { com.maglev.engine.service.NoticeGate.setTransfersOnScreen(it, onScreen) }
+            promise.resolve(mapOf("ok" to true))
+        }
+
+        // Once, for someone who had blocked the old Problems channel: Transfers says where those notices went.
+        AsyncFunction("takeNeedsYouNote") { promise: Promise ->
+            val c = context
+            promise.resolve(
+                c != null && runCatching {
+                    Notifications.ensureChannels(c)
+                    com.maglev.engine.service.NoticeGate.takeMovedNote(c)
+                }.getOrDefault(false),
+            )
+        }
+
+        // For the app's reduce-motion flag: React Native reads only the transition scale, and some ways of turning
+        // animations off set only this one.
+        AsyncFunction("animationsOff") { promise: Promise ->
+            val c = context
+            val off = c != null && runCatching {
+                android.provider.Settings.Global.getFloat(c.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+            }.getOrDefault(false)
+            promise.resolve(off)
+        }
+
         AsyncFunction("openNotificationSettings") { channel: String?, promise: Promise ->
             val c = context
             val err = if (c == null) "Module is not attached" else if (channel == "problems") {
-                // The channel is made on first use; the settings page for one that doesn't exist yet would be empty.
-                com.maglev.engine.videosites.VideoNotices.ensureChannel(c)
-                Notifications.openChannelSettings(c, com.maglev.engine.videosites.VideoNotices.CH_PROBLEMS)
+                // "problems" names what the screen asks about; those notices now live on Needs you. With Maglev's
+                // notifications off as a whole, a channel page can't turn them on, so the app's own page opens.
+                if (!androidx.core.app.NotificationManagerCompat.from(c).areNotificationsEnabled()) Notifications.openAppSettings(c)
+                else Notifications.openChannelSettings(c, Notifications.CH_NEEDS_YOU)
             } else {
                 Notifications.openChannelSettings(c, channel ?: Notifications.CH_COMPLETED)
             }
@@ -701,7 +741,57 @@ class MaglevEngineModule : Module() {
         // Cookies the shared WebView jar holds for a URL ("a=1; b=2"), or "" when none.
         // CookieManager.getCookie includes HttpOnly cookies such as cf_clearance.
         AsyncFunction("getCookies") { url: String, promise: Promise ->
-            promise.resolve(runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull() ?: "")
+            promise.resolve(WebViewSupport.cookies(url))
+        }
+
+        // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
+        // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
+        Function("webViewAvailable") { WebViewSupport.available(context) }
+
+        // Asks the WebView again on the main thread, even after a kept load failure, so turning the WebView's app back
+        // on and returning to Maglev brings the browser back without closing the app. Resolves the fresh answer.
+        AsyncFunction("recheckWebView") { promise: Promise ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                val ok = try {
+                    val was = WebViewSupport.loadedNow()
+                    WebViewSupport.recheck().also { now ->
+                        // The start skipped the private-profile sweep while the WebView didn't load. No browser view could
+                        // exist until now, so the profiles of earlier sessions can go before the first one is made.
+                        if (now && !was) PrivateProfiles.sweep()
+                    }
+                } catch (_: Throwable) {
+                    false
+                }
+                promise.resolve(ok)
+            }
+        }
+
+        // "none", "ready" or "busy": whether only a new process can bring the browser back, and whether one can start now.
+        Function("webViewRestartState") { context?.let { WebViewSupport.restartState(it) } ?: "none" }
+
+        // Ends this process and opens Maglev again, only while nothing runs (WebViewSupport.restartApp). Resolves
+        // {ok: false, code: "BUSY"} when downloads run, {ok: false, code: "FAILED"} when the restart couldn't start.
+        AsyncFunction("restartMaglev") { promise: Promise ->
+            val c = context
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (c != null && WebViewSupport.restartState(c) == "busy") {
+                    promise.resolve(mapOf("ok" to false, "code" to "BUSY"))
+                } else {
+                    val started = c != null && try {
+                        WebViewSupport.restartApp(c, appContext.currentActivity)
+                    } catch (t: Throwable) {
+                        android.util.Log.w("MaglevWebView", "restart failed: ${t.javaClass.simpleName}")
+                        false
+                    }
+                    if (!started) promise.resolve(mapOf("ok" to false, "code" to "FAILED"))
+                }
+            }
+        }
+
+        // Opens the system page of Chrome or Android System WebView (whichever is installed), else the list of apps.
+        AsyncFunction("openWebViewSettings") { promise: Promise ->
+            val c = context
+            promise.resolve(c != null && WebViewSupport.openSettings(c))
         }
 
         // The browser's sign-in for a pasted link: {Cookie, User-Agent}, or {} when the jar holds no cookie for that exact
@@ -729,7 +819,7 @@ class MaglevEngineModule : Module() {
             }
             // Then the page-path pass below, which also reaches cookies on the directories of each link's own path.
             runCatching {
-                val cm = android.webkit.CookieManager.getInstance()
+                val cm = WebViewSupport.cookieManager() ?: return@runCatching
                 for (url in urls) {
                     val parsed = Uri.parse(url)
                     val host = parsed.host ?: continue
@@ -837,10 +927,11 @@ class MaglevEngineModule : Module() {
         View(MaglevBrowserView::class) {
             Events("onPage", "onFound", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
-                "onReloadState", "onBlockedPage")
+                "onReloadState", "onBlockedPage", "onLoadError", "onNoWebView")
 
             Prop("url") { view: MaglevBrowserView, url: String -> view.setUrl(url) }
             Prop("urlSource") { view: MaglevBrowserView, source: String -> view.setUrlSource(source) }
+            Prop("referrer") { view: MaglevBrowserView, value: String? -> view.setReferrer(value) }
             Prop("tabId") { view: MaglevBrowserView, id: String -> view.setTabId(id) }
             Prop("adBlock") { view: MaglevBrowserView, enabled: Boolean -> view.setAdBlock(enabled) }
             Prop("allowAdsHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setAllowAdsHosts(hosts) }
@@ -1133,6 +1224,11 @@ class MaglevEngineModule : Module() {
         // "Try these with my account" on a queue that is done: one grant per site the entries need, then the queue runs again.
         AsyncFunction("videoQueueRetryWithAccount") { id: String, promise: Promise ->
             videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryWithAccount(it, id) }
+        }
+
+        // Try again on a playlist queue that is done: the entries that failed (or one of them) run again in the same queue.
+        AsyncFunction("videoQueueRetryFailed") { id: String, entryId: String?, promise: Promise ->
+            videoWork(promise) { com.maglev.engine.videosites.PlaylistQueue.retryFailed(it, id, entryId) }
         }
 
         // "Stop using my account" on a running queue's card: that queue's grant goes, the list is untouched.

@@ -5,3 +5,4 @@ native/maglev-core/src/scheduler.rs
 native/maglev-core/src/engine/control.rs
 native/maglev-core/src/engine/tick.rs
 native/maglev-core/src/engine/settings.rs
+native/maglev-core/src/file_health.rs

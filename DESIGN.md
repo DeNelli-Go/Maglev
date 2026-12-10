@@ -91,6 +91,7 @@ Colours come from `ThemeColors` in `constants/theme.ts`. The table shows the def
 | `firstBorder` | the accent | Border of the "First" chip. |
 | `selBg` | accent at 8% | Background of a selected option card. |
 | `selBorder` | the accent | Border of a selected option card. |
+| `groups` | nine colours (`groupColors`), grey is `textMuted` | Browser tab group dots only, always next to the group's name or count. |
 
 Which role for which job:
 
@@ -176,7 +177,7 @@ Motion tokens live in one place: `motion` in `constants/theme.ts`. `components/m
 
 The `loop` tokens are repeating animations, so they sit outside the ceiling. Holds and timeouts (`motion.finishHold`, the settings-search highlight, undo windows, debounces) are not motion and are not tokens. A one-off that must break a rule (a celebration longer than 250 ms, a linear clock) says why with `// design-exception:` on the line.
 
-Rules: ease-out only (`easeOut`, a cubic), nothing longer than `motion.duration.max` (bar and dot loops aside), no springs or bounce, and loops only through `motion.loop`. Pressed scale is `motion.pressScale` (0.97). Bare pixel icons sink by `PRESS_SINK` (2 whole pixels) instead of scaling, because scaled pixels blur. Use `animateTo(value, to, ms, reduce)` from `components/motion/tokens.ts` so reduce motion is handled for you.
+Rules: ease-out only (`easeOut`, a cubic), nothing longer than `motion.duration.max` (bar and dot loops aside), no springs or bounce, and loops only through `motion.loop`. The one approved exception is the message bar above Transfers (`components/transfers/MessageBar.tsx`, `components/brand/BarTrain.tsx`): it opens, folds and springs back on one spring, and a batch that went in plays the small train with a bounce; every such line says `// design-exception:`, and with reduce motion on none of it runs (the train stands still at the dock). The rules are in [handbook/designs/message-bar.md](handbook/designs/message-bar.md). Pressed scale is `motion.pressScale` (0.97). Bare pixel icons sink by `PRESS_SINK` (2 whole pixels) instead of scaling, because scaled pixels blur. Use `animateTo(value, to, ms, reduce)` from `components/motion/tokens.ts` so reduce motion is handled for you.
 
 With the system's reduce-motion setting on, nothing animates: values jump to their target. Read it with `useReduceMotion()` from `components/motion/useReduceMotion.ts`, or use `useMotion()` in `components/ui/useMotion.ts`, which builds the easings for you. Gate any animation of your own on it, and never use Reanimated's `useReducedMotion`, which does not update while the app runs. Never write a bare number as an animation `duration`; `scripts/test-design-system.js` rejects it in `app/` and `components/`, and rejects a file that animates without reading reduce motion.
 
@@ -195,7 +196,7 @@ Call `haptic(verb)` from `constants/haptics.ts`. Say what happened, not how it s
 | `warn` | A destructive confirmation opens. |
 | `fail` | Their action failed or was refused. |
 
-At most one haptic per user action. Only the person's own actions buzz: nothing on mount, on scroll, from a timer or from an engine event. Call it from the handler, never from `useEffect`. One exception: the light tick when a finished card flips to its check (`finishTick` in `constants/haptics.ts`), only while the app is in front and that screen is showing, at most once per 3 seconds. Do not import `expo-haptics` outside that file.
+At most one haptic per user action. Only the person's own actions buzz: nothing on mount, on scroll, from a timer or from an engine event. Call it from the handler, never from `useEffect`. One exception: the light tick when a finished card flips to its check (`finishTick` in `constants/haptics.ts`), only while the app is in front and that screen is showing, at most once per 3 seconds. Do not import `expo-haptics` outside that file. Every buzz goes through `haptic()`, which obeys Settings → Appearance → Vibration.
 
 ## Components
 
@@ -210,7 +211,8 @@ Import primitives from `components/ui`. Each one reads the theme, meets the 44 d
 | `Toggle` | On or off. | Choosing among several options. | `value`, `onValueChange`, `accessibilityLabel` (required) |
 | `SegmentedControl` | Pick one of 2 to 5 short options. | More than 5 options (use a `Sheet`). | `options`, `value`, `onChange`, `accessibilityLabel` |
 | `Chip` | A filter or a pill in a group. | A button with an action. | `label`, `selected`, `onPress`, `count`, `role` (`button` or `radio`) |
-| `Banner` | A status that stays in the page, with at most one action. | A message that should vanish (use a notice). | `tone` (`info`, `warning`, `danger`, `success`, `neutral`), `title`, `body`, `actionLabel`, `onAction`, `onDismiss` |
+| `Banner` | A status that stays in the page, with at most one action. A title with one action and no body is one row, the button on the right; the button drops under the title only when the title needs a third line. With `actionBeside`, a title and body that lead to one fix keep the button beside them too, until the body needs a fourth line. | A message that should vanish (use a notice). | `tone` (`info`, `warning`, `danger`, `success`, `neutral`), `title`, `body`, `actionLabel`, `onAction`, `onDismiss`, `actionBeside` |
+| `ButtonPair` | Two short actions at the end of a sheet or dialog, side by side at half width each: the main one first in the code (it sits on the right), Cancel or Close second (on the left). They stack full width by themselves when half the row is too narrow. | Three or more actions. A screen's one big bottom button. | `children` (two `Button`s with `fullWidth`) |
 | `Sheet` | A bottom sheet for a picker, a form or a destructive choice. Drag down to close. | A short message with one button (use `Dialog`). | `visible`, `onClose`, `title`, `subtitle`, `children`, `returnFocusRef`, `scroll` |
 | `IconActionRow` | The 3 to 5 most-used actions at the top of a ⋮ menu: an icon with a one-line label under it. `destructive` paints one in the danger colour; Delete may sit here because it always confirms. | More than 5 actions, or an action that needs a subtitle (use a `ListRow`). | `actions` (`key`, `icon`, `label`, `onPress`, `disabled`, `active`, `destructive`) |
 | `Dialog` | A short centred message above the app that goes away. | A form or a long list. | `visible`, `onClose`, `title`, `icon`, `children`, `actions` |
@@ -266,8 +268,11 @@ Do: put the reason a transfer is not moving in the phrase ("Waiting for Wi-Fi").
 | A short message above the app that goes away | `Dialog` | A one-off explanation with a single button |
 | A status that stays on the page until it changes | `Banner` | "Not enough space" with a way out |
 | Confirmation of something that just happened | Notice (toast) | "Link copied." |
+| Something that holds on Transfers and is not one download (storage, a rule, Boost, links being added, a copied link) | An item in the message bar | "Low space" with Free up space |
 
-Notices are raised through the engine context (`showNotice`) and drawn by the one `NoticeHost`, so every screen and sheet shares one place and one look. Their text lives in `constants/copy.ts` under `notices`. A notice with an action (Undo, Retry, Open settings) stays until it times out; a plain one has a dismiss button. Do not build a second toast.
+Notices are raised through the engine context (`showNotice`) and drawn by the one `NoticeHost`, so every screen and sheet shares one place and one look: a one-line snackbar (`Banner` with `compact`), the message and then, on the same row, its action as a text button or a dismiss button. Their text lives in `constants/copy.ts` under `notices`. A notice with an action (Undo, Retry, Open settings) stays until it times out; a plain one has a dismiss button. Do not build a second toast.
+
+**A notice with one short action is one row: message, then the action on the right. Stack only when the text needs two lines.** `Banner` does this for you: with a title, one action and no body it lays them out in one row, and moves the button under the title only when the title would need more than two lines beside it. Do: "Tab closed." with Undo on the same line. Don't: a short message with its button on a row of its own. The same goes for a sheet or dialog that ends in two short actions such as Remove and Cancel: put them side by side with `ButtonPair`, not in a full-width stack.
 
 A sheet scrolls when its content is taller than the screen allows, and shows its scrollbar on Android. A sheet that puts its own `ScrollView` or `FlatList` inside passes `scroll={false}`, so one vertical scroller is never nested in another. Sheets close by dragging down, the backdrop, back, or their own buttons. Give a sheet a `title`, and pass `returnFocusRef` so a screen reader returns to the control that opened it. Keep one primary button in it.
 

@@ -1,0 +1,6 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+app/(tabs)/index.tsx
+components/transfers/MessageBar.tsx
+components/transfers/messageBarModel.ts
+components/transfers/useMessageBar.ts

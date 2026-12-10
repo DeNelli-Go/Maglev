@@ -173,14 +173,37 @@ object SignInStore {
             synchronized(SignInFiles.lock) {
                 val j = readSites(c)
                 val here = j.optJSONObject("here")
-                if (here == null || here.length() == 0) return
-                writeSites(c, j.put("here", JSONObject()))
+                val staleLogin = j.optJSONObject("loginStale")
+                if ((here == null || here.length() == 0) && (staleLogin == null || staleLogin.length() == 0)) return
+                writeSites(c, j.put("here", JSONObject()).put("loginStale", JSONObject()))
             }
         } catch (_: Throwable) { }
     }
 
     /** YouTube's stale flag: yt-dlp warned the account cookies were rotated (set), or a later read or sign-in cleared it. */
     fun ytStale(c: Context): Boolean = synchronized(SignInFiles.lock) { readSites(c).optBoolean("ytStale", false) }
+
+    /**
+     * The stale flag of a site with a login cookie (Instagram): a read with the account was refused while the jar still
+     * held the cookie, so that cookie is no longer good. Only a sign-in that changes the cookie's value clears it.
+     */
+    fun loginStale(c: Context, site: String): Boolean =
+        synchronized(SignInFiles.lock) { readSites(c).optJSONObject("loginStale")?.has(site) == true }
+
+    fun setLoginStale(c: Context, site: String, stale: Boolean) {
+        try {
+            synchronized(SignInFiles.lock) {
+                val j = readSites(c)
+                val m = j.optJSONObject("loginStale") ?: JSONObject()
+                if (m.has(site) == stale) return
+                if (stale) m.put(site, System.currentTimeMillis()) else m.remove(site)
+                writeSites(c, j.put("loginStale", m))
+            }
+        } catch (_: Throwable) { }
+    }
+
+    /** Clears the login-stale flag of each of [sites] (their cookies were cleared). Never throws. */
+    fun clearLoginStale(c: Context, sites: Collection<String>) = sites.forEach { setLoginStale(c, it, false) }
 
     fun setYtStale(c: Context, stale: Boolean) {
         try {

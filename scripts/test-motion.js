@@ -126,6 +126,8 @@ async function main() {
   check('morph button: Add a link and the download options use it', /<MorphButton/.test(srcOf('app/add-download.tsx')) && /<MorphButton/.test(srcOf('app/download-options.tsx')));
   const train = srcOf('components/transfers/RefreshTrain.tsx');
   check('refresh train: the brand mark, never held by a minimum', /MARK_BODY/.test(train) && /useReduceMotion/.test(train) && !/setTimeout/.test(train));
+  check('refresh train: a refresh that ends at once still crosses in a readable time, from the start', K.REFRESH_MIN_CROSS_MS >= 650 && /REFRESH_MIN_CROSS_MS - \(Date\.now\(\) - startedAt\.current\)/.test(train));
+  check('refresh train: the platform spinner is moved off screen on Transfers and Feeds, not only made transparent', ['app/(tabs)/index.tsx', 'app/(tabs)/feeds.tsx'].every((f) => /progressViewOffset=\{HIDDEN_SPINNER_OFFSET\}/.test(srcOf(f))) && K.HIDDEN_SPINNER_OFFSET <= -200);
   check('refresh train: a refresh that outlasts the crossing keeps a still train until it ends', /setSettled\(true\)/.test(train) && /reduce \|\| settled \?/.test(train));
   const home = srcOf('app/(tabs)/index.tsx');
   check('Transfers: pull to refresh re-reads the list and ends with it', /<RefreshControl[^>]*onRefresh=\{pullRefresh\}/.test(home) && /refreshTransfers\(\)\.finally\(\(\) => setRefreshing\(false\)\)/.test(home));
@@ -146,6 +148,11 @@ async function main() {
   check('add link: the recognised-link line is no hook below the early returns', /const recognised = recognisedLink\(text\);/.test(srcOf('app/add-download.tsx')));
   check('morph button: the resting height grows with the label', /rest\.value = Math\.max\(BUTTON_H/.test(srcOf('components/ui/MorphButton.tsx')));
   check('copy: the announcement goes to screen readers', /announceForAccessibility/.test(srcOf('components/motion/useCopied.ts')));
+  const messageBar = srcOf('components/transfers/MessageBar.tsx');
+  check('message bar: its content measures on its own, so the height never settles short or at nothing', /content: \{ position: 'absolute'/.test(messageBar) && /<View onLayout=\{onLayout\} style=\{styles\.content\}>/.test(messageBar));
+  check('message bar: with Remove animations on, the height is set at once', /if \(reduce\) height\.value = target;/.test(messageBar) && /entering=\{reduce \? undefined/.test(messageBar));
+  check('message bar: the train runs only in the lane right of the text', /onLayout=\{onLaneLayout\}/.test(messageBar) && /<BarTrain[^>]*left=\{lane\.x\}/.test(messageBar));
+  check('message bar: the hide Undo is kept, only an error takes its slot and it comes back after', /keep: true,\s*\},\s*UNDO_BASE_MS/.test(srcOf('components/transfers/useMessageBar.ts')) && /const held = noticeHold\.current != null/.test(srcOf('context/EngineContext.tsx')) && /cur\.next\.keep && next\.error/.test(srcOf('context/EngineContext.tsx')));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);

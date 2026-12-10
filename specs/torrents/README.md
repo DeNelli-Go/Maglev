@@ -1,10 +1,10 @@
 # Torrents
 
-Torrents move between downloading, queued, seeding, completed, paused, moving, and file-health states. Rust's pure planner (`scheduler.rs`) assigns download slots and seed slots in `added_at` order, enforces seed ratio/time limits unless the user waived them by resuming, stops a finished torrent at once when **Stop when done** applies to it, keeps health-tagged torrents stopped without overwriting a user pause, and leaves moving torrents alone.
+Torrents move between downloading, queued, seeding, completed, paused, moving, and file-health states. Rust's pure planner (`scheduler.rs`) assigns download slots and seed slots in `added_at` order, enforces seed ratio/time limits unless the user waived them by resuming, stops a finished torrent at once when **Stop when done** applies to it, keeps health-tagged torrents stopped without overwriting a user pause, and leaves moving torrents alone. When you answer missing files with a download (Recheck or Use same folder), the tag goes in the same step as the torrent is let go: the pause the tag left and a seed-limit stop are lifted (the seed limit waived only until the torrent is finished again), and a pause by you stays.
 
 **Stop when done** is a switch in Settings, and per torrent in its options. A finished torrent it applies to never seeds: it gets the same `seed_limit` tag a reached seed limit gives (shown as **Completed**), Resume keeps it there, and neither the waiver nor an engine restart lets it upload again.
 
-The model checks two torrents competing for 1 download slot and 1 seed slot across completion, seed limits, user pauses/resumes, health tags, storage moves, the Stop when done switch in Settings and each torrent's own choice (`default`, `on`, `off`, changed at any time), ticking more files, engine restarts of a stopped torrent and the app starting again.
+The model checks two torrents competing for 1 download slot and 1 seed slot across completion, seed limits, user pauses/resumes, health tags, download answers to missing files, storage moves, the Stop when done switch in Settings and each torrent's own choice (`default`, `on`, `off`, changed at any time), ticking more files, engine restarts of a stopped torrent and the app starting again.
 
 Check it:
 
@@ -47,6 +47,8 @@ stateDiagram-v2
   Downloading --> HealthPaused: missing/changed files
   Seeding --> HealthPaused: missing/changed files
   HealthPaused --> Downloading: recheck/relocate clears tag
+  HealthPaused --> Downloading: Recheck or Use same folder (seed limit waived until finished)
+  HealthPaused --> UserPaused: Recheck or Use same folder [you had paused it]
   Downloading --> Moving: move storage
   Seeding --> Moving: move storage
   Moving --> Downloading: move finishes
@@ -68,6 +70,8 @@ Each rule is an invariant in `Torrents.tla`. TLC checks it in every state it can
 | `ResumeKeepsStopped` | A finished torrent with Stop when done on is always the `seed_limit` stop (**Completed**) or your own pause, whatever Resume, a restart or the switch did; never a torrent the planner may start. |
 | `SeedLimitOnlyFinished` | A `seed_limit` stop with no health tag is always a finished torrent: one with a file ticked since is released into the queue (or, with a downloaded file gone, sent to Needs your choice), never parked as **Completed**. With a health tag it waits, shown as paused, and is released once the tag clears. |
 | `OwnOffKeepsSharing` | A torrent whose own choice is **off** is never stopped by the switch, even with the switch in Settings on. |
+| `NeverReleasedWhileTagged` | A torrent a health tag holds keeps a pause, is not queued and does not run: a download answer clears the tag in the same step as it lets the torrent go. |
+| `WaiverEndsAtFinish` | A waiver given by a download answer lasts only while the torrent is unfinished: once it is finished again, the seed limits apply. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
 ## Designs tried
@@ -76,7 +80,7 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 
 | Design | What it did | Result |
 |---|---|---|
-| `Torrents.cfg` | Shipped design (`scheduler.rs` + `engine.rs`): separate download/seed slots, `Action::Park` for finished torrents without a seed slot, health checked before candidates, and `limits_waived` on resume. | All rules hold in all 115,208 reachable states. |
+| `Torrents.cfg` | Shipped design (`scheduler.rs` + `engine.rs` + `file_health.rs`): separate download/seed slots, `Action::Park` for finished torrents without a seed slot, health checked before candidates, `limits_waived` on resume, and a download answer's waiver ended at finished. | All rules hold in all 165,896 reachable states. |
 | `QueueFinished.cfg` | Sent finished torrents without a seed slot to `Action::Queue` instead of `Action::Park`. | `FinishedNeverQueued` breaks in 2 steps: `"a"` finishes and takes the seed slot, `"b"` finishes and lands in `QUEUED` instead of `COMPLETED`. |
 | `HealthIgnored.cfg` | Planner skipped the health check before assigning slots. | `HealthNeverRuns` breaks in 1 step: missing files trigger on the running torrent and it keeps running. |
 | `WaiverWins.cfg` | Stop when done respected `limits_waived`, and Resume on a finished torrent with the switch on waived the limits as before. | `NoSeedWhenStopWhenDone` breaks in 2 steps: `"a"` finishes and stops, you resume it, and it seeds. |
@@ -84,6 +88,7 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 | `AddFilesKeepsStop.cfg` | Ticking another file of a `seed_limit` torrent left the tag on. | `SeedLimitOnlyFinished` breaks in 2 steps: `"a"` finishes and stops, you tick a file, and it sits as **Completed** with something left to download. |
 | `OwnIgnored.cfg` | The planner read only the switch in Settings. | `OwnOffKeepsSharing` breaks in 1 step: `"a"`'s own choice is off, Settings say on, and it is stopped. |
 | `NoLimitsWaived.cfg` | Planner ignored `limits_waived` after the user resumed a seed-limited torrent. | `WaivedNeverSeedLimited` breaks in 4 steps: `"a"` finishes, hits its seed limit, you resume it, and the planner pauses it for `seed_limit` again. |
+| `WaiverKept.cfg` | A download answer's seed-limit waiver never ended. | `WaiverEndsAtFinish` breaks in 4 steps: `"a"` finishes and stops (its own Stop when done is on), loses a file, you answer with a download, and it finishes again still waived, so it would seed forever. |
 
 ## Actions and the code they stand for
 
@@ -100,6 +105,8 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 | `YouPause` | `engine.rs` `pause` (`reject_if_moving`, sets `paused_by = "user"`). |
 | `YouResume` | `engine.rs` `resume_with` (`reject_if_moving`, rejects health tags, sets `limits_waived = true` when resuming from `seed_limit`; a finished torrent with Stop when done on keeps or gets `seed_limit` instead). |
 | `HealthTriggers`, `HealthClears` | `engine.rs` health check / `set_health` / recheck (`scheduler.rs` health-first branch). |
+| `YouRedownload` | Recheck: `engine/control.rs` `recheck` with `user` true → `recheck_async` → `file_health.rs` `start_missing_recheck`. Use same folder: `engine/add.rs` `resolve_files` `"again"`. Both call `file_health.rs` `release_for_download` in the same meta update that clears the tag. |
+| `DownloadFinishes` (waiver end) | `engine/tick.rs` → `file_health.rs` `end_download_waiver` on a checked, finished torrent. |
 | `MoveStarts`, `MoveFinishes` | `engine.rs` `move_storage` (`TorrentState::Moving`, hidden from planner). |
 
 ## What the model leaves out
@@ -107,7 +114,7 @@ Each design is a `.cfg` that sets `DESIGN`. The rejected ones stay, with the rul
 - **The pass after a ticked file.** The engine releases a `seed_limit` stop in the pass that `set_included_files` runs right after the change, before that pass plans, so the release and the planner's decision come together. The model folds that pass into `YouAddFiles`. Between the tap and that pass the torrent shows as paused.
 - **Freeing a staged copy at the stop (Kotlin).** In a custom folder, Kotlin deletes the staged files of a finished stop once the copy in the user's folder is verified, and marks the torrent so Resume explains why it can't share again. The mark is set before the delete starts and taken back when nothing was freed, and Resume drops it once the torrent left the stop or its staged files are back. The model has no files on disk; the freed copy is the `gone` choice of `YouAddFiles`, and the engine's own file check (`files_missing`) covers every other path.
 
-- **The moment between finishing and the planner's pass.** The model plans in the same step as the finish. The engine's pass runs every second and can wait on `tick_lock` (a move, a recheck) for longer. Upload is still refused from the finishing piece on: librqbit's own check (`maglev_no_seed`, `MAGLEV_PATCH.md` hunk 32) drops every piece request once the torrent is finished and the switch applies to it, so the pass only changes what the screen shows. The flag is set when a torrent is added or restored and every pass after; a chunk already being written when the last piece is verified can still go out.
+- **The moment between finishing and the planner's pass.** The model plans in the same step as the finish. The engine's pass runs every second and can wait on `tick_lock` (a move, a recheck) for longer. Upload is still refused from the finishing piece on: librqbit's own check (`maglev_no_seed`, `MAGLEV_PATCH.md` hunk 33) drops every piece request once the torrent is finished and the switch applies to it, so the pass only changes what the screen shows. The flag is set when a torrent is added or restored and every pass after; a chunk already being written when the last piece is verified can still go out.
 - **Locks.** `resume_with` and `apply_no_seed` read the config and the torrent metadata one after the other, never one inside the other; the tick reads the config once, before it takes the metadata lock.
 
 - **Governance rules (`wifi_only`, `vpn_required`, `battery`, `schedule`, `seed_metered`, `storage_full`) and "Resume anyway":** modelled separately in [`specs/transfer-rules/`](../transfer-rules/).

@@ -212,7 +212,7 @@ export const READ_METHODS: readonly string[] = [
 ];
 const RESTART_ON_NOT_INITIALIZED: ReadonlySet<string> = new Set(USER_ACTION_METHODS);
 
-type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage' | 'audioQuality' | 'audioFormat' | 'mp3Bitrate' | 'shareAction'>>;
+type VideoSitePrefs = Required<Pick<GovernanceConfig, 'videoQuality' | 'videoType' | 'soundLanguage' | 'audioQuality' | 'audioFormat' | 'mp3Bitrate' | 'lyrics' | 'shareAction' | 'embedInVideo'>>;
 
 export class MaglevEngineBridge implements MaglevEngineApi {
   private impl: MaglevEngineApi | null = null;
@@ -860,6 +860,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   public videoQueueRetryWithAccount(id: string): Promise<EngineResult<{}>> {
     return this.signInCall('videoQueueRetryWithAccount', id);
   }
+  public videoQueueRetryFailed(id: string, entryId?: string | null): Promise<EngineResult<{}>> {
+    return this.signInCall('videoQueueRetryFailed', id, entryId ?? null);
+  }
   public videoQueueStopAccount(id: string): Promise<EngineResult<{}>> {
     return this.signInCall('videoQueueStopAccount', id);
   }
@@ -903,6 +906,36 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       return none;
     }
   }
+  public async setTransfersOnScreen(onScreen: boolean): Promise<void> {
+    // An older native build has no such function: notifications then behave as before, which is safe.
+    if (!NativeModule || typeof NativeModule.setTransfersOnScreen !== 'function') return;
+    try {
+      await NativeModule.setTransfersOnScreen(onScreen);
+    } catch {
+      // Only a hint for notifications; nothing on screen depends on it.
+    }
+  }
+
+  public async takeNeedsYouNote(): Promise<boolean> {
+    // An older native build has no such function and no note to give.
+    if (!NativeModule || typeof NativeModule.takeNeedsYouNote !== 'function') return false;
+    try {
+      return (await NativeModule.takeNeedsYouNote()) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  public async animationsOff(): Promise<boolean> {
+    // An older native build has no such function: React Native's own reduce-motion flag still applies.
+    if (!NativeModule || typeof NativeModule.animationsOff !== 'function') return false;
+    try {
+      return (await NativeModule.animationsOff()) === true;
+    } catch {
+      return false;
+    }
+  }
+
   public async videoSitesConfigure(enabled: boolean, mobileData: boolean): Promise<void> {
     if (!NativeModule || typeof NativeModule.videoSitesConfigure !== 'function') return;
     try {
@@ -1240,7 +1273,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
     q: string,
     type: 'video' | 'audio',
     soundLanguage: 'original' | 'phone',
-    audio: Pick<VideoSitePrefs, 'audioQuality' | 'audioFormat' | 'mp3Bitrate'> & Partial<Pick<VideoSitePrefs, 'shareAction'>>,
+    audio: Pick<VideoSitePrefs, 'audioQuality' | 'audioFormat' | 'mp3Bitrate'> & Partial<Pick<VideoSitePrefs, 'lyrics' | 'shareAction' | 'embedInVideo'>>,
   ): Promise<void> {
     const quality = q === 'ask' ? 'ask' : `${q}p`;
     const next: VideoSitePrefs = {
@@ -1250,7 +1283,10 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       audioQuality: audio.audioQuality,
       audioFormat: audio.audioFormat,
       mp3Bitrate: audio.mp3Bitrate,
+      // Lyrics are on unless turned off.
+      lyrics: audio.lyrics !== false,
       shareAction: audio.shareAction === 'download' ? 'download' : 'card',
+      embedInVideo: audio.embedInVideo !== false,
     };
     const prev = this.videoPrefs;
     if (
@@ -1261,7 +1297,9 @@ export class MaglevEngineBridge implements MaglevEngineApi {
       prev.audioQuality === next.audioQuality &&
       prev.audioFormat === next.audioFormat &&
       prev.mp3Bitrate === next.mp3Bitrate &&
-      prev.shareAction === next.shareAction
+      prev.lyrics === next.lyrics &&
+      prev.shareAction === next.shareAction &&
+      prev.embedInVideo === next.embedInVideo
     ) {
       return;
     }

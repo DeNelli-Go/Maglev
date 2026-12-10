@@ -37,13 +37,14 @@ use tracing::warn;
 use super::content_disposition::{choose_name, has_extension, sanitize_filename, sniff_extension, unique_name, with_type_extension};
 use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, MAX_ATTEMPTS, MAX_STALL_ATTEMPTS};
 use super::rules::{
-    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, judge_get, overruns, Pacer,
+    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
     StallClock, SPEED_QUIET,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};
-use super::stream::fetch::{host_lower, pick_cookie};
+use super::share_link::{self, Resolved, ShareProblem};
+use super::stream::fetch::{host_in_domain, host_lower, pick_cookie};
 use super::stream::{PartsSpec, StreamError, StreamKind, StreamRec, StreamSpec, PART_CHUNK};
 use crate::boost;
 use crate::error::{EngineError, ErrorCode};
@@ -72,6 +73,9 @@ const REFUSED_COPY: &str = "The site refused this link. Open its page again, the
 const REFUSED_PROBE_COPY: &str =
     "The site refused this link. Open the page in Maglev's browser and start the download from there, or paste a fresh link.";
 const EXPIRED_COPY: &str = "This link has expired. Paste a new one.";
+/// A link from a video-site read: the app reads the page again for a fresh one (`refreshVideoSiteDownload`). The card
+/// offers Update, or Paste new link once an unlisted page gave none, so the words name no button.
+const READ_EXPIRED_COPY: &str = "This link expired. It needs a fresh one to continue.";
 const STALLED_COPY: &str = "The server stopped sending data. Try again later.";
 const LOCAL_REDIRECT_COPY: &str = "A redirect tried to send Maglev to a device on your network, so it stopped.";
 const LAN_ADDRESS_COPY: &str = "This address points to a device on your network.";
@@ -121,12 +125,13 @@ fn with_extension(name: &str, ext: &str) -> String {
     format!("{stem}.{ext}")
 }
 
-/// The file extension of an `audio_format` that converts the sound (`mp3`, `opus`); `None` for the formats that keep the
-/// site's sound as it is.
+/// The file extension of an `audio_format` that has a post-step (`mp3`, `opus`, and `m4a`, which writes the tags);
+/// `None` when the site's sound is kept as it is.
 fn convert_ext(format: Option<&str>) -> Option<&'static str> {
     match format {
         Some("mp3") => Some("mp3"),
         Some("opus") => Some("opus"),
+        Some("m4a") => Some("m4a"),
         _ => None,
     }
 }
@@ -153,7 +158,14 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
         ));
     }
     match o.audio_format.as_deref() {
-        None | Some("m4a") => {}
+        None => {}
+        // M4A keeps the site's AAC sound and writes the tags into it afterwards, a post-step like Opus. A plain file that
+        // is already the sound is kept as it is when the tags can't be written; a stream's or a video's sound is copied
+        // out as before.
+        Some("m4a") => {
+            o.audio_as_is = !o.extract_audio && o.stream.is_none();
+            o.extract_audio = true;
+        }
         Some("mp3") => {
             if !crate::mp3::kbps_allowed(o.mp3_bitrate.unwrap_or(0)) {
                 return Err(EngineError::new(ErrorCode::InvalidArgument, "Those download options aren't valid"));
@@ -198,6 +210,21 @@ struct Live {
     mobile_bytes: Arc<AtomicU64>,
     /// Stream downloads: segments being fetched over mobile data right now.
     stream_mobile: u32,
+    /// Share links: the file's own address found behind the share link, with the cookie its host set on the way.
+    /// Memory only: the host signs it and the signature runs out, so it is read again after a restart, a refusal,
+    /// Retry and Change link (`specs/cloud-share-links`). `None` for any other link.
+    direct: Option<Resolved>,
+}
+
+/// The address a request for bytes goes to: the share link's file address when one was found, else the link itself.
+fn target_url(rec: &DlRecord, live: &Live) -> String {
+    live.direct.as_ref().map(|d| d.url.clone()).unwrap_or_else(|| rec.url.clone())
+}
+
+/// The user name and password a request for bytes carries. A share link's file address is on another server (Google's
+/// or MediaFire's file host), which must never see the password typed for the link.
+fn bytes_auth(live: &Live) -> Option<&(String, String)> {
+    live.auth.as_ref().filter(|_| live.direct.is_none())
 }
 
 #[derive(Default)]
@@ -261,13 +288,17 @@ fn account_settle(rec: &mut DlRecord, live: &mut Live, now: i64) {
     rec.timing.observe_finished(rec.state == State::Finished, now);
 }
 
-/// `scheme://host[:port]/path` with no user name, password, query or fragment. Safe to show and to log.
+/// `scheme://host[:port]/path` with no user name, password, query or fragment. Safe to show and to log. A share link
+/// whose file is named in its query (`drive.google.com/uc?id=`, MediaFire's `/?KEY`) keeps that part
+/// (`share_link::file_id_query`, as the resume file does): without it two files there would look like one download, and
+/// the share card would call a new file "Already in Maglev".
 pub fn display_url(url: &str) -> String {
     match reqwest::Url::parse(url) {
         Ok(u) => {
             let host = u.host_str().unwrap_or("");
             let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
-            format!("{}://{}{}{}", u.scheme(), host, port, u.path())
+            let id = share_link::file_id_query(url).map(|q| format!("?{q}")).unwrap_or_default();
+            format!("{}://{}{}{}{}", u.scheme(), host, port, u.path(), id)
         }
         Err(_) => String::new(),
     }
@@ -467,6 +498,12 @@ fn error_message(e: DlError, status: Option<u16>) -> String {
         DlError::StreamLive => crate::error::STREAM_LIVE_MSG.to_string(),
         DlError::StreamUnsupported => crate::error::STREAM_UNSUPPORTED_MSG.to_string(),
         DlError::MuxFailed => crate::error::MUX_FAILED_MSG.to_string(),
+        DlError::SharePrivate => ShareProblem::Private.message().to_string(),
+        DlError::ShareQuota => ShareProblem::Quota.message().to_string(),
+        DlError::ShareNotAFile => ShareProblem::NotAFile.message().to_string(),
+        DlError::ShareFolder => ShareProblem::Folder.message().to_string(),
+        DlError::ShareGone => ShareProblem::Gone.message().to_string(),
+        DlError::ShareChanged => ShareProblem::Changed.message().to_string(),
     }
 }
 
@@ -474,13 +511,20 @@ fn error_message(e: DlError, status: Option<u16>) -> String {
 /// (`link_login`), or a restart that lost the secrets (no status), is a sign in. Any other 403 is a refused link
 /// (`LINK_REFUSED`): sites refuse requests that lack the page's headers or carry a token that expired. Browser
 /// cookies never make a 403 a sign in. Anything else (410, 404, an expired signed link) is an expired link.
-fn needs_link_info(status: Option<u16>, needs_login: bool, link_login: bool) -> DlErrInfo {
+///
+/// `read_page`: the link came from a video-site read (`from_read`). Its signed query and the cookies the read set
+/// lived in memory only, so a restart that lost them is an expired link, not a sign in: nobody signed in, and the
+/// app reads the page again for a fresh link, which only `LINK_EXPIRED` and `LINK_REFUSED` trigger.
+fn needs_link_info(status: Option<u16>, needs_login: bool, link_login: bool, read_page: bool) -> DlErrInfo {
     let refused = status == Some(403) && !link_login;
-    let auth = status == Some(401) || (status == Some(403) && link_login) || (status.is_none() && needs_login);
+    let lost = status.is_none() && needs_login;
+    let auth = status == Some(401) || (status == Some(403) && link_login) || (lost && !read_page);
     let (code, message) = if refused {
         ("LINK_REFUSED", REFUSED_COPY)
     } else if auth {
         ("AUTH_REQUIRED", AUTH_AGAIN_COPY)
+    } else if read_page {
+        ("LINK_EXPIRED", READ_EXPIRED_COPY)
     } else {
         ("LINK_EXPIRED", EXPIRED_COPY)
     };
@@ -548,13 +592,131 @@ fn clean_page_url(raw: Option<&str>) -> Option<String> {
     (matches!(u.scheme(), "http" | "https") && u.host_str().is_some()).then(|| t.to_string())
 }
 
-/// What is written to disk of a page URL (the same rule as for the link): a query with a secret-looking
-/// key is cut off, so are a user name and password, and a URL that is then empty is not saved.
+/// Is a link from a read of another video than the one this download is? When both the download and the new link
+/// name their video (the `video` option: site and id, from the read), that settles it. Otherwise their pages are
+/// compared by `PageKey`, so the same page spelled another way (`www.` or `m.`, a trailing slash, a share or
+/// tracking query, `youtu.be`, or a secret query cut off when the record was saved) is the same video. Two hosts of
+/// one site (TikTok's `vm.` share link against its `www.` page) can't be compared by path, so they are unknown.
+/// Unknown on either side is not another video: the file checks still apply.
+fn another_video(rec: &DlRecord, opts: &DownloadOptions) -> bool {
+    let named = |v: Option<&crate::http_dl::existing::VideoMark>| v.map(|v| v.origin.trim().to_string()).filter(|o| !o.is_empty());
+    if let (Some(a), Some(b)) = (named(rec.video.as_ref()), named(opts.video.as_ref())) {
+        return a != b;
+    }
+    let old = rec.page_url.as_deref().and_then(PageKey::of);
+    let new = clean_page_url(opts.page_url.as_deref()).as_deref().and_then(PageKey::of);
+    match (old, new) {
+        (Some(a), Some(b)) if a.host != b.host && site_of(&a.host) == site_of(&b.host) => false,
+        (Some(a), Some(b)) => !a.same_page(&b),
+        _ => false,
+    }
+}
+
+/// The site a host belongs to: its last two labels, or three under a two-letter country code with a short second
+/// level (`bbc.co.uk`). Close enough to tell one site's share hosts from another site.
+fn site_of(host: &str) -> String {
+    let labels: Vec<&str> = host.split('.').collect();
+    let n = labels.len();
+    let take = if n >= 3 && labels[n - 1].len() == 2 && labels[n - 2].len() <= 3 { 3 } else { 2 };
+    labels[n.saturating_sub(take)..].join(".")
+}
+
+/// A taken link from a read names the video the download now is, so a later link is compared with that one. A
+/// record with no video (from an older build, or a read with no id) takes it from the link.
+fn take_video(rec: &mut DlRecord, opts: &DownloadOptions) {
+    let Some(o) = opts.video.as_ref().map(|v| v.origin.trim()).filter(|o| !o.is_empty()) else {
+        return;
+    };
+    match rec.video.as_mut() {
+        Some(v) => v.origin = o.to_string(),
+        None => rec.video = Some(crate::http_dl::existing::VideoMark { origin: o.to_string(), ..Default::default() }),
+    }
+}
+
+/// A page link without the parts that change between copies of it: the host without `www.`, `m.` or `mobile.`,
+/// the path without a trailing slash, and the query without share and tracking keys. YouTube's short forms
+/// (`youtu.be/<id>`, `/shorts/<id>`, `/live/<id>`, `/embed/<id>`) become its watch page with only `v`.
+#[derive(Debug, PartialEq)]
+struct PageKey {
+    host: String,
+    path: String,
+    query: Vec<(String, String)>,
+}
+
+impl PageKey {
+    fn of(url: &str) -> Option<PageKey> {
+        let u = reqwest::Url::parse(url).ok()?;
+        let mut host = u.host_str()?.to_ascii_lowercase();
+        for p in ["www.", "m.", "mobile."] {
+            if let Some(rest) = host.strip_prefix(p) {
+                host = rest.to_string();
+                break;
+            }
+        }
+        let path = u.path().trim_end_matches('/').to_string();
+        let query: Vec<(String, String)> = u
+            .query_pairs()
+            .filter(|(k, _)| !share_key(&k.to_ascii_lowercase()))
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        let youtube = host == "youtube.com" || host == "music.youtube.com";
+        let id = if host == "youtu.be" {
+            path.trim_start_matches('/').split('/').next().map(str::to_string)
+        } else if youtube && path == "/watch" {
+            query.iter().find(|(k, _)| k == "v").map(|(_, v)| v.clone())
+        } else if youtube {
+            ["/shorts/", "/live/", "/embed/"]
+                .iter()
+                .find_map(|p| path.strip_prefix(p))
+                .map(|rest| rest.split('/').next().unwrap_or("").to_string())
+        } else {
+            None
+        };
+        if let Some(id) = id.filter(|i| !i.is_empty()) {
+            return Some(PageKey { host: "youtube.com".into(), path: "/watch".into(), query: vec![("v".into(), id)] });
+        }
+        Some(PageKey { host, path, query })
+    }
+
+    /// The same host and path, and no query key the two give different values. A key only one side has is no
+    /// difference: the saved page may have lost its whole query to the secret rule (`persisted_page_url`).
+    fn same_page(&self, other: &PageKey) -> bool {
+        self.host == other.host
+            && self.path == other.path
+            && self.query.iter().all(|(k, v)| other.query.iter().filter(|(k2, _)| k2 == k).all(|(_, v2)| v2 == v))
+    }
+}
+
+/// Query keys that sites and apps add when a page link is shared or tracked; they never name another video.
+fn share_key(k: &str) -> bool {
+    k.starts_with("utm_")
+        || matches!(
+            k,
+            "si" | "feature" | "fbclid" | "gclid" | "igshid" | "igsh" | "_r" | "_t" | "ref" | "ref_src" | "share" | "s" | "t"
+                | "lang" | "is_from_webapp" | "sender_device" | "sender_web_id" | "mibextid" | "pp"
+        )
+}
+
+/// What is written to disk of a page URL: the secret-looking query keys are cut off (the rest stay, so a saved page
+/// still names its video, as `watch?v=` does), and with them the fragment, a user name and a password. A URL that is
+/// then empty is not saved. Records saved before kept no query at all; `PageKey::same_page` reads that as unknown.
 fn persisted_page_url(url: &str) -> Option<String> {
-    let login = reqwest::Url::parse(url)
-        .map(|u| !u.username().is_empty() || u.password().is_some())
-        .unwrap_or(false);
-    let kept = if has_secret_query(url) || login { safe_url(url) } else { url.to_string() };
+    let kept = match reqwest::Url::parse(url) {
+        Ok(mut u) if has_secret_query(url) || !u.username().is_empty() || u.password().is_some() => {
+            let pairs: Vec<(String, String)> =
+                u.query_pairs().filter(|(k, _)| !is_secret_key(k)).map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+            let _ = u.set_username("");
+            let _ = u.set_password(None);
+            u.set_fragment(None);
+            if pairs.is_empty() {
+                u.set_query(None);
+            } else {
+                u.query_pairs_mut().clear().extend_pairs(pairs);
+            }
+            u.to_string()
+        }
+        _ => url.to_string(),
+    };
     (!kept.trim().is_empty()).then_some(kept)
 }
 
@@ -767,6 +929,7 @@ impl NewLinkBind<'_> {
         if let Some(p) = clean_page_url(self.opts.page_url.as_deref()) {
             rec.page_url = Some(p);
         }
+        take_video(rec, self.opts);
         live.auth = self.auth.clone();
         live.cookie = h.cookie;
         live.referer = h.referer;
@@ -776,6 +939,8 @@ impl NewLinkBind<'_> {
         live.host_cookies = host_cookies;
         live.attempts = 0;
         live.denied = 0;
+        // A new link is read again by the transfer, never sent to the old link's file address.
+        live.direct = None;
     }
 }
 
@@ -1011,6 +1176,9 @@ enum Recheck {
     Differs,
     /// Nothing to compare yet (the network failed): ask again after the usual back-off.
     Unreachable,
+    /// The final look got no 206 (a refusal, a page): another file for a plain link. A share link's file address may
+    /// just have run out, so `finish_checked` reads the share link again instead (only `check_finished_bare` gives it).
+    Refused,
 }
 
 impl Downloads {
@@ -1032,7 +1200,7 @@ impl Downloads {
 
     async fn compare_slices(&self, id: &str, client: &Client, ranges: &[(u64, u64)], strict: bool) -> Recheck {
         let Some((url, auth, hdrs, part, total)) = self.update(id, |r, l| {
-            (r.url.clone(), l.auth.clone(), LinkHeaders::from_live(l), part_path(Path::new(&r.folder), &r.name), r.size)
+            (target_url(r, l), bytes_auth(l).cloned(), LinkHeaders::from_live(l), part_path(Path::new(&r.folder), &r.name), r.size)
         }) else {
             return Recheck::Same;
         };
@@ -1041,7 +1209,7 @@ impl Downloads {
             for &(off, len) in &slices {
                 match fetch_slice_checked(client, &url, auth.as_ref(), &hdrs, off, len).await {
                     Err(SliceErr::Net) => return Recheck::Unreachable,
-                    Err(SliceErr::Status) => return if strict { Recheck::Differs } else { Recheck::Same },
+                    Err(SliceErr::Status) => return if strict { Recheck::Refused } else { Recheck::Same },
                     Err(SliceErr::Wrong) => return Recheck::Differs,
                     Ok((remote, got_total)) => {
                         if total.is_none() || got_total != total {
@@ -1308,6 +1476,8 @@ enum ProbeFail {
     Html,
     /// The link is an HLS or DASH playlist: the app saves it as a stream.
     Playlist,
+    /// A share link (Drive, MediaFire, OneDrive) has no file to give; the words are the exact ones for this link.
+    Share(ShareProblem, &'static str),
     LocalRedirect,
     /// Not enough free storage space while preparing the type folder.
     Enospc,
@@ -1377,10 +1547,11 @@ impl Downloads {
                     r.extract_audio,
                     r.stream.is_some(),
                     r.sort_folders.clone(),
+                    r.subfolder.clone(),
                 )
             })
         });
-        let Some((base, req_name, sort_cat, extract_audio, is_stream, frozen)) = snap else {
+        let Some((base, req_name, sort_cat, extract_audio, is_stream, frozen, sub)) = snap else {
             return Ok(());
         };
         let effective_name = req_name.as_deref().unwrap_or(probed_name);
@@ -1392,9 +1563,10 @@ impl Downloads {
             extract_audio,
             is_stream,
         );
-        if let Some(tf) = type_folder {
+        if type_folder.is_some() || sub.is_some() {
+            let tf = type_folder.unwrap_or_default();
             let (dir, sorted_into, sort_fallback) = tokio::task::block_in_place(|| {
-                crate::relocate::resolve_type_subfolder(Path::new(&base), &tf)
+                crate::relocate::resolve_type_subfolder_in(Path::new(&base), &tf, sub.as_deref())
             })
             .map_err(|_| ProbeFail::Enospc)?;
             let mut inner = self.inner.lock();
@@ -1492,13 +1664,30 @@ impl LinkHeaders {
     }
 
     fn from_live(l: &Live) -> Self {
-        Self {
+        let h = Self {
             user_agent: l.user_agent.clone(),
             referer: l.referer.clone(),
             retry_origin: l.retry_origin.clone().or_else(|| l.origin.clone()),
             cookie: l.cookie.clone(),
             host_cookies: l.host_cookies.clone(),
+        };
+        match &l.direct {
+            Some(d) => h.for_direct(d),
+            None => h,
         }
+    }
+
+    /// The headers for a share link's file address: its host's own cookie (OneDrive's session) goes as the link's
+    /// cookie, and only to that host.
+    fn for_direct(&self, d: &Resolved) -> Self {
+        // The link's own cookie belongs to the share link's host; the file address gets only what its host set.
+        // `d.cookie` already holds the browser's cookie for that host merged with the read's fresh ones, so a browser
+        // entry for the file's own host is dropped: it would be picked over `d.cookie` and bring back a stale value.
+        let mut h = self.clone();
+        h.cookie = d.cookie.clone();
+        let file_host = host_lower(&d.url);
+        h.host_cookies.retain(|(domain, _)| !host_in_domain(&file_host, domain.trim_start_matches('.').to_ascii_lowercase().as_str()));
+        h
     }
 
     /// The cookie for each host a request for `link_url` may be redirected to: the old host's cookie never goes
@@ -1562,7 +1751,44 @@ fn probe_error(f: ProbeFail) -> EngineError {
         ProbeFail::LanAddress => EngineError::new(ErrorCode::LanAddress, LAN_ADDRESS_COPY),
         ProbeFail::Enospc => EngineError::new(ErrorCode::DiskFull, "Not enough free storage space"),
         ProbeFail::Stream(e) => EngineError::new(e.code(), e.message()),
+        ProbeFail::Share(p, msg) => EngineError::new(p.error_code(), msg),
     }
+}
+
+/// Reads a share link to its file's own address (`share_link::resolve`), with the link's user agent and the cookies it
+/// came with (a download started in Maglev's browser carries the page's sign-in, which a file shared only with that
+/// account needs). The probe, Change link and the transfer all come here, so each request for bytes starts from a
+/// fresh read.
+async fn read_share(client: &Client, link: &share_link::ShareLink, typed: &str, hdrs: &LinkHeaders) -> Result<Resolved, ProbeFail> {
+    share_link::resolve(client, link, hdrs.user_agent.as_deref(), Some(&hdrs.picker(typed))).await.map_err(|f| match f {
+        share_link::ResolveFail::Problem(p, msg) => ProbeFail::Share(p, msg),
+        share_link::ResolveFail::Status(s, retry_after) => ProbeFail::Status(s, retry_after),
+        share_link::ResolveFail::TimedOut => ProbeFail::Net,
+        share_link::ResolveFail::Send(e) => match refusal(&e, &host_of(typed)) {
+            Some(Refusal::LanAddress) => ProbeFail::LanAddress,
+            Some(Refusal::Redirect) => ProbeFail::LocalRedirect,
+            None => ProbeFail::Net,
+        },
+    })
+}
+
+/// `probe_request` for any link. A share link is read to its file's address first and that address is probed, with
+/// the cookie its host set; the reply then names the share link as its `final_url`, so the record, its resume file
+/// and the add sheet keep the share link and never the signed address. The found address comes back for the caller to
+/// hold in memory.
+async fn probe_any(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+) -> Result<(ProbeReply, Option<Resolved>), ProbeFail> {
+    let Some(link) = share_link::recognise(url) else {
+        return probe_request(client, url, auth, hdrs).await.map(|r| (r, None));
+    };
+    let found = read_share(client, &link, url, hdrs).await?;
+    let mut reply = probe_request(client, &found.url, None, &hdrs.for_direct(&found)).await?;
+    reply.final_url = url.to_string();
+    Ok((reply, Some(found)))
 }
 
 #[cfg(test)]
@@ -1588,3 +1814,6 @@ mod spread_tests;
 
 #[cfg(test)]
 mod sort_tests;
+
+#[cfg(test)]
+mod share_tests;

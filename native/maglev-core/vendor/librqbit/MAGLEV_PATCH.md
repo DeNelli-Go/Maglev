@@ -454,7 +454,21 @@ pieces were checked as missing and downloaded again. A pause inside a running se
   `on_piece_completed` adds to the counter under a later one; a pause between the two saw a zero counter, skipped the save, and took the tracker, so
   that piece was lost too.
 
-## No upload after finishing, for "Stop when done" (hunk 32)
+## Save the bitfield every few seconds too (hunk 32)
+
+Why: hunk 31 saves the bitfield when a torrent pauses, but a process that is killed never pauses: an app update ends the
+process, and so does Android reclaiming memory. Pieces completed since the last save (up to `FLUSH_BITV_EVERY_BYTES`,
+16 MiB) were then checked as missing at the next start, and the shown percent went back (53.4% before an update, 52%
+after, on a torrent the old build had paused without saving).
+
+- `src/torrent_state/live/mod.rs`: `TorrentStateLocked::last_bitv_flush: Instant` (set in `TorrentStateLive::new` and after
+  every successful `try_flush_bitv`), `FLUSH_BITV_EVERY` = 10 s, and `bitv_flush_due(unflushed, since_last)`, which
+  `on_piece_completed` now asks instead of the byte check alone: save at 16 MiB as before, or once 10 s have passed
+  with at least one new piece. The save is the same async snapshot to the flusher task.
+- `src/maglev_diag.rs` re-exports `bitv_flush_due` and both limits. Test (in maglev-core, which can run librqbit's code but
+  not its tests): `peer_diag::tests::bitfield_is_saved_by_size_or_every_few_seconds`.
+
+## No upload after finishing, for "Stop when done" (hunk 33)
 
 Why: Maglev's planner stops a finished torrent with "Stop when done" on, but it runs about once a second and can wait
 longer on its own lock (a move, a recheck). Peers that already had the torrent unchoked would keep pulling pieces in that

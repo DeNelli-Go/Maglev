@@ -81,7 +81,7 @@ check('the jsDelivr fallback is pinned to a commit at least a day old', () => {
 });
 check('the TS binding has the filter calls', () => {
   const b = read('modules/maglev-engine/src/MaglevBrowser.tsx');
-  must(/filtersUpdateNow = \(\) =>/.test(b) && /filtersConfigure = \(config: FilterConfig\)/.test(b), 'filter calls');
+  must(/filtersUpdateNow = \(background = false\) =>/.test(b) && /filtersConfigure = \(config: FilterConfig\)/.test(b), 'filter calls');
   const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
   must(/'verifyListSignature'/.test(bridge), 'bridge call');
   const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');

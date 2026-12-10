@@ -18,6 +18,7 @@ const MARKER = '# maglev-size-reduction';
 const KEEP_RULES = `
 ${MARKER}
 -keep class com.maglev.engine.** { *; }
+-keepnames class androidx.webkit.**
 -keepclassmembers class * {
     native <methods>;
 }

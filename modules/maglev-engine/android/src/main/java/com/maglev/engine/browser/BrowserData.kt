@@ -33,6 +33,22 @@ object BrowserData {
                 finished = true
                 done()
             }
+            // No working WebView: it holds nothing to clear, and every call below would throw. The "signed in here"
+            // records still go, as they would with any cookie clear.
+            if (!WebViewSupport.available(context)) {
+                if (!cookies) {
+                    finish()
+                } else {
+                    EngineHost.ioScope.launch {
+                        try {
+                            SignInStore.dropAllHere(context.applicationContext)
+                        } catch (_: Throwable) {
+                        }
+                        finish()
+                    }
+                }
+                return@Runnable
+            }
             try {
                 if (cookies) {
                     try {

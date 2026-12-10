@@ -101,9 +101,9 @@ export default function StorageSettings() {
     <SettingsPage title="Storage">
       <Stack.Screen options={{ headerShown: false }} />
       {storageStatus?.safLost ? (
-        <Banner tone="danger" title={banners.storage.folderAccessLost.title} body={banners.storage.folderAccessLost.body} actionLabel="Pick again" onAction={change} />
+        <Banner tone="danger" title={banners.storage.folderAccessLost.title} body={banners.storage.folderAccessLost.body} actionLabel="Pick again" onAction={change} actionBeside />
       ) : storageStatus?.fallback ? (
-        <Banner tone="warning" title={banners.storage.appStorageFallback.title} body={banners.storage.appStorageFallback.body} actionLabel="Choose folder" onAction={change} />
+        <Banner tone="warning" title={banners.storage.appStorageFallback.title} body={banners.storage.appStorageFallback.body} actionLabel="Choose folder" onAction={change} actionBeside />
       ) : unwritableFolder ? (
         <Banner
           tone="warning"
@@ -111,6 +111,7 @@ export default function StorageSettings() {
           body={sortByTypeCopy.unwritableBanner.body(rootLeaf)}
           actionLabel={sortByTypeCopy.unwritableBanner.action}
           onAction={() => setEditingCategory(unwritableFolder.id)}
+          actionBeside
         />
       ) : null}
       {error ? <Banner tone="danger" title={error} actionLabel="Retry" onAction={change} /> : null}

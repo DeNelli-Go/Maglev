@@ -5,7 +5,7 @@ import { useMaglevEngine } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Banner, Button, Chip, EmptyBlock, Screen, Sheet } from '../../components/ui';
+import { Banner, Button, ButtonPair, Chip, EmptyBlock, Screen, Sheet } from '../../components/ui';
 import { FeedItemRow } from '../../components/feeds/FeedItemRow';
 import { NewFeedSheet } from '../../components/feeds/NewFeedSheet';
 import { MobileDataSheet } from '../../components/search/MobileDataSheet';
@@ -30,6 +30,7 @@ import {
 import { syncFeedAutomationToNative } from '../../utils/prefs/feedAutomation';
 import { banners, empty } from '../../constants/copy';
 import { RefreshTrain } from '../../components/transfers/RefreshTrain';
+import { HIDDEN_SPINNER_OFFSET } from '../../constants/touches';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 
@@ -302,8 +303,10 @@ export default function FeedsScreen() {
       <NewFeedSheet visible={sheetOpen} onClose={() => setSheetOpen(false)} onSubmit={addFeed} />
       <Sheet visible={!!removing} onClose={() => setRemoving(null)} title={`Remove ${removing?.name ?? 'feed'}?`} subtitle="Torrents you already added stay in your list.">
         <View style={styles.stack}>
-          <Button label="Remove feed" variant="danger" fullWidth onPress={() => removing && removeFeed(removing)} />
-          <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoving(null)} />
+          <ButtonPair>
+            <Button label="Remove feed" variant="danger" fullWidth onPress={() => removing && removeFeed(removing)} />
+            <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoving(null)} />
+          </ButtonPair>
         </View>
       </Sheet>
       <MobileDataSheet
@@ -346,6 +349,7 @@ export default function FeedsScreen() {
             body={states[f.id]?.error}
             actionLabel="Retry"
             onAction={() => void loadOne(f)}
+            actionBeside
           />
         </View>
       ))}
@@ -400,7 +404,7 @@ export default function FeedsScreen() {
         contentContainerStyle={styles.list}
         refreshControl={
           // The platform spinner is invisible: the Maglev train above the list is the indicator, as in Transfers.
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['transparent']} progressBackgroundColor="transparent" tintColor="transparent" progressViewOffset={HIDDEN_SPINNER_OFFSET} />
         }
         keyboardShouldPersistTaps="handled"
         initialNumToRender={12}

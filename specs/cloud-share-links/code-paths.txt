@@ -1,0 +1,5 @@
+native/maglev-core/src/http_dl/share_link.rs
+native/maglev-core/src/http_dl/driver.rs
+native/maglev-core/src/http_dl/driver/transfer.rs
+native/maglev-core/src/http_dl/driver/actions.rs
+native/maglev-core/src/http_dl/driver/segments.rs

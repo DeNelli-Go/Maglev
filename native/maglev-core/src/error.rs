@@ -64,6 +64,18 @@ pub enum ErrorCode {
     StreamUnsupported,
     /// Stream downloads: joining the video and audio failed (Kotlin reported it).
     MuxFailed,
+    /// Share links (`http_dl::share_link`): the file is private, or its downloads are off.
+    SharePrivate,
+    /// Share links: Drive's download quota for the file is used up for now.
+    ShareQuota,
+    /// Share links: a Google Docs, Sheets, Slides or Forms link.
+    ShareNotAFile,
+    /// Share links: a folder link.
+    ShareFolder,
+    /// Share links: the file was deleted, or the link is wrong.
+    ShareGone,
+    /// Share links: a page Maglev can't read (the host changed it, or asked for a browser check).
+    ShareChanged,
     /// A debrid service said no. The wire code is one of the `DEBRID_*` codes (or `INVALID_SOURCE`) from
     /// `debrid::errors::DebridCode::as_str`.
     #[serde(skip)]
@@ -113,6 +125,12 @@ impl ErrorCode {
             ErrorCode::StreamLive => "STREAM_LIVE",
             ErrorCode::StreamUnsupported => "STREAM_UNSUPPORTED",
             ErrorCode::MuxFailed => "MUX_FAILED",
+            ErrorCode::SharePrivate => "SHARE_PRIVATE",
+            ErrorCode::ShareQuota => "SHARE_QUOTA",
+            ErrorCode::ShareNotAFile => "SHARE_NOT_A_FILE",
+            ErrorCode::ShareFolder => "SHARE_FOLDER",
+            ErrorCode::ShareGone => "SHARE_GONE",
+            ErrorCode::ShareChanged => "SHARE_CHANGED",
             ErrorCode::Debrid(c) => c.as_str().unwrap_or("DEBRID_UNKNOWN"),
         }
     }

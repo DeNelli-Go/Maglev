@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { Banner, Button } from '../ui';
+import { Banner, Button, ButtonPair } from '../ui';
 import { RELINK, linkReadout } from './relink';
 
 /**
@@ -31,8 +31,10 @@ export function RelinkChoice({ message, link, busy, onKeep, onStartOver }: { mes
           ) : null}
         </View>
       </View>
-      <Button label={RELINK.keepOld} variant="secondary" fullWidth disabled={busy} onPress={onKeep} />
-      <Button label={RELINK.startOver} icon="retry" variant="danger" fullWidth loading={busy} onPress={onStartOver} />
+      <ButtonPair>
+        <Button label={RELINK.startOver} icon="retry" variant="danger" fullWidth loading={busy} onPress={onStartOver} />
+        <Button label={RELINK.keepOld} variant="secondary" fullWidth disabled={busy} onPress={onKeep} />
+      </ButtonPair>
     </View>
   );
 }

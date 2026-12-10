@@ -6,7 +6,7 @@ import { haptic } from '../../constants/haptics';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { maglevEngine } from 'maglev-engine';
 import { signInCopy } from '../../constants/copy';
-import { Button, Dialog, ListRow, Toggle } from '../../components/ui';
+import { Button, ButtonPair, Dialog, ListRow, Toggle } from '../../components/ui';
 import { Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { ClearHistorySheet, type ClearMode } from '../../components/browser/ClearHistorySheet';
 import { useTheme } from '../../context/ThemeContext';
@@ -121,7 +121,7 @@ export default function BrowserPrivacySettings() {
         onClose={() => setAskTurnOff(false)}
         title={signInCopy.privateOffTitle}
         actions={
-          <>
+          <ButtonPair>
             <Button
               label={signInCopy.privateOffYes}
               variant="danger"
@@ -132,7 +132,7 @@ export default function BrowserPrivacySettings() {
               }}
             />
             <Button label={signInCopy.privateOffNo} variant="secondary" fullWidth onPress={() => setAskTurnOff(false)} />
-          </>
+          </ButtonPair>
         }
       >
         <Text style={{ ...type.body, fontSize: type.size.md, color: colors.textMuted }}>{signInCopy.privateOffBody}</Text>

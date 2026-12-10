@@ -21,7 +21,7 @@ function check(name, ok) {
 const addTorrent = read('app', 'add-torrent.tsx');
 const addDownload = read('app', 'add-download.tsx');
 const empty = read('components', 'transfers', 'TeachingEmptyState.tsx');
-const chip = read('components', 'transfers', 'ClipboardChip.tsx');
+const bar = read('components', 'transfers', 'useMessageBar.ts');
 const copy = read('constants', 'copy.ts');
 const fab = read('components', 'FloatingActionButton.tsx');
 
@@ -42,7 +42,7 @@ check('empty state copy mentions links and torrents', /Nothing downloading/.test
 check('empty state offers Search and Browser tiles', /onSearch:/.test(empty) && /onBrowse:/.test(empty) && /title="Search"/.test(empty) && /title="Browser"/.test(empty));
 check('empty state tiles are wired to Search and Browser', /onPress=\{onSearch\}/.test(empty) && /onPress=\{onBrowse\}/.test(empty));
 check('clipboard copy works for any link', /Add the link you copied/.test(copy) && !/Magnet link in clipboard/.test(copy));
-check('clipboard chip can show the link host', /link\?:\s*string/.test(chip) && /new URL|host/i.test(chip));
+check('the message bar offers the copied link by its name or host', /clipboardLabel\((p\.)?clip\)/.test(bar) && /new URL|host/i.test(read('constants', 'clipboardCopy.ts')));
 check('FAB label mentions link and torrent', /Add a link or torrent/.test(fab));
 
 // Add multiple links: the + menu row, the paste box and the review list.
@@ -63,9 +63,9 @@ check('batch: a magnet with percent-encoded colons still yields its hash', /xt=u
 check('batch: a file link is never matched against the shortened saved link', !/url_display/.test(queueKt.slice(queueKt.indexOf('private fun claimLink'), queueKt.indexOf('private fun adoptByMark'))));
 check('batch: Undo deletes a torrent\'s files only when none was on disk before the add', /deleteTorrent\(target, withFiles\)/.test(queueKt) && /torrentFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("files_were_there"\) == false/.test(queueKt) && /m\.files_were_there = Some\(were_there\)/.test(readRustModule('native/maglev-core/src/engine.rs')));
 check('batch: Undo keeps a video file the engine only reused (kept, not fetched)', /removeDownload\(target, withFiles\)/.test(queueKt) && /downloadFilesOurs\(row: Map<String, Any\?>\?\): Boolean = row\?\.get\("kept_existing"\) != true/.test(queueKt) && /r\.kept_existing = true;/.test(readRustModule('native/maglev-core/src/http_dl/driver/existing_run.rs')) && /"kept_existing": r\.kept_existing/.test(readRustModule('native/maglev-core/src/http_dl/driver/actions.rs')));
-check('result cards above the list scroll inside a capped height', /<ScrollView[^>]*maxHeight/.test(read('components', 'transfers', 'VideoWorkBanners.tsx')));
-check('a finished batch line offers no Dismiss while Undo is offered', /onDismiss=\{canUndo \? undefined : \(\) => void dismiss\(q\.id\)\}/.test(read('components', 'transfers', 'VideoWorkBanners.tsx')));
-check('batch results: a link that is no file and no video says so', /item\.code === 'NOT_A_FILE_NO_VIDEO'\) \? BC\.notAFile/.test(read('app', 'choose-videos.tsx')) && /"NOT_A_FILE_NO_VIDEO"/.test(queueKt));
+check('batches and failed videos are rows in the list, not boxes above it', /ListHeaderComponent=\{listHeader\}/.test(read('app', '(tabs)', 'index.tsx')) && /<WorkRows rows=/.test(read('app', '(tabs)', 'index.tsx')));
+check('a finished batch row offers no Remove while Undo is offered', /if \(!canUndo\) buttons\.push\(\{ label: workRowCopy\.remove/.test(read('components', 'transfers', 'WorkRows.tsx')));
+check('batch results: a link that is no file and no video says so', /code === 'NOT_A_FILE_NO_VIDEO'\) return BC\.notAFile/.test(read('app', 'choose-videos.tsx')) && /"NOT_A_FILE_NO_VIDEO"/.test(queueKt));
 check('review rows are at least 64 tall and never use a side stripe', /minHeight: 64/.test(links) && !/borderLeft|borderRight|borderStart/.test(links));
 
 async function finder() {
@@ -145,10 +145,16 @@ async function finder() {
 
 // Link recognised: the line under the Add a link field, from the link alone.
 async function recognised() {
-  const { recognisedLink } = await import('../utils/linkRecognised.ts');
+  const { recognisedLink, shareLinkKind, isCloudShareLink } = await import('../utils/linkRecognised.ts');
+  // The engine decides which links are share links (share_link.rs); the field's copy follows the same list it is tested on.
+  const rows = fs.readFileSync('native/maglev-core/src/http_dl/fixtures/share/recognise.txt', 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\s+/));
+  const wrong = rows.filter(([kind, u]) => (shareLinkKind(u) ?? 'none') !== kind || isCloudShareLink(u) !== (kind !== 'none'));
+  check(`recognised: share links are the engine's, row for row (${wrong.map((r) => r[1]).join(', ') || 'all match'})`, rows.length > 40 && wrong.length === 0);
+  check('recognised: share links name their site', recognisedLink('https://drive.google.com/file/d/1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb/view') === 'Google Drive file' && recognisedLink('https://www.mediafire.com/folder/abc123def4567/Fonts') === 'MediaFire folder' && recognisedLink('https://docs.google.com/spreadsheets/d/1h6wQX7ATSJDOSWFEjHPmv_nukJzZD_zZ30Jvy6XNiTE/edit') === 'Google Sheets file' && recognisedLink('https://m.mediafire.com/file/k4makp2pk726bmb/a.zip/file') === 'Link to mediafire.com');
   check('recognised: a YouTube watch link', recognisedLink('https://www.youtube.com/watch?v=abc123') === 'YouTube video');
   check('recognised: an Instagram post', recognisedLink('https://www.instagram.com/p/C1a2b3c4d5/') === 'Instagram post');
   check('recognised: a JioSaavn song', recognisedLink('https://www.jiosaavn.com/song/kesariya/ABC123') === 'JioSaavn song');
+  check('recognised: JioSaavn names an artist, a featured page and an album, and only a song page is a song', recognisedLink('https://www.jiosaavn.com/artist/krsna-songs/rYLBEve2z3U_') === 'JioSaavn artist' && recognisedLink('https://www.jiosaavn.com/featured/taaza-tunes/Me5RridRfDk_') === 'JioSaavn playlist' && recognisedLink('https://www.jiosaavn.com/album/96/buIOjYZDrNA_') === 'JioSaavn album or playlist' && recognisedLink('https://www.jiosaavn.com/album/96') === 'Link to jiosaavn.com');
   check('recognised: any other site names its host', recognisedLink('https://releases.ubuntu.com/24.04/a.iso') === 'Link to releases.ubuntu.com');
   check('recognised: a link without a scheme still counts', recognisedLink('youtu.be/dQw4w9WgXcQ') === 'YouTube video');
   check('recognised: a channel page is just a link to the site', recognisedLink('https://www.youtube.com/@someone') === 'Link to youtube.com');

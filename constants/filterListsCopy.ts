@@ -47,6 +47,10 @@ export const filterListsCopy = {
     updating: (n: number) => `Checking ${n} ${n === 1 ? 'list' : 'lists'} for new versions`,
     updatingBody: 'Blocking keeps working meanwhile.',
     starting: 'Getting the lists ready.',
+    /** No engine yet on a 2 GB phone: it comes into memory only with the browser. */
+    loadsWithBrowser: 'The lists load when you first open the browser, to save memory.',
+    /** A phone with no working WebView: there is no browser to block for. */
+    noBrowser: "The browser can't open on this phone, so the lists aren't in use.",
   },
   /** A row's last line. */
   row: {

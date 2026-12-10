@@ -129,7 +129,15 @@ object DebugLog {
             append("Maglev ").append(info.versionName).append(" (").append(code).append(")\n")
             append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
             append("Android ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")")
+            // Whether YouTube reads get a JavaScript engine: a missing one explains fewer formats or slow YouTube links.
+            append('\n').append(jsEngineLine(c))
         }
+    }
+
+    private fun jsEngineLine(c: Context): String = try {
+        com.maglev.engine.videosites.JsEngine.statusLine(c, com.maglev.engine.videosites.VideoSites.installedVersion(c))
+    } catch (e: Exception) {
+        "JavaScript engine for YouTube: unknown"
     }
 
     private fun updatesText(c: Context): String = try {

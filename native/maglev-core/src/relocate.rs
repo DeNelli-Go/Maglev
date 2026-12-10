@@ -184,6 +184,31 @@ pub fn resolve_type_subfolder(
     }
 }
 
+/// `resolve_type_subfolder` for a file that also belongs in a folder of its own (a playlist or album): resolves
+/// `<base>/<type_folder>/<inner>`, or `<base>/<inner>` when `type_folder` is empty. The returned name is the path
+/// below `base` (`Videos/Mix`), which is also what a copy into a picked folder uses. Falls back to `<base>` the same way.
+pub fn resolve_type_subfolder_in(
+    base: &Path,
+    type_folder: &str,
+    inner: Option<&str>,
+) -> std::io::Result<(PathBuf, Option<String>, bool)> {
+    let inner = inner.map(crate::config::clean_folder_name).filter(|s| !s.is_empty());
+    let Some(inner) = inner else {
+        return resolve_type_subfolder(base, type_folder);
+    };
+    let outer = crate::config::clean_folder_name(type_folder);
+    if outer.is_empty() {
+        return resolve_type_subfolder(base, &inner);
+    }
+    let candidate = base.join(&outer).join(&inner);
+    let rel = format!("{outer}/{inner}");
+    match probe_writable(&candidate) {
+        Ok(()) => Ok((candidate, Some(rel), false)),
+        Err(e) if matches!(e.raw_os_error(), Some(28) | Some(122)) => Err(e),
+        Err(_) => Ok((base.to_path_buf(), Some(rel), true)),
+    }
+}
+
 /// Copies `from` to `to` in `COPY_CHUNK` pieces, then fsyncs. A failed copy removes the partial target.
 pub fn copy_file_chunked(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<()> {
     let result = (|| {

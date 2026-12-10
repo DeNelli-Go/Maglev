@@ -112,7 +112,21 @@ object QuickShareAdd {
         object Busy : Answer()
         /** Any other failure: another HTTP status, no network, a blocked request, or the engine's own timeout. */
         object Failed : Answer()
+        /**
+         * A Google Drive, MediaFire or OneDrive share link the engine read and found no file behind: one of the `SHARE_*`
+         * codes (http_dl/share_link.rs) with the engine's own words, which the card shows as Add a link does.
+         */
+        data class Share(val code: String, val message: String) : Answer() {
+            /** The owner shares it, or another link is needed: a second try won't change these. Quota and a changed page can pass. */
+            val final: Boolean get() = code == "SHARE_PRIVATE" || code == "SHARE_NOT_A_FILE" || code == "SHARE_FOLDER" || code == "SHARE_GONE"
+        }
     }
+
+    /**
+     * True for a link on a cloud share host (Google Drive and Docs, MediaFire, OneDrive, SharePoint). The engine reads these
+     * to the file behind them, so they are never sent to the read for video, whatever the server answered.
+     */
+    fun isCloudShareLink(url: String): Boolean = ShareHosts.isShareLink(url)
 
     /**
      * What the server says a link is, with the request Add a link makes. A file gives its name and size where the
@@ -140,7 +154,12 @@ object QuickShareAdd {
         if (probe["ok"] == true) {
             return Answer.File(Info((probe["name"] as? String)?.ifEmpty { null }, (probe["size"] as? Number)?.toLong()?.takeIf { it > 0 }, null, null))
         }
-        return when (probe["code"] as? String) {
+        val code = probe["code"] as? String
+        // A share link with no file behind it: the engine's words, never the read for video.
+        if (code != null && code.startsWith("SHARE_")) {
+            return Answer.Share(code, (probe["message"] as? String)?.ifEmpty { null } ?: QuickShareText.COULD_NOT_CHECK)
+        }
+        return when (code) {
             // A bare playlist is not a file either, and the read for video is what can save it.
             "NOT_A_FILE", "IS_STREAM" -> Answer.Page
             // A 403 with no sign-in details is reported as LINK_REFUSED, never as HTTP_STATUS.
@@ -154,11 +173,16 @@ object QuickShareAdd {
         }
     }
 
-    /** `scheme://host/path`: how the downloads list shows a link (no user, query or fragment). */
+    /**
+     * `scheme://host/path`: how the downloads list shows a link (no user, query or fragment). A share link whose file is
+     * named in its query keeps that part (`drive.google.com/uc?id=…`), as the engine's list does, so two files there are
+     * never "Already in Maglev" for each other.
+     */
     fun displayUrl(url: String): String {
         val m = Regex("^(https?)://([^\\s/?#]+)([^\\s?#]*)", RegexOption.IGNORE_CASE).find(url.trim()) ?: return ""
         val host = m.groupValues[2].substringAfterLast('@')
-        return "${m.groupValues[1].lowercase()}://$host${m.groupValues[3].ifEmpty { "/" }}"
+        val id = ShareHosts.fileIdQuery(url)?.let { "?$it" } ?: ""
+        return "${m.groupValues[1].lowercase()}://$host${m.groupValues[3].ifEmpty { "/" }}$id"
     }
 
     /** The torrent or download already in Maglev for this source, with how far it is. Null when it is new. */

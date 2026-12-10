@@ -18,7 +18,7 @@ import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { actionRoute, probeErrorView } from '../utils/downloadCopy';
 import { banners, empty, mobileDataLine, notices, recognisedCopy } from '../constants/copy';
-import { recognisedLink } from '../utils/linkRecognised';
+import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { pickFolderForThisDownload } from '../utils/downloadFolder';
 import { buildSavePreview, categoryIdForFolder } from '../utils/sortDestination';
 import { useSettings } from '../context/SettingsContext';
@@ -40,6 +40,7 @@ import {
   type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
+import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import { useBrowserPrefs } from '../utils/prefs/browser';
 import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { useDebugControls } from '../utils/debug/debugControls';
@@ -284,8 +285,10 @@ export default function AddDownloadScreen() {
         setPhase('input');
         return;
       }
+      // A Drive, MediaFire or OneDrive share link is a file link: it goes to the probe, never to a video read.
+      const cloudShare = isCloudShareLink(input);
       // A playlist link opens the picker instead of being read as one video.
-      if (isPlaylistUrl(input)) {
+      if (!cloudShare && isPlaylistUrl(input)) {
         router.replace({ pathname: '/choose-videos', params: { url: input } });
         return;
       }
@@ -295,7 +298,7 @@ export default function AddDownloadScreen() {
       linkHeadersRef.current = {};
       allowLanRef.current = allowLan;
       // A video page (YouTube, X, Instagram...) has no file to probe: read the page for its videos.
-      if (isVideoLink(input)) {
+      if (!cloudShare && isVideoLink(input)) {
         await readSite(input, mine, false, fresh, signIn);
         return;
       }
@@ -341,7 +344,7 @@ export default function AddDownloadScreen() {
       // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
       // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
       const code = (res.code ?? '').toUpperCase();
-      const pageGuess = code === 'NOT_A_FILE' || code === 'LINK_REFUSED';
+      const pageGuess = !cloudShare && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED');
       if (pageGuess && (await readSite(input, mine, true))) return;
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
@@ -570,6 +573,23 @@ export default function AddDownloadScreen() {
       setAddError(null);
       setAddStopped(false);
       const joined = partsOption(picked);
+      // An Audio only row that ends as an M4A Maglev writes (a video's sound, a playlist, a plain M4A) carries the title,
+      // artist, album and thumbnail as tags. The thumbnail is fetched to a cache file the engine copies when the
+      // download is added, so the file goes again right after.
+      const tagM4a = picked.audioOnly && !joined && !!(picked.extractAudio || picked.stream || picked.ext.toLowerCase() === 'm4a');
+      const cover = tagM4a ? await fetchCover(site.thumbnail, site.id || String(Date.now())) : null;
+      const coverFile = coverPath(cover);
+      const artist = site.artist ?? site.uploader;
+      const tags: DownloadOptions = tagM4a
+        ? {
+            audioFormat: 'm4a',
+            audioTitle: site.title,
+            ...(artist ? { audioArtist: artist } : {}),
+            ...(site.album ? { audioAlbum: site.album } : {}),
+            ...(site.trackNumber ? { audioTrack: site.trackNumber } : {}),
+            ...(coverFile ? { audioCoverPath: coverFile } : {}),
+          }
+        : {};
       const base = {
         headers: engineHeaders(picked.video),
         pageUrl: urlRef.current,
@@ -585,12 +605,18 @@ export default function AddDownloadScreen() {
         sort: !folderPath && sortEnabled,
       };
       // A site that only streams: the row is a playlist, saved by the same stream path the browser's stream sheet uses.
-      const res = picked.stream
-        ? await startVideoSiteStream({ probeStream, startDownload }, picked, base)
-        : await startDownload(picked.video.url, {
-            ...base,
-            ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
-          });
+      let res;
+      try {
+        res = picked.stream
+          ? await startVideoSiteStream({ probeStream, startDownload }, picked, { ...base, ...tags })
+          : await startDownload(picked.video.url, {
+              ...base,
+              ...(joined ? { parts: joined } : picked.extractAudio ? { extractAudio: true, segments: parts } : { segments: parts }),
+              ...tags,
+            });
+      } finally {
+        dropCover(cover);
+      }
       if (res.ok) {
         haptic('commit');
         await settleMorph();
@@ -867,6 +893,7 @@ export default function AddDownloadScreen() {
               body={addError}
               actionLabel={START_ENGINE_LABEL}
               onAction={() => void restartEngine().then((ok) => { if (ok) void startSite(); })}
+              actionBeside
             />
           ) : (
             <Banner tone="danger" title={addError} />
@@ -928,6 +955,7 @@ export default function AddDownloadScreen() {
               body={addError}
               actionLabel={START_ENGINE_LABEL}
               onAction={() => void restartEngine().then((ok) => { if (ok) void start(); })}
+              actionBeside
             />
           ) : (
             <Banner tone="danger" title={addError} />
@@ -947,7 +975,7 @@ export default function AddDownloadScreen() {
   return (
     <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
       <TextField
-        label="Link to a file"
+        label="Link"
         value={text}
         onChangeText={onChangeText}
         placeholder="Paste a link"
@@ -958,7 +986,7 @@ export default function AddDownloadScreen() {
         onSubmitEditing={() => canSubmit && void submit(text)}
         error={message ?? undefined}
         help={recognised ? recognisedCopy.line(recognised) : undefined}
-        accessibilityLabel="Link to a file"
+        accessibilityLabel="Link"
       />
       <View style={styles.actions}>
         <Button label="Paste" icon="clipboard" variant="secondary" onPress={() => void handlePaste()} />

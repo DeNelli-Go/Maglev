@@ -65,6 +65,8 @@ class QuickShareActivity : Activity() {
     private var checking = false
     /** Why the card could not place the link, once asking is over without a file or page answer. Null otherwise. Main thread only. */
     private var unsure: Unsure? = null
+    /** A cloud share link the engine read and found no file behind (a folder, a private or deleted file). Main thread only. */
+    private var shareProblem: QuickShareAdd.Answer.Share? = null
     /** Counts the asks, so "Try again" can tell a late answer of an earlier ask from the current one. Main thread only. */
     private var askId = 0
     /** After [ASK_MS] with no answer, the card stops waiting and says it couldn't check the link (not that it is a page). */
@@ -142,8 +144,8 @@ class QuickShareActivity : Activity() {
         if (cls.kind == ShareKind.WEB_PAGE && VideoHosts.videoPage(applicationContext, cls.source) != null) {
             val link = cls.source ?: ""
             // Download right away: one video starts with the saved defaults and a small bar, no card. A link from a web
-            // page never starts a download without a tap, and a playlist always needs Choose videos.
-            if (!fromBrowser && !VideoHosts.isYouTubePlaylist(link) && QuickSharePrefs.shareDownloads(applicationContext)) {
+            // page never starts a download without a tap, and a playlist, album or set always needs Choose videos.
+            if (!fromBrowser && !VideoHosts.isPlaylist(applicationContext, link) && QuickSharePrefs.shareDownloads(applicationContext)) {
                 shareDirect(link)
                 return
             }
@@ -153,7 +155,10 @@ class QuickShareActivity : Activity() {
         // Any other link that came through the alias is a page: it opens in Maglev's browser with the rules of a tapped link
         // (the same route as Find videos), with no card and no request from here. A link that is really a file is caught by
         // the browser's own download handling.
-        if (aliasLink != null && cls.kind == ShareKind.WEB_PAGE) {
+        // A cloud share link (Drive, MediaFire, OneDrive) is the exception: the browser would only show the host's page, so
+        // it takes the server check below, which asks the same host the browser would have opened.
+        val aliasShare = aliasLink != null && QuickShareAdd.isCloudShareLink(aliasLink)
+        if (aliasLink != null && cls.kind == ShareKind.WEB_PAGE && !aliasShare) {
             launchApp("maglev://browser?url=" + Uri.encode(aliasLink))
             return
         }
@@ -173,8 +178,11 @@ class QuickShareActivity : Activity() {
             return
         }
         // A link whose name doesn't say what it is (10Mb.dat, /get?id=5) may still be a file: ask its server before
-        // calling it a page. A BROWSABLE VIEW can come from a web page, which must not make Maglev send requests.
-        checking = cls.kind == ShareKind.WEB_PAGE && !fromBrowser
+        // calling it a page. A BROWSABLE VIEW can come from a web page, which must not make Maglev send requests, so a share
+        // link there waits on the page card too (Find videos opens it on a tap). Open with on a share link asks (above),
+        // unless the alias was reached by a BROWSABLE VIEW, which a web page can send.
+        checking = cls.kind == ShareKind.WEB_PAGE &&
+            (!fromBrowser || (aliasShare && !original.hasCategory(Intent.CATEGORY_BROWSABLE)))
         val c = QuickShareCard(this, QuickShareCard.palette(this, QuickSharePrefs.appearanceMode(applicationContext)), ::onAction, ::finish)
         card = c
         setContentView(c.view)
@@ -488,7 +496,8 @@ class QuickShareActivity : Activity() {
      */
     private fun shareDirect(url: String) {
         val app = applicationContext
-        val audio = QuickSharePrefs.videoType(app) == "audio"
+        // A music site's song saves as audio, as its card opens on Audio.
+        val audio = QuickSharePrefs.videoType(app) == "audio" || VideoHosts.isMusic(app, url)
         val quality = QuickSharePrefs.videoQuality(app)
         // Ask each time is a promise to ask, for pictures only: with Save as on Audio there is nothing to ask.
         if (!audio && quality == "ask") {
@@ -575,6 +584,16 @@ class QuickShareActivity : Activity() {
                 val u = unsure
                 when {
                     checking -> CardState(Glyph.PAGE, QuickShareText.CHECKING, host(cls.source), null, null, close, null, busy = true)
+                    // A Drive folder, a private OneDrive file: the engine's words and the button Add a link gives them, never
+                    // "Couldn't check" or Find videos. Paste another link opens Add a link; a quota or a changed page can retry.
+                    // The engine's sentence is too long for the one-line title: a short title, and the whole sentence in the
+                    // warning slot, which wraps.
+                    shareProblem != null -> CardState(
+                        Glyph.WARNING, QuickShareText.shareTitle(shareProblem!!.code), host(cls.source), null, shareProblem!!.message,
+                        if (shareProblem!!.final) CardButton(CardAction.PASTE_ANOTHER, QuickShareText.PASTE_ANOTHER)
+                        else CardButton(CardAction.TRY_AGAIN, QuickShareText.TRY_AGAIN),
+                        close,
+                    )
                     // Find videos opens the link in Maglev's browser, which also handles a link that turns out to be a file.
                     u != null -> CardState(
                         Glyph.WARNING, if (u == Unsure.BUSY) QuickShareText.SERVER_BUSY else QuickShareText.COULD_NOT_CHECK,
@@ -685,8 +704,9 @@ class QuickShareActivity : Activity() {
 
     /** "Try again": a new ask with a fresh [ASK_MS]. The earlier ask's answer, if it still comes, is ignored by its id. */
     private fun retryAsk() {
-        if (checking || unsure == null) return
+        if (checking || (unsure == null && shareProblem == null)) return
         unsure = null
+        shareProblem = null
         checking = true
         render()
         askServer()
@@ -717,9 +737,20 @@ class QuickShareActivity : Activity() {
                     ui.post { if (!isDestroyed) render() }
                 }
             }
-            // A page, or a 403 on a link with no file extension, gets a quiet read of the shared link.
-            QuickShareAdd.Answer.Page -> { Log.i(TAG, "the server says the link is a page"); startVideo(url, viaPage = true, fromPage = false); return }
-            QuickShareAdd.Answer.Forbidden -> { Log.i(TAG, "the server refused the check (403)"); startVideo(url, viaPage = true, fromPage = false); return }
+            is QuickShareAdd.Answer.Share -> { Log.i(TAG, "the share link has no file: ${answer.code}"); shareProblem = answer }
+            // A page, or a 403 on a link with no file extension, gets a quiet read of the shared link. A cloud share link
+            // is a file link the read for video can't help (and the engine reads it to a SHARE_* code), so an odd answer
+            // there is "couldn't check" instead.
+            QuickShareAdd.Answer.Page, QuickShareAdd.Answer.Forbidden -> {
+                if (QuickShareAdd.isCloudShareLink(url)) {
+                    Log.i(TAG, "a share link answered with a page or a 403")
+                    unsure = Unsure.FAILED
+                } else {
+                    Log.i(TAG, if (answer == QuickShareAdd.Answer.Page) "the server says the link is a page" else "the server refused the check (403)")
+                    startVideo(url, viaPage = true, fromPage = false)
+                    return
+                }
+            }
             QuickShareAdd.Answer.Busy -> { Log.i(TAG, "the server is busy"); unsure = Unsure.BUSY }
             QuickShareAdd.Answer.Failed -> { Log.i(TAG, "the server could not be asked"); unsure = Unsure.FAILED }
         }
@@ -748,7 +779,7 @@ class QuickShareActivity : Activity() {
                 CardAction.ASK_NO -> v.answerNextTime(false)
                 CardAction.CHANGE_SETTINGS -> v.changeSettings()
                 CardAction.FREE_UP_SPACE -> openMaglev(Uri.parse("maglev://free-space"))
-                CardAction.OPEN_IN_MAGLEV, CardAction.COPY_DETAILS -> Unit
+                CardAction.OPEN_IN_MAGLEV, CardAction.COPY_DETAILS, CardAction.PASTE_ANOTHER -> Unit
             }
             return
         }
@@ -757,6 +788,7 @@ class QuickShareActivity : Activity() {
             CardAction.OPEN_IN_MAGLEV -> openMaglev(null)
             CardAction.FREE_UP_SPACE -> openMaglev(Uri.parse("maglev://free-space"))
             CardAction.TRY_AGAIN -> retryAsk()
+            CardAction.PASTE_ANOTHER -> openMaglev(Uri.parse("maglev://add-download"))
             CardAction.FIND_VIDEOS -> openMaglev(Uri.parse("maglev://browser?url=" + Uri.encode(cls.source ?: "")))
             CardAction.DOWNLOAD, CardAction.DOWNLOAD_ANYWAY -> download()
             CardAction.COPY_DETAILS -> copyDetails()
@@ -809,7 +841,8 @@ class QuickShareActivity : Activity() {
 
     /** No card: send the magnet to the service now, say so with a Toast, close. A failure opens Add torrent instead. */
     private fun sendToService(service: DebridService) {
-        val source = cls.source ?: run { finish(); return }
+        // A share that closes must say something: with no link to send, the toast says it couldn't be added.
+        val source = cls.source ?: run { toast(QuickShareText.COULD_NOT_ADD); finish(); return }
         val app = applicationContext
         worker.execute {
             val out = ShareDebrid.send(app, source, service)

@@ -71,6 +71,10 @@ pub struct TorrentMeta {
     /// whatever Settings say, `None` follows Settings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_when_done: Option<bool>,
+    /// `limits_waived` was given so missing files could download (Recheck, Use same folder), not by Resume: it ends
+    /// when the torrent is finished again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiver_until_finished: bool,
     /// "Resume anyway": the exemptable rule tags do not pause this torrent.
     pub allowed_anyway: bool,
     /// The exemption was granted while the torrent was already complete (seeding), so finishing does not clear it.
@@ -85,6 +89,13 @@ pub struct TorrentMeta {
     /// librqbit's own count for them is lost once it checks the torrent again, so this keeps them
     /// missing until the user chooses. Only read while `health` is `files_missing`.
     pub lost_files: Vec<u32>,
+    /// Files counted as gone while `files_missing` holds the torrent, by every path that finds them (the file scan,
+    /// Resume, the planner's start, engine start). Only the card's count ("2 files missing") reads it, so
+    /// `lost_files` keeps its one job. Each file scan sets it to the files it found gone, keeping a counted file only
+    /// when it couldn't look at it this time, so a file put back leaves the count. It goes with the tag, on the user's
+    /// answer or a finished recheck.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<u32>,
     /// The folder a "Pick a folder" answer left the torrent's old files in. Shown on the torrent page
     /// while that folder exists.
     pub old_folder: Option<String>,
