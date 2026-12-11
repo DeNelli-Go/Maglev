@@ -7,6 +7,8 @@
  * prefs keep only the secure-store key NAME (`keyRef`).
  */
 
+import { isPrivateHostName } from '../ownNetwork.ts';
+
 export interface ModelChoice {
   id: string;
   label: string;
@@ -200,17 +202,7 @@ export function keyNameFor(presetId: PresetId): string {
  * `localhost` is treated as loopback (127/8). Brackets around IPv6 literals are optional.
  */
 export function isPrivateHost(hostname: string): boolean {
-  let h = hostname.trim().toLowerCase();
-  if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1);
-  if (h.endsWith('.')) h = h.slice(0, -1);
-  if (h === 'localhost') return true;
-  if (h.includes(':')) return h === '::1' || /^f[cd][0-9a-f]{0,2}:/.test(h);
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-  if (!m) return false;
-  const octets = m.slice(1).map(Number);
-  if (octets.some((n) => n > 255)) return false;
-  const [a, b] = octets;
-  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  return isPrivateHostName(hostname);
 }
 
 const ADDRESS_COPY = 'That address must start with https://';

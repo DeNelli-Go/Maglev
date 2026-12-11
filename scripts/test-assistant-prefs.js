@@ -69,6 +69,7 @@ async function main() {
   console.log('private hosts');
   const privateHosts = [
     '10.0.0.1', '10.255.255.255', '172.16.0.1', '172.31.255.254', '192.168.1.20', '127.0.0.1', '127.9.9.9',
+    '127.1', '0177.0.0.1', '0x7f.1',
     '::1', '[::1]', 'fc00::1', 'fd12:3456::1', '[fdab::2]', 'localhost',
   ];
   for (const h of privateHosts) check(`private: ${h}`, m.isPrivateHost(h) === true);
